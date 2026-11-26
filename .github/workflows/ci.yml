@@ -1,0 +1,29 @@
+name: Tests
+
+# go vet and go test on every push and pull request; with Node set up, go test also runs the page's
+# placing rules (internal/server/testdata/edit.test.mjs). The release workflow runs it first.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+
+      - run: go vet ./...
+      - run: go test ./...

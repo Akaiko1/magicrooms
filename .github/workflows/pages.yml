@@ -1,0 +1,62 @@
+name: Pages
+
+# The downloads page: site/ with releases.json, the ten newest releases as the page reads them. The
+# release workflow calls it after publishing (a release made with GITHUB_TOKEN starts no workflow); a
+# push to main that changes site/ updates the page between releases.
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["site/**", ".github/workflows/pages.yml"]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  # Upload and deploy are separate jobs, as actions/deploy-pages documents.
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      # The page as it is on main, whatever tag started the run.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: List the releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq '.[] | select(.draft | not)' |
+            jq -s --arg repo "$GITHUB_REPOSITORY" --arg run "$RUN_URL" '{
+              repo: $repo, built: (now | todate), run: $run,
+              releases: (sort_by(.published_at) | reverse | .[:10] | map({
+                tag: .tag_name, name, published: .published_at, url: .html_url, prerelease,
+                assets: [.assets[] | {name, size, url: .browser_download_url, sha256: ((.digest // "") | sub("^sha256:"; ""))}]
+              }))
+            }' > site/releases.json
+          jq -r '.releases[] | "\(.tag): \(.assets | length) files"' site/releases.json
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

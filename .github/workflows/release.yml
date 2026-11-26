@@ -1,0 +1,88 @@
+name: Release
+
+# A v* tag builds Magic Rooms for macOS (one universal binary, ad-hoc signed), Windows and Linux,
+# publishes the archives as a GitHub release with the tag's message as its notes, and updates the
+# downloads page. A tag with a hyphen (v0.2.0-beta.1) is published as a pre-release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: test
+    # Go builds every system from here; lipo and codesign for the macOS binary need a Mac.
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          for target in darwin/arm64 darwin/amd64 windows/amd64 windows/arm64 linux/amd64 linux/arm64; do
+            os="${target%/*}" arch="${target#*/}"
+            ext=""; [ "$os" = windows ] && ext=".exe"
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "-s -w -X main.version=${TAG}" \
+              -o "build/${os}-${arch}${ext}" ./cmd/magicrooms
+          done
+          lipo -create -output build/darwin-universal build/darwin-arm64 build/darwin-amd64
+          codesign --force --sign - build/darwin-universal
+          codesign --verify --verbose build/darwin-universal
+          lipo -info build/darwin-universal
+          "build/darwin-$(uname -m | sed 's/x86_64/amd64/')" version
+
+      # Each archive is a folder: the program, the catalog it reads, the README and the licences of
+      # what the program carries inside (three.js, IBM Plex).
+      - name: Package
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          package() { # <binary> <name in the archive> <system-arch>
+            dir="magicrooms-${TAG}-$3"
+            rm -rf "stage/$dir" && mkdir -p "stage/$dir/licenses"
+            cp "build/$1" "stage/$dir/$2"
+            chmod +x "stage/$dir/$2"
+            rsync -a --exclude '._*' --exclude '.DS_Store' catalog/ "stage/$dir/catalog/"
+            cp README.md "stage/$dir/"
+            cp internal/server/web/vendor/three/LICENSE "stage/$dir/licenses/three.js-LICENSE.txt"
+            cp internal/server/web/fonts/OFL.txt "stage/$dir/licenses/IBM-Plex-OFL.txt"
+            (cd stage && zip -qrX "../dist/$dir.zip" "$dir")
+          }
+          package darwin-universal magicrooms macos-universal
+          package windows-amd64.exe magicrooms.exe windows-amd64
+          package windows-arm64.exe magicrooms.exe windows-arm64
+          package linux-amd64 magicrooms linux-amd64
+          package linux-arm64 magicrooms linux-arm64
+          (cd dist && shasum -a 256 *.zip > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The checkout keeps the tag as a plain ref; the release notes are the annotated tag's message.
+          git fetch --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
+          pre=""; case "$TAG" in *-*) pre="--prerelease" ;; esac
+          gh release create "$TAG" dist/*.zip dist/SHA256SUMS --verify-tag --notes-from-tag --title "Magic Rooms ${TAG#v}" $pre
+
+  pages:
+    needs: build
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml
