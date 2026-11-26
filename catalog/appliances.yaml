@@ -1,0 +1,73 @@
+# Appliances: for each kind, its models. A unit that holds a kind (modules.yaml, holds) takes one of the
+# models its `models` list names, chosen per unit. Sizes are the appliance's own (metres), from makers'
+# planning guides:
+#   built-in ovens and microwaves in a 60 x 60 cm niche, compact ones 45 cm high; fridge-freezer niches
+#   178 x 56 x 55 cm, freestanding ones 60 cm wide and more; hobs 30 to 90 cm; dishwashers 45 and 60 cm.
+#   https://www.mediamarkt.nl/en/content/kitchen/refrigerators/niche-sizes-built-in-appliances
+#   https://www.bosch-home.com/za/experience-bosch/kitchen-planning-tips/appliances
+#   https://www.coolblue.nl/en/advice/everything-on-niche-dimensions.html
+#
+#   id, name     what the plan file calls the option, and what the form shows
+#   width, depth, height   the appliance, metres
+#   module       the unit width it takes in a run (modules.yaml)
+#   zone         (per kind) the kitchen's work zone it belongs to: cooking | washing | cooling; the planner's
+#                tray groups the appliances by it
+# and per kind:
+#   hob          fuel: electric | gas; zones: 2 to 5; freestanding: true for a cooker (hob and oven in one)
+#   oven         place: under_hob (in the hob's base cabinet) | column (in a tall oven column)
+#   fridge       built_in: true for one inside a tall cabinet; doors: 1 (fridge over freezer) or 2 (side by side)
+#   sink         bowls: 1 or 2
+#   microwave    place: column (above the oven in a tall column) | wall (in a wall cabinet)
+#   dining       seats: chairs around the table; round: true for a round table
+appliances:
+  fridge:
+    zone: cooling
+    options:
+      - {id: free_60, name: "Freestanding, 60 cm", width: 0.60, depth: 0.65, height: 1.85, module: 0.60, doors: 1}
+      - {id: free_70, name: "Freestanding, 70 cm", width: 0.70, depth: 0.68, height: 2.00, module: 0.70, doors: 1}
+      - {id: side_by_side, name: "Side by side, 91 cm", width: 0.91, depth: 0.72, height: 1.78, module: 0.91, doors: 2}
+      - {id: built_in, name: "Built-in, in a tall unit", width: 0.56, depth: 0.55, height: 1.78, module: 0.60, built_in: true, doors: 1}
+  hob:
+    zone: cooking
+    options:
+      - {id: induction_60, name: "Induction, 60 cm", width: 0.59, depth: 0.52, height: 0.05, module: 0.60, fuel: electric, zones: 4}
+      - {id: induction_80, name: "Induction, 80 cm", width: 0.80, depth: 0.52, height: 0.05, module: 0.80, fuel: electric, zones: 4}
+      - {id: gas_60, name: "Gas, 60 cm", width: 0.58, depth: 0.51, height: 0.08, module: 0.60, fuel: gas, zones: 4}
+      - {id: gas_75, name: "Gas, 75 cm", width: 0.75, depth: 0.52, height: 0.08, module: 0.80, fuel: gas, zones: 5}
+      - {id: domino_30, name: "Domino, 30 cm", width: 0.29, depth: 0.52, height: 0.05, module: 0.30, fuel: electric, zones: 2}
+      - {id: cooker_60, name: "Freestanding cooker, 60 cm", width: 0.60, depth: 0.60, height: 0.85, module: 0.60, fuel: electric, zones: 4, freestanding: true}
+  oven:
+    zone: cooking
+    options:
+      - {id: under_hob, name: "Built-in, under the hob", width: 0.595, depth: 0.55, height: 0.595, module: 0.60, place: under_hob}
+      - {id: column, name: "Built-in, in a tall unit", width: 0.595, depth: 0.55, height: 0.595, module: 0.60, place: column}
+  microwave:
+    zone: cooking
+    options:
+      - {id: column, name: "Built-in, above the oven", width: 0.595, depth: 0.40, height: 0.38, module: 0.60, place: column}
+      - {id: wall, name: "Built-in, in a wall cabinet", width: 0.595, depth: 0.32, height: 0.38, module: 0.60, place: wall}
+  hood:
+    zone: cooking
+    options:
+      - {id: chimney, name: "Chimney hood"}
+      - {id: built_in, name: "Built into a wall cabinet"}
+  sink:
+    zone: washing
+    options:
+      - {id: single_45, name: "Single bowl, 45 cm unit", width: 0.43, depth: 0.50, height: 0.18, module: 0.45, bowls: 1}
+      - {id: single_60, name: "Single bowl, 60 cm unit", width: 0.58, depth: 0.50, height: 0.20, module: 0.60, bowls: 1}
+      - {id: double_80, name: "Double bowl, 80 cm unit", width: 0.78, depth: 0.50, height: 0.20, module: 0.80, bowls: 2}
+  dishwasher:
+    zone: washing
+    options:
+      - {id: built_in_45, name: "Built-in, 45 cm", width: 0.448, depth: 0.55, height: 0.815, module: 0.45}
+      - {id: built_in_60, name: "Built-in, 60 cm", width: 0.598, depth: 0.55, height: 0.815, module: 0.60}
+  washer:
+    zone: washing
+    options:
+      - {id: front_60, name: "Front-loading, under the worktop", width: 0.60, depth: 0.55, height: 0.82, module: 0.60}
+  dining:
+    options:
+      - {id: table_80, name: "Table 80 x 60, 2 chairs", width: 0.80, depth: 0.60, height: 0.75, seats: 2}
+      - {id: table_120, name: "Table 120 x 80, 4 chairs", width: 1.20, depth: 0.80, height: 0.75, seats: 4}
+      - {id: round_100, name: "Round table, 100 cm, 4 chairs", width: 1.00, depth: 1.00, height: 0.75, seats: 4, round: true}

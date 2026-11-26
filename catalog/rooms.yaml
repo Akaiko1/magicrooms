@@ -1,0 +1,65 @@
+# Room shapes and what can stand in a room's walls.
+#
+# Walls are numbered round the room counter-clockwise on the plan, from the bottom-left corner: wall 0
+# ("A" on the form and the drawings) runs along the bottom from left to right.
+#
+#   shapes[].params   the sizes the shape takes: the form's label, default and range, metres. Which sizes
+#                     a shape has is the shape's own (the code draws it); the numbers are settings.
+#   shapes[].openings what a new plan of the shape has in its walls (openings below)
+shapes:
+  - id: rectangle
+    name: Rectangle
+    params:
+      width: {label: Width, default: 3.6, min: 1.6, max: 12}
+      depth: {label: Depth, default: 2.8, min: 1.6, max: 12}
+    openings:
+      - {kind: door, wall: 0, offset: 0.25}
+      - {kind: window, wall: 2, offset: 1.1}
+      - {kind: radiator, wall: 2, offset: 1.4}
+      - {kind: riser, wall: 3, offset: 2.55}
+  - id: l_shape
+    name: L-shaped
+    params:
+      width: {label: Width, default: 4.2, min: 2.4, max: 12}
+      depth: {label: Depth, default: 3.4, min: 2.4, max: 12}
+      cut_width: {label: Cut-out width, default: 1.4, min: 0.6, max: 8}
+      cut_depth: {label: Cut-out depth, default: 1.2, min: 0.6, max: 8}
+    openings:
+      - {kind: door, wall: 0, offset: 0.25}
+      - {kind: window, wall: 5, offset: 0.6}
+      - {kind: riser, wall: 1, offset: 0.1}
+  - id: niche
+    name: Niche
+    params:
+      width: {label: Width, default: 3.2, min: 2.0, max: 12}
+      depth: {label: Depth, default: 2.6, min: 1.6, max: 12}
+      cut_width: {label: Niche width, default: 1.8, min: 0.6, max: 10}
+      cut_depth: {label: Niche depth, default: 0.8, min: 0.3, max: 4}
+      cut_offset: {label: Niche from the left, default: 0.7, min: 0.2, max: 10}
+    openings:
+      - {kind: door, wall: 0, offset: 0.3}
+      - {kind: window, wall: 4, offset: 0.3}
+      - {kind: riser, wall: 5, offset: 0.1}
+  - id: chamfer
+    name: Cut corner
+    params:
+      width: {label: Width, default: 3.4, min: 2.0, max: 12}
+      depth: {label: Depth, default: 3.0, min: 2.0, max: 12}
+      cut_width: {label: Corner cut, default: 1.0, min: 0.3, max: 4}
+    openings:
+      - {kind: door, wall: 2, offset: 0.2}
+      - {kind: window, wall: 0, offset: 1.0}
+      - {kind: riser, wall: 4, offset: 0.1}
+
+height: {label: Ceiling height, default: 2.7, min: 2.2, max: 4.0}
+wall_thickness: 0.12       # drawn on the plan and in 3D, outside the room
+
+# What stands in a wall. offset (on the plan file) is from the wall's start to the thing's left edge as
+# seen from inside the room; width, height and sill are these defaults unless the plan says otherwise.
+#   blocks   what may not stand in front of it: base (cabinets under the worktop), tall, wall (wall
+#            cabinets), all (anything of the kitchen)
+openings:
+  door: {name: Door, width: 0.80, height: 2.00, sill: 0, blocks: all}
+  window: {name: Window, width: 1.20, height: 1.40, sill: 0.90, blocks: wall}
+  radiator: {name: Radiator, width: 0.80, height: 0.50, sill: 0.12, depth: 0.10, blocks: base}
+  riser: {name: Water riser, width: 0.10, depth: 0.10, blocks: none}

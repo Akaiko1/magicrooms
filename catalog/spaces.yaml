@@ -1,0 +1,11 @@
+# The kinds of room the planner plans, in the order of the switcher at the top of the page. A space that
+# is not ready shows in the switcher as coming next and does not open.
+#
+#   id      what a plan file calls it
+#   name    shown in the switcher
+#   ready   true: it plans; false: shown as next
+spaces:
+  - {id: kitchen, name: Kitchen, ready: true}
+  - {id: bathroom, name: Bathroom, ready: false}
+  - {id: living_room, name: Living room, ready: false}
+  - {id: bedroom, name: Bedroom, ready: false}

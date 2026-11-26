@@ -1,0 +1,30 @@
+# Point classes. Every point of a saved cloud carries the id of what it belongs to; the 3D view colours
+# by them in "Classes". Ids are what the cloud files store: change one and old clouds mean other things.
+#
+#   id      a number from 0 to 255, unique
+#   key     what the catalog and the code call the class (modules.yaml and appliances.yaml name it)
+#   name    shown in the legend
+#   colour  the class colour of the legend and the "Classes" view
+classes:
+  - {id: 0, key: floor, name: Floor, colour: "#a39581"}
+  - {id: 1, key: wall, name: Wall, colour: "#d9d3c7"}
+  - {id: 2, key: ceiling, name: Ceiling, colour: "#eeeae2"}
+  - {id: 3, key: door, name: Door, colour: "#8c5a3c"}
+  - {id: 4, key: window, name: Window, colour: "#7fb2d6"}
+  - {id: 5, key: radiator, name: Radiator, colour: "#c9b8a6"}
+  - {id: 6, key: riser, name: Water riser, colour: "#6f7c87"}
+  - {id: 7, key: base_cabinet, name: Base cabinet, colour: "#d08a45"}
+  - {id: 8, key: wall_cabinet, name: Wall cabinet, colour: "#e3b35b"}
+  - {id: 9, key: tall_cabinet, name: Tall cabinet, colour: "#b5713a"}
+  - {id: 10, key: worktop, name: Worktop, colour: "#6b6f76"}
+  - {id: 11, key: backsplash, name: Backsplash, colour: "#9fb7a5"}
+  - {id: 12, key: sink, name: Sink, colour: "#4aa3c9"}
+  - {id: 13, key: hob, name: Hob, colour: "#3b4350"}
+  - {id: 14, key: oven, name: Oven, colour: "#c4453a"}
+  - {id: 15, key: microwave, name: Microwave, colour: "#e0745a"}
+  - {id: 16, key: hood, name: Hood, colour: "#8d99a6"}
+  - {id: 17, key: fridge, name: Fridge, colour: "#5fae8b"}
+  - {id: 18, key: dishwasher, name: Dishwasher, colour: "#4f7fd1"}
+  - {id: 19, key: washer, name: Washing machine, colour: "#7a68c8"}
+  - {id: 20, key: table, name: Table, colour: "#a0703f"}
+  - {id: 21, key: chair, name: Chair, colour: "#c79a64"}

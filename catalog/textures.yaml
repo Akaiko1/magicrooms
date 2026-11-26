@@ -1,0 +1,261 @@
+# Base-colour textures for walls, cabinet fronts, worktops, floors and backsplashes.
+# All CC0 1.0 and seamlessly tileable. size_m: the real-world width and height one tile of the image covers.
+# colour: the texture's average colour, used for thumbnails and where a texture is not drawn.
+#
+# file and thumb are relative to this file. Images: base-colour map only, sRGB JPEG, 1024 px on the long
+# side; thumbs: centre square scaled to 128 x 128.
+textures:
+  # --- wallpaper ---
+  # plain woodchip (Raufaser) wallpaper
+  - id: wallpaper_woodchip_white
+    name: White woodchip
+    use: wallpaper
+    file: textures/wallpaper/wallpaper_woodchip_white.jpg
+    thumb: textures/wallpaper/wallpaper_woodchip_white_thumb.jpg
+    size_m: [0.5, 0.5]
+    size_estimated: true
+    colour: "#e0e1dc"
+    source: https://ambientcg.com/view?id=Wallpaper001A
+    author: ambientCG
+    licence: CC0-1.0
+  # flat graphic print (cgbookcase Patterns, colour variant A; the source tags it as a cushion design, not a scanned wallpaper)
+  - id: wallpaper_trellis_green
+    name: Green trellis print
+    use: wallpaper
+    file: textures/wallpaper/wallpaper_trellis_green.jpg
+    thumb: textures/wallpaper/wallpaper_trellis_green_thumb.jpg
+    size_m: [0.27, 0.27]
+    size_estimated: true
+    colour: "#6f7c74"
+    source: https://www.cgbookcase.com/textures/pattern-01
+    author: cgbookcase
+    licence: CC0-1.0
+  # flat graphic print (cgbookcase Patterns, colour variant B; the source tags it as a cushion design, not a scanned wallpaper)
+  - id: wallpaper_petals_retro
+    name: Retro petal print
+    use: wallpaper
+    file: textures/wallpaper/wallpaper_petals_retro.jpg
+    thumb: textures/wallpaper/wallpaper_petals_retro_thumb.jpg
+    size_m: [0.25, 0.25]
+    size_estimated: true
+    colour: "#ccad9c"
+    source: https://www.cgbookcase.com/textures/pattern-02
+    author: cgbookcase
+    licence: CC0-1.0
+  # flat graphic print (cgbookcase Patterns, colour variant A; the source tags it as a cushion design, not a scanned wallpaper)
+  - id: wallpaper_scallop_sage
+    name: Sage scallop print
+    use: wallpaper
+    file: textures/wallpaper/wallpaper_scallop_sage.jpg
+    thumb: textures/wallpaper/wallpaper_scallop_sage_thumb.jpg
+    size_m: [0.2, 0.2]
+    size_estimated: true
+    colour: "#929f82"
+    source: https://www.cgbookcase.com/textures/pattern-06
+    author: cgbookcase
+    licence: CC0-1.0
+
+  # --- front ---
+  # rotated 90 degrees so the grain runs vertically, like the other wood fronts
+  - id: front_oak_light
+    name: Light oak veneer
+    use: front
+    file: textures/front/front_oak_light.jpg
+    thumb: textures/front/front_oak_light_thumb.jpg
+    size_m: [1.0, 1.0]
+    size_estimated: false
+    colour: "#dcb995"
+    source: https://polyhaven.com/a/oak_veneer_02
+    author: Jenelle van Heerden
+    licence: CC0-1.0
+  # grain runs vertically
+  - id: front_walnut
+    name: Walnut veneer
+    use: front
+    file: textures/front/front_walnut.jpg
+    thumb: textures/front/front_walnut_thumb.jpg
+    size_m: [1.8, 1.8]
+    size_estimated: false
+    colour: "#8a6951"
+    source: https://polyhaven.com/a/walnut_veneer
+    author: Jenelle van Heerden
+    licence: CC0-1.0
+  # rotated 90 degrees so the grain runs vertically, like the other wood fronts
+  - id: front_maple_light
+    name: White maple veneer
+    use: front
+    file: textures/front/front_maple_light.jpg
+    thumb: textures/front/front_maple_light_thumb.jpg
+    size_m: [1.0, 1.0]
+    size_estimated: false
+    colour: "#e3d4b9"
+    source: https://polyhaven.com/a/white_maple_veneer
+    author: Jenelle van Heerden
+    licence: CC0-1.0
+  # concrete-look laminate; the image is 1024 x 512
+  - id: front_concrete_grey
+    name: Light grey concrete
+    use: front
+    file: textures/front/front_concrete_grey.jpg
+    thumb: textures/front/front_concrete_grey_thumb.jpg
+    size_m: [1.1, 0.55]
+    size_estimated: false
+    colour: "#b8b8b8"
+    source: https://ambientcg.com/view?id=Concrete034
+    author: ambientCG
+    licence: CC0-1.0
+  # rotated 90 degrees so the grain runs vertically, like the other wood fronts
+  - id: front_oak_dark
+    name: Dark stained oak veneer
+    use: front
+    file: textures/front/front_oak_dark.jpg
+    thumb: textures/front/front_oak_dark_thumb.jpg
+    size_m: [1.0, 1.0]
+    size_estimated: false
+    colour: "#6b6157"
+    source: https://polyhaven.com/a/black_oak_veneer
+    author: Jenelle van Heerden
+    licence: CC0-1.0
+
+  # --- worktop ---
+  - id: worktop_marble_white
+    name: White marble
+    use: worktop
+    file: textures/worktop/worktop_marble_white.jpg
+    thumb: textures/worktop/worktop_marble_white_thumb.jpg
+    size_m: [1.0, 1.0]
+    size_estimated: true
+    colour: "#e4e8ea"
+    source: https://ambientcg.com/view?id=Marble005
+    author: ambientCG
+    licence: CC0-1.0
+  - id: worktop_granite_dark
+    name: Dark granite
+    use: worktop
+    file: textures/worktop/worktop_granite_dark.jpg
+    thumb: textures/worktop/worktop_granite_dark_thumb.jpg
+    size_m: [0.5, 0.5]
+    size_estimated: true
+    colour: "#333235"
+    source: https://www.cgbookcase.com/textures/granite-08-large
+    author: cgbookcase
+    licence: CC0-1.0
+  # staves run horizontally, along the worktop
+  - id: worktop_butcher_block_birch
+    name: Birch butcher block
+    use: worktop
+    file: textures/worktop/worktop_butcher_block_birch.jpg
+    thumb: textures/worktop/worktop_butcher_block_birch_thumb.jpg
+    size_m: [1.4, 1.4]
+    size_estimated: false
+    colour: "#d1a977"
+    source: https://ambientcg.com/view?id=Wood091A
+    author: ambientCG
+    licence: CC0-1.0
+  - id: worktop_terrazzo_white
+    name: White terrazzo
+    use: worktop
+    file: textures/worktop/worktop_terrazzo_white.jpg
+    thumb: textures/worktop/worktop_terrazzo_white_thumb.jpg
+    size_m: [0.6, 0.6]
+    size_estimated: true
+    colour: "#d1ccc6"
+    source: https://ambientcg.com/view?id=Terrazzo013
+    author: ambientCG
+    licence: CC0-1.0
+
+  # --- floor ---
+  - id: floor_oak_planks
+    name: Oak laminate planks
+    use: floor
+    file: textures/floor/floor_oak_planks.jpg
+    thumb: textures/floor/floor_oak_planks_thumb.jpg
+    size_m: [1.7, 1.7]
+    size_estimated: false
+    colour: "#9b8063"
+    source: https://polyhaven.com/a/laminate_floor_02
+    author: Dario Barresi, Charlotte Baglioni
+    licence: CC0-1.0
+  # laid diagonally
+  - id: floor_tiles_beige_large
+    name: Large beige ceramic tiles
+    use: floor
+    file: textures/floor/floor_tiles_beige_large.jpg
+    thumb: textures/floor/floor_tiles_beige_large_thumb.jpg
+    size_m: [1.9, 1.9]
+    size_estimated: false
+    colour: "#aa9884"
+    source: https://polyhaven.com/a/interior_tiles
+    author: Charlotte Baglioni
+    licence: CC0-1.0
+  - id: floor_limestone_tiles
+    name: Beige limestone tiles
+    use: floor
+    file: textures/floor/floor_limestone_tiles.jpg
+    thumb: textures/floor/floor_limestone_tiles_thumb.jpg
+    size_m: [2.0, 2.0]
+    size_estimated: false
+    colour: "#b49f89"
+    source: https://ambientcg.com/view?id=Tiles139
+    author: ambientCG
+    licence: CC0-1.0
+  - id: floor_herringbone_oak
+    name: Oak herringbone parquet
+    use: floor
+    file: textures/floor/floor_herringbone_oak.jpg
+    thumb: textures/floor/floor_herringbone_oak_thumb.jpg
+    size_m: [3.4, 3.4]
+    size_estimated: false
+    colour: "#93704d"
+    source: https://polyhaven.com/a/herringbone_parquet
+    author: Jenelle van Heerden, Sergej Majboroda
+    licence: CC0-1.0
+
+  # --- backsplash ---
+  # 4 x 8 tiles, taken as 7.5 x 15 cm each
+  - id: backsplash_subway_white
+    name: White subway tiles
+    use: backsplash
+    file: textures/backsplash/backsplash_subway_white.jpg
+    thumb: textures/backsplash/backsplash_subway_white_thumb.jpg
+    size_m: [0.6, 0.6]
+    size_estimated: true
+    colour: "#efefef"
+    source: https://www.cgbookcase.com/textures/subway-tiles-01
+    author: cgbookcase
+    licence: CC0-1.0
+  - id: backsplash_hexagon_white
+    name: White hexagon mosaic
+    use: backsplash
+    file: textures/backsplash/backsplash_hexagon_white.jpg
+    thumb: textures/backsplash/backsplash_hexagon_white_thumb.jpg
+    size_m: [0.45, 0.45]
+    size_estimated: false
+    colour: "#ebebeb"
+    source: https://ambientcg.com/view?id=Tiles071
+    author: ambientCG
+    licence: CC0-1.0
+  # 8 x 8 tiles of about 12.5 cm
+  - id: backsplash_square_white
+    name: White square tiles
+    use: backsplash
+    file: textures/backsplash/backsplash_square_white.jpg
+    thumb: textures/backsplash/backsplash_square_white_thumb.jpg
+    size_m: [1.0, 1.0]
+    size_estimated: false
+    colour: "#f8f8f7"
+    source: https://ambientcg.com/view?id=Tiles107
+    author: ambientCG
+    licence: CC0-1.0
+  # painted azulejo-style tiles
+  - id: backsplash_azulejo_blue
+    name: Blue and white patterned tiles
+    use: backsplash
+    file: textures/backsplash/backsplash_azulejo_blue.jpg
+    thumb: textures/backsplash/backsplash_azulejo_blue_thumb.jpg
+    size_m: [1.0, 1.0]
+    size_estimated: false
+    colour: "#bbbadb"
+    source: https://ambientcg.com/view?id=Tiles101
+    author: ambientCG
+    licence: CC0-1.0

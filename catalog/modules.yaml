@@ -1,0 +1,64 @@
+# Cabinet modules. A run is the modules along one wall (or an island), each where it starts along the
+# wall and as wide as it is; the arrangement picks them and the plan places them one by one.
+#
+#   id       what a plan file calls the module
+#   name     shown on the plan and in the inspector
+#   class    point class of its carcass and fronts (classes.yaml); an appliance it holds has its own
+#   row      base: under the worktop | tall: from the plinth to the wall cabinets' top |
+#            free: a freestanding appliance with no worktop over it | wall: hung on the wall above the
+#            worktop. Base, tall and free stand on the floor and take its room along the wall; wall and
+#            tall take the room above the worktop
+#   front    doors | drawers | panel (one plain panel) | none
+#   holds    the appliance it takes (appliances.yaml): sink | hob | dishwasher | washer | fridge | oven |
+#            microwave | hood; left out: storage
+#   models   the models of that appliance (appliances.yaml) it can take, the first the one it comes with;
+#            each unit's model is chosen in the planner
+#   also     appliances it holds besides, each with its model: an oven under a hob, a microwave above an
+#            oven
+#   widths   the widths it comes in, metres; a unit is at least as wide as its model's `module`. A
+#            freestanding appliance has none: it is as wide as its model
+#   corner   true: a blind corner unit; the run round the corner starts in front of its end
+#   filler   true: a plain panel of any width from filler.min to filler.max (kitchen.yaml)
+#   upper    the wall module the arrangement hangs above it (a module of row wall), or none
+modules:
+  - {id: drawers, name: Drawers, class: base_cabinet, row: base, front: drawers,
+     widths: [0.3, 0.4, 0.45, 0.5, 0.6, 0.8, 0.9], upper: wall_cabinet}
+  - {id: doors, name: Doors, class: base_cabinet, row: base, front: doors,
+     widths: [0.15, 0.2, 0.3, 0.4, 0.45, 0.5, 0.6, 0.8, 0.9], upper: wall_cabinet}
+  - {id: sink, name: Sink, class: base_cabinet, row: base, front: doors, holds: sink,
+     models: [single_60, single_45, double_80], widths: [0.45, 0.5, 0.6, 0.8, 0.9], upper: wall_cabinet}
+  - {id: cooking, name: Hob, class: base_cabinet, row: base, front: drawers, holds: hob,
+     models: [induction_60, induction_80, gas_60, gas_75, domino_30], widths: [0.3, 0.45, 0.6, 0.8, 0.9],
+     upper: wall_cabinet}
+  - {id: cooking_oven, name: Hob with oven, class: base_cabinet, row: base, front: drawers, holds: hob,
+     models: [induction_60, induction_80, gas_60, gas_75], also: {oven: under_hob}, widths: [0.6, 0.8, 0.9],
+     upper: wall_cabinet}
+  - {id: dishwasher, name: Dishwasher, class: dishwasher, row: base, front: panel, holds: dishwasher,
+     models: [built_in_60, built_in_45], widths: [0.45, 0.6], upper: wall_cabinet}
+  - {id: washer, name: Washing machine, class: washer, row: base, front: none, holds: washer,
+     models: [front_60], widths: [0.6], upper: wall_cabinet}
+  - {id: corner, name: Corner unit, class: base_cabinet, row: base, front: doors, corner: true,
+     widths: [0.9, 1.0, 1.05, 1.2], upper: wall_cabinet}
+  - {id: filler, name: Filler, class: base_cabinet, row: base, front: panel, filler: true, upper: none}
+  - {id: pantry, name: Tall pantry, class: tall_cabinet, row: tall, front: doors,
+     widths: [0.3, 0.4, 0.45, 0.5, 0.6], upper: none}
+  - {id: oven_column, name: Oven column, class: tall_cabinet, row: tall, front: doors, holds: oven,
+     models: [column], widths: [0.6], upper: none}
+  - {id: oven_microwave_column, name: Oven and microwave, class: tall_cabinet, row: tall, front: doors,
+     holds: oven, models: [column], also: {microwave: column}, widths: [0.6], upper: none}
+  - {id: fridge_column, name: Built-in fridge, class: fridge, row: tall, front: doors, holds: fridge,
+     models: [built_in], widths: [0.6], upper: none}
+  - {id: fridge, name: Fridge, class: fridge, row: free, front: none, holds: fridge,
+     models: [free_60, free_70, side_by_side], upper: none}
+  - {id: cooker, name: Cooker, class: oven, row: free, front: none, holds: hob, models: [cooker_60], upper: none}
+  # Wall modules come as wide as the base modules they may hang over.
+  - {id: wall_cabinet, name: Wall cabinet, class: wall_cabinet, row: wall, front: doors,
+     widths: [0.15, 0.2, 0.3, 0.4, 0.45, 0.5, 0.6, 0.8, 0.9, 1.0, 1.05, 1.2], upper: none}
+  - {id: wall_shelf, name: Open shelf, class: wall_cabinet, row: wall, front: none,
+     widths: [0.3, 0.4, 0.45, 0.5, 0.6, 0.8, 0.9, 1.0, 1.2], upper: none}
+  - {id: hood_cabinet, name: Hood cabinet, class: wall_cabinet, row: wall, front: doors, holds: hood,
+     models: [built_in], widths: [0.6, 0.8, 0.9], upper: none}
+  - {id: chimney_hood, name: Chimney hood, class: hood, row: wall, front: none, holds: hood,
+     models: [chimney], widths: [0.3, 0.45, 0.6, 0.8, 0.9], upper: none}
+  - {id: microwave_cabinet, name: Microwave cabinet, class: wall_cabinet, row: wall, front: doors, holds: microwave,
+     models: [wall], widths: [0.6], upper: none}

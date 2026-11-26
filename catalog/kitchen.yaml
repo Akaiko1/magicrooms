@@ -1,0 +1,110 @@
+# Standard kitchen dimensions and the planning rules the planner checks a layout against. Metres.
+#
+# Sources (checked 2026-11):
+#   NKBA Kitchen Planning Guidelines: https://kb.nkba.org/uploads/2022/05/Kitchen-Planning-Guidelines.pdf
+#     (work triangle, aisles, landing areas, dishwasher next to the sink)
+#   IKEA METOD: 60 cm deep system, wall cabinets 60 / 80 cm high:
+#     https://www.ikea.com/sa/en/rooms/kitchen/how-to/how-to-choose-kitchen-cabinets-and-cabinet-interiors-pubde8f91e0
+#   Worktop 85–90 cm from the floor, wall cabinets 45–60 cm above it:
+#     https://www.cian.ru/stati-gramotnaja-ergonomika-kuhni-za-8-shagov-343227/
+#   Hood above the hob, 65–75 cm electric, about 75 cm gas and more:
+#     https://www.bosch-home.com/za/experience-bosch/kitchen-planning-tips/appliances
+
+# Base cabinets: plinth, carcass, front.
+base:
+  plinth: 0.10              # plinth (toe kick) height
+  plinth_setback: 0.05      # how far the plinth stands back from the fronts
+  carcass: 0.72             # carcass height, on the plinth
+  depth: 0.56               # carcass depth, without the front
+  front: 0.018              # front thickness
+  gap: 0.003                # gap between neighbouring fronts
+  max_door: 0.60            # the widest single door: a wider front is a pair of doors
+  drawers: [0.22, 0.61]     # where a three-drawer front divides, as shares of its height from the top
+
+worktop:
+  thickness: 0.038          # with the base cabinets: the worktop at 0.10 + 0.72 + 0.038 = 0.858
+  depth: 0.60               # from the wall
+  island_depth: 0.90        # an island: cabinets and the seating overhang
+  wall_gap: 0.0             # gap between the worktop and the wall behind it
+
+wall_cabinet:
+  height: 0.72
+  depth: 0.32
+  above_worktop: 0.55       # from the worktop to the cabinets' bottom; the backsplash fills it
+  shelf: 0.025              # an open shelf's board
+
+# Tall units reach the top of the wall cabinets.
+tall:
+  depth: 0.58
+
+handle:
+  length: 0.16              # bar handles
+  thickness: 0.012
+  standoff: 0.025           # from the front
+
+# Fillers close a gap that no module width fits: from min to max.
+filler:
+  min: 0.02
+  max: 0.15
+
+# The hood's lower edge above the hob.
+hood:
+  above_electric: 0.65
+  above_gas: 0.75
+  height: 0.50              # a chimney hood's canopy, the chimney goes on to the ceiling
+  depth: 0.50
+
+# How the planner lays a kitchen out by itself.
+arrange:
+  preferred_width: 0.60     # storage modules come as close to this width as the stretch allows
+  corner_door: 0.40         # a blind corner unit's usable door; the unit is that and the worktop depth wide
+  landing: 0.60             # the worktop beside the hob, the sink and the fridge grows to this first
+  prep: 1.20                # the worktop between the sink and the hob grows to this first
+  island_lengths: [2.4, 2.0, 1.8, 1.6, 1.2]   # the island lengths it tries, longest first
+  grid: 0.05                # step of the search for the table's and the island's place
+  # The units it places (modules.yaml), each with the model it comes with; none leaves one out.
+  units:
+    sink: sink              # a unit that holds the sink
+    hob: cooking_oven       # cooking (drawers under the hob), cooking_oven (an oven under it), cooker
+    dishwasher: dishwasher
+    washer: none            # washer
+    fridge: fridge          # fridge (freestanding) or fridge_column (built in)
+    oven_column: none       # oven_column, oven_microwave_column
+    hood: chimney_hood      # chimney_hood, hood_cabinet, none
+  table: table_120          # the dining table it places (appliances.yaml, dining), none for no table
+
+# Placing by hand, on the plan and in 3D.
+edit:
+  grid: 0.05                # a dragged module moves along its wall in cells of this, from the wall's start;
+                            # the table in cells of the room; arrow keys move by one cell
+  fine: 0.01                # the cell with Alt held, and of doors and windows
+  magnet: 10                # pixels: a module dragged this close to a neighbour's edge, a wall's end or an
+                            # opening's edge lines up with it
+  island: 0.9               # metres: a floor unit dropped at least this far from every wall's units and every
+                            # island starts an island there, facing the nearest wall
+
+# Dining chairs round the table (appliances.yaml, dining).
+chair:
+  width: 0.44
+  depth: 0.48
+  seat: 0.45                # seat height
+  back: 0.88                # top of the back
+  tuck: 0.35                # share of its depth under the table when pushed in, as the planner puts them
+
+# The rules a layout is checked against. A broken one is a warning on the plan; the arrangement tries to
+# keep all of them.
+rules:
+  aisle: 1.07               # NKBA: a work aisle, one cook (42")
+  aisle_two_cooks: 1.22     # NKBA: two cooks (48")
+  walkway: 0.915            # NKBA: a walkway beside a counter (36")
+  triangle_leg: [1.22, 2.74]   # NKBA: each leg of sink–hob–fridge, 4 to 9 ft
+  triangle_total: 7.92         # NKBA: the three legs together at most (26 ft)
+  landing_sink: [0.60, 0.45]   # NKBA: worktop beside the sink, one side and the other (24" / 18")
+  landing_hob: [0.30, 0.38]    # NKBA: beside the hob, one side and the other (12" / 15")
+  landing_fridge: 0.38         # NKBA: beside the fridge's handle side (15")
+  prep: 0.90                   # NKBA: a continuous worktop for preparing food, next to the sink (36")
+  dishwasher_to_sink: 0.90     # NKBA: the dishwasher's edge within 36" of the sink's edge
+  sink_to_riser: 3.0           # the sink within this of the water riser, for the drain's slope
+  door_clearance: 0.10         # nothing of the kitchen this close to a door's opening
+  seating: 0.80                # NKBA: from a table's edge to a wall or a counter behind the chairs (32")
+  window_sill_over_worktop: 0.05  # a base run passes under a window whose sill is this much above the worktop

@@ -1,0 +1,45 @@
+# Materials of the parts no finish picker chooses, the surfaces the form lets you finish, and the plain
+# colours the pickers offer.
+#
+#   colour               sRGB
+#   metallic, roughness  glTF metallic-roughness, 0 to 1; the 3D view and the GLB file use them
+#   opacity              1 opaque; glass less
+materials:
+  carcass: {name: Carcass, colour: "#efece6", roughness: 0.6}
+  plinth: {name: Plinth, colour: "#3d3f43", roughness: 0.5}
+  steel: {name: Brushed steel, colour: "#c4c7ca", metallic: 0.85, roughness: 0.35}
+  black_glass: {name: Black glass, colour: "#17191c", roughness: 0.12}
+  window_glass: {name: Window glass, colour: "#bcd6e6", roughness: 0.05, opacity: 0.35}
+  enamel: {name: White enamel, colour: "#f3f3f0", roughness: 0.3}
+  frame: {name: Window and door frames, colour: "#f3f2ee", roughness: 0.5}
+  door_leaf: {name: Door leaf, colour: "#b08a62", roughness: 0.6}
+  radiator: {name: Radiator, colour: "#f1efe9", roughness: 0.4}
+  pipe: {name: Riser pipe, colour: "#d9d9d4", metallic: 0.2, roughness: 0.5}
+  ceiling: {name: Ceiling, colour: "#f6f4ef", roughness: 0.9}
+  chair: {name: Chairs, colour: "#3f3a36", roughness: 0.6}
+
+# Surfaces the form finishes, each with a texture of textures.yaml whose use is the surface's, or a plain
+# colour. default: what a new plan starts with ({texture: id} or {colour: "#rrggbb"}).
+finishes:
+  walls: {name: Walls, use: wallpaper, default: {colour: "#e8e2d6"}}
+  floor: {name: Floor, use: floor, default: {texture: floor_oak_planks}}
+  fronts: {name: Cabinet fronts, use: front, default: {colour: "#a3b096"}}
+  wall_fronts: {name: Wall cabinet fronts, use: front, default: {colour: "#f2efe8"}}
+  worktop: {name: Worktop, use: worktop, default: {texture: worktop_terrazzo_white}}
+  backsplash: {name: Backsplash, use: backsplash, default: {texture: backsplash_subway_white}}
+  table: {name: Table, use: front, default: {texture: front_oak_light}}
+
+# Plain colours every picker offers; any other can be typed in.
+colours:
+  - {name: Chalk white, colour: "#f2efe8"}
+  - {name: Warm grey, colour: "#c9c2b6"}
+  - {name: Greige, colour: "#a99f8f"}
+  - {name: Sage, colour: "#a3b096"}
+  - {name: Olive, colour: "#6f7350"}
+  - {name: Forest, colour: "#33493b"}
+  - {name: Navy, colour: "#2d3a52"}
+  - {name: Anthracite, colour: "#3a3d41"}
+  - {name: Terracotta, colour: "#b96a4a"}
+  - {name: Butter, colour: "#ecd9a0"}
+  - {name: Blush, colour: "#dcb7aa"}
+  - {name: Black, colour: "#1d1e20"}
