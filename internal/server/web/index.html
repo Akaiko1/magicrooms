@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Magic Rooms</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Crect x='2' y='9' width='16' height='9' rx='1' fill='none' stroke='%232f2c29' stroke-width='1.4'/%3E%3Crect x='1' y='7' width='18' height='2.4' rx='0.6' fill='%23b56236'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports": {"three": "./vendor/three/three.module.js", "three/addons/controls/OrbitControls.js": "./vendor/three/OrbitControls.js", "three/addons/environments/RoomEnvironment.js": "./vendor/three/RoomEnvironment.js"}}</script>
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="9" width="16" height="9" rx="1"/><rect x="1" y="7" width="18" height="2.4" rx="0.6" class="top"/><rect x="4" y="2" width="12" height="4" rx="0.8"/></svg>
+    <span>Magic Rooms</span>
+  </div>
+  <div class="spaces" id="spaces" role="radiogroup" aria-label="What you plan"></div>
+  <label class="name-field" title="The plan's name: its files are named after it"><input id="planName" spellcheck="false" aria-label="Plan name"></label>
+  <div class="stats" id="stats" aria-live="polite"></div>
+  <div class="bar-actions">
+    <button class="icon" id="undo" title="Undo (⌘Z)" aria-label="Undo"><svg viewBox="0 0 20 20"><path d="M7 5 3 9l4 4M3.5 9H12a5 5 0 0 1 0 10h-2"/></svg></button>
+    <button class="icon" id="redo" title="Redo (⇧⌘Z)" aria-label="Redo"><svg viewBox="0 0 20 20"><path d="m13 5 4 4-4 4M16.5 9H8a5 5 0 0 0 0 10h2"/></svg></button>
+    <button class="checks-button" id="checksButton" aria-expanded="false" aria-controls="checksPanel"><span class="dot"></span><span id="checksCount">No issues</span></button>
+    <label class="secondary file-button" title="Open a plan file (.kitchen.json)">Open<input type="file" id="openFile" accept=".json,application/json" hidden></label>
+    <button class="primary" id="exportButton">Export</button>
+  </div>
+  <div class="progress" id="progress" hidden></div>
+</header>
+
+<main class="layout">
+  <aside class="panel" id="panel" aria-label="Plan settings">
+    <nav class="panel-tabs" role="tablist" aria-label="Settings">
+      <button role="tab" data-panel="room" aria-selected="true">Room</button>
+      <button role="tab" data-panel="units" aria-selected="false" id="unitsTab">Kitchen</button>
+      <button role="tab" data-panel="finishes" aria-selected="false">Finishes</button>
+    </nav>
+    <div class="panel-body" data-panel="room" role="tabpanel">
+      <section>
+        <h2>Shape and size</h2>
+        <div class="shapes" id="shapes" role="radiogroup" aria-label="Room shape"></div>
+        <div class="sizes" id="sizes"></div>
+      </section>
+      <section>
+        <h2>In the walls</h2>
+        <div class="openings" id="openings"></div>
+        <div class="add-row" id="addOpening"></div>
+      </section>
+    </div>
+    <div class="panel-body" data-panel="units" role="tabpanel" hidden>
+      <section>
+        <h2>Start from a layout</h2>
+        <div class="layouts" id="layouts" role="radiogroup" aria-label="Kitchen layout"></div>
+        <div class="arrange-row">
+          <p class="hint" id="arrangeHint">Arranged by the planner.</p>
+          <button class="secondary" id="arrange" title="Lay the kitchen out anew for the room and the layout">Arrange</button>
+          <button class="secondary" id="clear" title="Take every unit off the walls, to put the kitchen together unit by unit">Empty</button>
+        </div>
+        <div class="notes" id="notes"></div>
+      </section>
+      <section>
+        <h2>Add units</h2>
+        <p class="hint">Drag one onto a wall, in 3D or on the plan, or click it to add it beside the unit selected.</p>
+        <div id="tray"></div>
+      </section>
+    </div>
+    <div class="panel-body" data-panel="finishes" role="tabpanel" hidden>
+      <section>
+        <h2>Finishes</h2>
+        <p class="hint finishes-hint">Or double-click a surface in 3D.</p>
+        <div class="finishes" id="finishes"></div>
+      </section>
+    </div>
+  </aside>
+
+  <section class="stage">
+    <nav class="tabs" role="tablist" aria-label="Views">
+      <button role="tab" data-tab="3d" aria-selected="true" id="tab3d">3D</button>
+      <button role="tab" data-tab="plan" aria-selected="false" id="tabPlan">Plan</button>
+      <button role="tab" data-tab="elevations" aria-selected="false" id="tabElevations">Elevations</button>
+      <span class="tab-hint" id="tabHint"></span>
+    </nav>
+    <div class="banner" id="banner" role="alert" hidden></div>
+
+    <div class="view" id="view3d" role="tabpanel" aria-labelledby="tab3d">
+      <canvas id="gl" tabindex="0" aria-label="The kitchen in 3D: drag a unit to move it, drag the room to turn it, right-drag to pan, scroll to zoom, double-click a surface to change its finish"></canvas>
+      <div class="toolbar">
+        <div class="seg" role="group" aria-label="Display">
+          <button data-display="model" aria-pressed="true" title="Solid shapes with their materials">Model</button>
+          <button data-display="points" aria-pressed="false" title="The kitchen as a point cloud, as a scanner would see it">Points</button>
+        </div>
+        <div class="seg" role="group" aria-label="Colour">
+          <button data-colour="finishes" aria-pressed="true">Finishes</button>
+          <button data-colour="classes" aria-pressed="false" title="Each kind of furniture and appliance in its class colour">Classes</button>
+        </div>
+        <label class="check" title="Flat bands of light and ink outlines"><input type="checkbox" id="cel"> Cel shading</label>
+        <label class="check" title="Hide the walls between you and the room"><input type="checkbox" id="cutaway" checked> Cutaway</label>
+        <label class="tool points-only" hidden>Spacing
+          <select id="spacing"><option value="0.005">5 mm</option><option value="0.01" selected>10 mm</option><option value="0.02">20 mm</option></select>
+        </label>
+        <label class="tool points-only" hidden>Size <input type="range" id="pointSize" min="1" max="6" step="0.5" value="2.5"></label>
+        <span class="sep"></span>
+        <button class="icon" id="topView" title="View from above" aria-label="View from above"><svg viewBox="0 0 20 20"><rect x="4" y="4" width="12" height="12" rx="1"/><path d="M4 10h12M10 4v12"/></svg></button>
+        <button class="icon" id="resetView" title="Reset the view" aria-label="Reset the view"><svg viewBox="0 0 20 20"><path d="M4 10a6 6 0 1 0 2-4.5M4 3v3.5h3.5"/></svg></button>
+      </div>
+      <div class="legend" id="legend" hidden></div>
+      <div class="pick" id="pick" hidden></div>
+      <div class="empty" id="empty3d" hidden>Loading the kitchen…</div>
+    </div>
+
+    <div class="view" id="viewPlan" role="tabpanel" aria-labelledby="tabPlan" hidden>
+      <div class="sheet-wrap" id="planWrap" tabindex="0" aria-label="Plan: drag a unit to move it, drag its handle to change its width, drag the table or a door along its wall"></div>
+      <div class="zoom">
+        <button class="icon" id="planFit" title="Fit the plan" aria-label="Fit the plan"><svg viewBox="0 0 20 20"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/></svg></button>
+        <div class="seg" role="group" aria-label="Units the pointer takes">
+          <button data-level="floor" aria-pressed="true" title="The units on the floor: base and tall units, appliances">Floor units</button>
+          <button data-level="wall" aria-pressed="false" title="The units on the wall above the worktop: wall cabinets, shelves, hoods">Wall units</button>
+        </div>
+        <label class="check" title="The sink–hob–fridge triangle and its legs"><input type="checkbox" id="showTriangle" checked> Work triangle</label>
+      </div>
+    </div>
+
+    <div class="view" id="viewElevations" role="tabpanel" aria-labelledby="tabElevations" hidden>
+      <div class="elevations" id="elevations"></div>
+    </div>
+
+    <aside class="inspector" id="inspector" hidden aria-label="Selected"></aside>
+    <aside class="checks-panel" id="checksPanel" hidden aria-label="Checks"></aside>
+    <div class="toast" id="toast" role="status" hidden></div>
+  </section>
+</main>
+
+<div class="finish-board" id="finishBoard" role="dialog" aria-modal="false" hidden></div>
+
+<dialog id="exportDialog" aria-labelledby="exportTitle">
+  <form method="dialog" id="exportForm">
+    <h2 id="exportTitle">Export the plan</h2>
+    <p class="hint">Files go to the planner's output folder, under the plan's name.</p>
+    <fieldset>
+      <legend>Vector</legend>
+      <label class="option"><input type="checkbox" name="format" value="glb" checked><span><b>3D model</b> .glb · glTF 2.0 with textures, a node per part, its class in the node's extras</span></label>
+      <label class="option"><input type="checkbox" name="format" value="svg" checked><span><b>Drawings</b> .svg · the plan and every wall's elevation, in mm</span></label>
+    </fieldset>
+    <fieldset>
+      <legend>Point cloud</legend>
+      <label class="option"><input type="checkbox" name="format" value="ply"><span><b>PLY</b> binary · x y z, normal, colour and class per point</span></label>
+      <label class="option"><input type="checkbox" name="format" value="xyz"><span><b>XYZ</b> text · x y z r g b class</span></label>
+      <label class="spacing-row">Spacing <select name="spacing"><option value="0.005">5 mm</option><option value="0.01" selected>10 mm</option><option value="0.02">20 mm</option></select><span class="hint" id="cloudEstimate"></span></label>
+    </fieldset>
+    <label class="option"><input type="checkbox" name="format" value="json" checked><span><b>Plan file</b> .kitchen.json · opens again here</span></label>
+    <div class="saved" id="savedFiles" hidden></div>
+    <div class="dialog-actions">
+      <button value="cancel" class="secondary" formnovalidate>Close</button>
+      <button id="saveButton" class="primary" value="default">Save files</button>
+    </div>
+  </form>
+</dialog>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
