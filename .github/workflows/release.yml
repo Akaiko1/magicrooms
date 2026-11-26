@@ -1,8 +1,8 @@
 name: Release
 
-# A v* tag builds Magic Rooms for macOS (one universal binary, ad-hoc signed), Windows and Linux,
-# publishes the archives as a GitHub release with the tag's message as its notes, and updates the
-# downloads page. A tag with a hyphen (v0.2.0-beta.1) is published as a pre-release.
+# A v* tag builds Magic Rooms for macOS (one universal binary, ad-hoc signed), Windows and Linux and
+# publishes the archives as a GitHub release with the tag's message as its notes. A tag with a hyphen
+# (v0.2.0-beta.1) is published as a pre-release. The downloads page lists the releases by itself.
 on:
   push:
     tags: ["v*"]
@@ -78,11 +78,3 @@ jobs:
           git fetch --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
           pre=""; case "$TAG" in *-*) pre="--prerelease" ;; esac
           gh release create "$TAG" dist/*.zip dist/SHA256SUMS --verify-tag --notes-from-tag --title "Magic Rooms ${TAG#v}" $pre
-
-  pages:
-    needs: build
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    uses: ./.github/workflows/pages.yml

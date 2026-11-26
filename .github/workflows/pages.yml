@@ -1,10 +1,9 @@
 name: Pages
 
-# The downloads page: site/ with releases.json, the ten newest releases as the page reads them. The
-# release workflow calls it after publishing (a release made with GITHUB_TOKEN starts no workflow); a
-# push to main that changes site/ updates the page between releases.
+# The downloads page, site/, published when it changes on main. The page reads the releases from the
+# GitHub API itself, so a release needs no new deployment: Pages names a deployment after its commit,
+# and a second one of the same commit (a tag on main's head) did not replace the first.
 on:
-  workflow_call:
   workflow_dispatch:
   push:
     branches: [main]
@@ -24,26 +23,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      # The page as it is on main, whatever tag started the run.
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-
-      - name: List the releases
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq '.[] | select(.draft | not)' |
-            jq -s --arg repo "$GITHUB_REPOSITORY" --arg run "$RUN_URL" '{
-              repo: $repo, built: (now | todate), run: $run,
-              releases: (sort_by(.published_at) | reverse | .[:10] | map({
-                tag: .tag_name, name, published: .published_at, url: .html_url, prerelease,
-                assets: [.assets[] | {name, size, url: .browser_download_url, sha256: ((.digest // "") | sub("^sha256:"; ""))}]
-              }))
-            }' > site/releases.json
-          jq -r '.releases[] | "\(.tag): \(.assets | length) files"' site/releases.json
 
       - uses: actions/configure-pages@v6
 

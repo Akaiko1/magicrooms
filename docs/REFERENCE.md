@@ -355,6 +355,7 @@ The tests cover:
 - the drawings, a door's and a window's own faces on an elevation among them;
 - the API, including refused requests and files outside the served folders.
 
-Releases are built by GitHub Actions when a `v*` tag is pushed (`.github/workflows/release.yml`): the
-tests, then archives for macOS (one universal binary), Windows and Linux with the catalog, and the
-downloads page (`site/`, `.github/workflows/pages.yml`).
+Releases are built by GitHub Actions when an annotated `v*` tag is pushed (`.github/workflows/release.yml`):
+the tests, then archives for macOS (one universal binary), Windows and Linux with the catalog, published
+with the tag's message as the release notes. The downloads page (`site/`) reads the releases from the
+GitHub API in the browser; `.github/workflows/pages.yml` publishes it when `site/` changes on main.

@@ -1,6 +1,7 @@
-// Fills the downloads page from releases.json, which the pages workflow writes from the repository's
-// releases: one card per system for the newest release, its sizes and checksums, and the recent releases.
-// Without the file the page keeps its links to the releases on GitHub.
+// Fills the downloads page from the repository's releases, read from the GitHub API in the browser so
+// that a new release shows without publishing the page again: one card per system for the newest
+// release, its sizes and checksums, and the recent releases. When the API cannot be reached (or its
+// hourly limit for this visitor is used up) the page keeps its links to the releases on GitHub.
 
 const SYSTEMS = {
   macos: { name: "macOS", order: 0 },
@@ -12,6 +13,8 @@ const ARCHES = { universal: "Apple Silicon and Intel", amd64: "x64", arm64: "ARM
 const ARCHIVE = /-(macos|windows|linux)-(universal|amd64|arm64)\.zip$/;
 
 const $ = (id) => document.getElementById(id);
+// The repository whose releases the page lists.
+const REPO = document.body.dataset.repo;
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -95,24 +98,21 @@ function renderHistory(releases) {
 }
 
 async function load() {
-  let data;
+  let list;
   try {
-    const response = await fetch("releases.json", { cache: "no-cache" });
+    const response = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=10`, { headers: { Accept: "application/vnd.github+json" } });
     if (!response.ok) return;
-    data = await response.json();
+    list = await response.json();
   } catch {
     return;
   }
-  const releases = (data.releases || []).filter((r) => r.assets?.length);
+  const releases = list.filter((r) => !r.draft && r.assets?.length).map((r) => ({
+    tag: r.tag_name, published: r.published_at, url: r.html_url, prerelease: r.prerelease,
+    assets: r.assets.map((a) => ({ name: a.name, size: a.size, url: a.browser_download_url, sha256: (a.digest || "").replace(/^sha256:/, "") })),
+  }));
   const newest = releases.find((r) => !r.prerelease) || releases[0];
   if (newest) renderDownloads(newest, thisSystem());
   renderHistory(releases);
-  if (data.built) {
-    const built = $("built");
-    built.append(`Updated ${day(data.built)}`);
-    if (data.run) built.append(" by ", el("a", { href: data.run, textContent: "this workflow run" }));
-    built.append(".");
-  }
 }
 
 function wireViewer() {
