@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Magic Rooms</title>
+<meta name="description" content="Plan a kitchen in your browser, in 3D and on a floor plan. Free downloads for macOS, Windows and Linux.">
+<meta property="og:title" content="Magic Rooms">
+<meta property="og:description" content="Plan a kitchen in your browser, in 3D and on a floor plan.">
+<meta property="og:image" content="screenshots/kitchen-3d.jpg">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Crect x='2' y='9' width='16' height='9' rx='1' fill='none' stroke='%232f2c29' stroke-width='1.4'/%3E%3Crect x='1' y='7' width='18' height='2.4' rx='0.6' fill='%23b56236'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="#top" aria-label="Magic Rooms">
+    <svg class="mark" viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="9" width="16" height="9" rx="1"/><rect x="1" y="7" width="18" height="2.4" rx="0.6" class="top"/><rect x="4" y="2" width="12" height="4" rx="0.8"/></svg>
+    <span>Magic Rooms</span>
+  </a>
+  <nav aria-label="Sections">
+    <a href="#download">Download</a>
+    <a href="#first-start">First start</a>
+    <a href="#releases">Releases</a>
+    <a href="https://github.com/Akaiko1/magicrooms">Source</a>
+  </nav>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <div class="hero-text">
+      <p class="eyebrow">Kitchen planner · macOS, Windows, Linux</p>
+      <h1>Plan a kitchen in your browser.</h1>
+      <p class="lede">Give it the room and its doors and windows. Let it lay out a kitchen by the usual planning
+        rules, or build one unit by unit, in 3D or on the plan. It checks the plan as you go and saves it
+        as a 3D model, drawings and a labelled point cloud.</p>
+      <div class="cta">
+        <a class="button primary" id="primaryDownload" href="#download">Download</a>
+        <span class="cta-meta" id="primaryMeta">Free, runs on your computer, nothing to install</span>
+      </div>
+      <p class="also" id="otherSystems" hidden><a href="#download">Other systems</a></p>
+    </div>
+    <div class="hero-visual">
+      <figure class="sheet">
+        <img src="screenshots/hero.jpg" width="1400" height="1151" alt="An L-shaped kitchen with a dining table, in the 3D view of Magic Rooms">
+      </figure>
+      <div class="chain" aria-hidden="true"><span>3D</span><span>Plan</span><span>Elevations</span><span>Point cloud</span></div>
+    </div>
+  </section>
+
+  <section class="gallery" aria-label="Screenshots">
+    <figure><button class="shot" data-full="screenshots/drag-3d.jpg"><img src="screenshots/drag-3d.jpg" loading="lazy" width="1600" height="913" alt="A wall cabinet dragged onto a wall in 3D, the free wall either side measured"></button>
+      <figcaption>Drag a unit onto a wall. The free wall either side is measured as you go.</figcaption></figure>
+    <figure><button class="shot" data-full="screenshots/plan.jpg"><img src="screenshots/plan.jpg" loading="lazy" width="1600" height="913" alt="The dimensioned plan with the work triangle and a hob selected"></button>
+      <figcaption>The plan: dimensions, the work triangle, the selected unit's model and width.</figcaption></figure>
+    <figure><button class="shot" data-full="screenshots/island.jpg"><img src="screenshots/island.jpg" loading="lazy" width="1600" height="913" alt="An island kitchen with a dining table and four chairs"></button>
+      <figcaption>Drop a unit on open floor and it starts an island.</figcaption></figure>
+    <figure><button class="shot" data-full="screenshots/elevations.jpg"><img src="screenshots/elevations.jpg" loading="lazy" width="1600" height="913" alt="Elevations of two walls with unit widths and heights"></button>
+      <figcaption>Elevations: each wall as seen from the room.</figcaption></figure>
+    <figure><button class="shot" data-full="screenshots/points.jpg"><img src="screenshots/points.jpg" loading="lazy" width="1600" height="913" alt="The kitchen as a point cloud coloured by class, with the class legend"></button>
+      <figcaption>The point cloud, every point labelled with what it belongs to.</figcaption></figure>
+    <figure><button class="shot" data-full="screenshots/finishes.jpg"><img src="screenshots/finishes.jpg" loading="lazy" width="1600" height="913" alt="The finishes board for cabinet fronts with textures and colours"></button>
+      <figcaption>Hover over a finish to try it on, click to keep it.</figcaption></figure>
+  </section>
+
+  <section class="section" id="download" aria-labelledby="download-title">
+    <div class="section-head"><span class="ring" aria-hidden="true">A</span><h2 id="download-title">Download</h2></div>
+    <p class="section-lede" id="releaseLine">Unpack the zip and start <code>magicrooms</code>. Keep the <code>catalog</code> folder next to it.</p>
+    <ul class="downloads" id="downloads">
+      <li class="fallback">The downloads are on the <a href="https://github.com/Akaiko1/magicrooms/releases">releases page</a>.</li>
+    </ul>
+  </section>
+
+  <section class="section" id="first-start" aria-labelledby="first-start-title">
+    <div class="section-head"><span class="ring" aria-hidden="true">B</span><h2 id="first-start-title">First start</h2></div>
+    <p class="section-lede">Double-click <code>magicrooms</code>. It opens the planner in your browser at
+      <code>http://127.0.0.1:8095</code> and keeps a terminal window open; close that window to stop it.
+      Exported plans go into an <code>output</code> folder beside it. The builds aren't signed by Apple or
+      Microsoft, so the first start takes one extra step.</p>
+    <div class="steps">
+      <article id="first-start-macos">
+        <h3>macOS 12 or newer</h3>
+        <p class="note">One download for Apple Silicon and Intel Macs.</p>
+        <ol>
+          <li>Unzip it and double-click <code>magicrooms</code>. When macOS refuses to open it, choose Done.</li>
+          <li>Open System Settings → Privacy &amp; Security, scroll down and press Open Anyway.</li>
+          <li>Confirm once more. From then on it opens normally.</li>
+        </ol>
+        <p class="note">Or clear the download flag in Terminal, in the folder you unzipped into:</p>
+        <pre><code>xattr -dr com.apple.quarantine magicrooms-*</code></pre>
+      </article>
+      <article id="first-start-windows">
+        <h3>Windows 10 or 11</h3>
+        <p class="note">x64 for most PCs, ARM64 for Snapdragon laptops.</p>
+        <ol>
+          <li>Unzip it and double-click <code>magicrooms.exe</code>.</li>
+          <li>If SmartScreen stops it, click More info, then Run anyway.</li>
+        </ol>
+      </article>
+      <article id="first-start-linux">
+        <h3>Linux</h3>
+        <p class="note">64-bit, x64 or ARM64; any browser.</p>
+        <ol>
+          <li>Unzip it and run <code>./magicrooms</code> from the unpacked folder.</li>
+          <li>If the file manager dropped the run permission: <code>chmod +x magicrooms</code></li>
+        </ol>
+      </article>
+    </div>
+  </section>
+
+  <section class="section" id="output" aria-labelledby="output-title">
+    <div class="section-head"><span class="ring" aria-hidden="true">C</span><h2 id="output-title">What you take away</h2></div>
+    <dl class="formats">
+      <div><dt>Plan file</dt><dd>The kitchen as JSON, to open again or to hand on.</dd></div>
+      <div><dt>3D model</dt><dd>GLB with its textures, every part named after what it is.</dd></div>
+      <div><dt>Drawings</dt><dd>The plan and one elevation per wall, as SVG in millimetres.</dd></div>
+      <div><dt>Point cloud</dt><dd>PLY or XYZ at 5, 10 or 20 mm, with normals, colours and one of 22 classes per point.</dd></div>
+    </dl>
+  </section>
+
+  <section class="section" id="releases" aria-labelledby="releases-title">
+    <div class="section-head"><span class="ring" aria-hidden="true">D</span><h2 id="releases-title">Recent releases</h2></div>
+    <ul class="history" id="history">
+      <li class="fallback">See the <a href="https://github.com/Akaiko1/magicrooms/releases">releases page</a>.</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="foot">
+  <p>Source, issues and the full manual on <a href="https://github.com/Akaiko1/magicrooms">GitHub</a>.
+    Built with <a href="https://threejs.org">three.js</a> (MIT) and <a href="https://github.com/IBM/plex">IBM Plex</a> (SIL OFL);
+    textures from ambientCG, cgbookcase and Poly Haven (CC0).</p>
+  <p class="built" id="built"></p>
+</footer>
+
+<dialog class="viewer" id="viewer" aria-label="Screenshot">
+  <form method="dialog"><button class="close" aria-label="Close">×</button></form>
+  <img alt="">
+</dialog>
+</body>
+</html>
