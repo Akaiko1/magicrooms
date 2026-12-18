@@ -92,7 +92,8 @@ func upgrade(cat *catalog.Catalog, file map[string]any) {
 		}
 	}
 	for _, item := range objects(file["items"]) {
-		if given(item, "model") {
+		// A table of a file made before there were models takes one; a bench or a bar counter always names its own.
+		if kind, _ := item["kind"].(string); given(item, "model") || kind != "" && kind != catalog.KindDining {
 			continue
 		}
 		item["model"] = cat.Table("").ID

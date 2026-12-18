@@ -207,20 +207,50 @@ func Plan(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, page bool) st
 		}
 		s.add(`</g>`)
 	}
+	for _, bar := range a.Bars {
+		s.add(`<g class="item" data-item="%d"><title>%s</title>`, bar.Item, named("bar"))
+		for k, stool := range bar.Chairs {
+			c := stool.Centre()
+			s.add(`<g class="chair-group" data-item="%d" data-chair="%d"><title>%s</title><circle class="chair" cx="%.1f" cy="%.1f" r="%.0f"/></g>`,
+				bar.Item, k, named("stool"), sh.x(c), sh.y(c), stool.Length*500)
+		}
+		s.add(`<polygon class="table" points="%s"/>`, sh.poly(bar.Outline...))
+		// Its legs and its brackets are under its top: dashed, as all that is hidden or overhead.
+		for _, leg := range bar.Legs {
+			s.add(`<polygon class="overhang" points="%s"/>`, sh.poly(leg.Outline...))
+		}
+		for _, bracket := range bar.Brackets {
+			c := bracket.Corners()
+			s.add(`<polygon class="overhang" points="%s"/>`, sh.poly(c[:]...))
+		}
+		s.add(`</g>`)
+	}
 	for _, p := range a.Placed {
 		module(s, sh, cat, a, p)
 	}
-	// A radiator behind units is dashed over them, as all that is hidden or overhead.
+	// A bar counter over units is dashed over them, its edge taking the pointer.
+	for _, bar := range a.Bars {
+		over := func(p plan.Placed) bool {
+			return slices.ContainsFunc(p.Parts(p.Back, p.Depth), func(part []geom.Vec2) bool {
+				return slices.ContainsFunc(bar.Parts, func(top []geom.Vec2) bool { return geom.Overlap(top, part) })
+			})
+		}
+		if slices.ContainsFunc(a.Placed, over) {
+			s.add(`<g class="item" data-item="%d"><polygon class="overhang" points="%s"/></g>`, bar.Item, sh.poly(bar.Outline...))
+		}
+	}
+	// A radiator behind units or under a bar counter is dashed over them, as all that is hidden or overhead, and takes
+	// the pointer.
 	for i, opening := range spec.Room.Openings {
 		if opening.Kind != "radiator" {
 			continue
 		}
 		at := plan.Radiator(cat, walls[opening.Wall], opening)
 		corners := at.Corners()
-		takes := func(p plan.Placed) bool {
-			return slices.ContainsFunc(p.Parts(p.Back, p.Depth), func(part []geom.Vec2) bool { return geom.Overlap(corners[:], part) })
-		}
-		if slices.ContainsFunc(a.Placed, takes) {
+		meets := func(part []geom.Vec2) bool { return geom.Overlap(corners[:], part) }
+		takes := func(p plan.Placed) bool { return slices.ContainsFunc(p.Parts(p.Back, p.Depth), meets) }
+		under := func(bar plan.Bar) bool { return slices.ContainsFunc(bar.Parts, meets) }
+		if slices.ContainsFunc(a.Placed, takes) || slices.ContainsFunc(a.Bars, under) {
 			corners := at.Corners()
 			s.add(`<g class="opening" data-opening="%d"><polygon class="overhang" points="%s"/></g>`, i, sh.poly(corners[:]...))
 		}

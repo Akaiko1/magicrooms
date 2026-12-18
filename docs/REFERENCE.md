@@ -53,6 +53,8 @@ How the planner behaves in detail, what it writes, and what you can change in it
 | Wall unit | a wall cabinet, an open shelf or a hood: it hangs on the wall above the worktop |
 | Corner unit | a unit that fills a corner of the room: a blind one stands at one wall, an L-shaped or a diagonal one against both |
 | Placed freely | a floor unit taken off the walls by hand: it stands where it is put, lined up with nothing |
+| Bar counter | a raised top to sit at on bar stools: on legs, held by brackets at a wall or resting on units, over whatever is lower than it |
+| Knee room | the free floor under a counter before a stool, from the counter's edge in, where the knees of someone sitting go |
 | Work triangle | the sink, the hob and the fridge, and the walk between them |
 
 ## Running
@@ -131,16 +133,19 @@ A size that cannot be taken stays in its field with the reason under it, until y
   unit away, at the walls and standing free, to start from nothing; tables, chairs and benches stay.
 - *Add units and furniture*: base units, tall units, appliances and wall units, each at the width it
   comes in; the appliances by the kitchen's work zones (cooking, washing, cooling, heating), every hood
-  and microwave among them; and under *Furniture* tables, a corner bench, with a small table or
-  without, and a chair. Drag one into the room in 3D or on the plan, or click it: a hood goes over a
+  and microwave among them; under *Furniture* tables, a corner bench, with a small table or
+  without, and a chair; under *Bar counters* one of each shape and a bar stool. Drag one into the room
+  in 3D or on the plan, or click it: a hood goes over a
   hob (the one selected first), a wall unit over the unit selected, each where some wall over it is
   free and nothing has to move; else it goes beside the unit selected, else into the first free stretch
   of the walls. A floor unit dropped on open floor, far from the walls' units, stands free
   there (see *Units standing free and islands*). An L-shaped or a diagonal corner unit, clicked, goes
   into a free square corner of the room (see *Corner units*). A table goes where it is dropped, or where there is
-  room nearest the middle of the room; a bench, clicked, into a free corner. A chair joins the table
-  whose edge is nearest where it is dropped; clicked, it goes to the table selected, where there is room
-  at it.
+  room nearest the middle of the room; a bench, clicked, into a free corner. A bar counter dropped
+  within 900 mm of a wall stands with its back to it, else where it is dropped; clicked, it goes where
+  there is room nearest the middle of the room. A chair joins the table whose edge is nearest where it is
+  dropped, a stool the counter; clicked, each goes to the table or the counter selected, where there is
+  room at it.
 
 **Sizes.** A unit's width, depth and height are any you type in, within limits (`kitchen.yaml`,
 `sizes`): a fridge of 800 × 730 mm stands on the plan as one. The widths a unit comes in are beside
@@ -250,6 +255,49 @@ with no room left beside it goes to the next free place.
 *Add its table* puts a small table into its corner, its edge a little over the seats. The two move on
 their own.
 
+**Bar counters.** A bar counter is a top to sit at on bar stools. It stands on its legs, is held by
+brackets where its edge runs along a wall, or rests on units whose worktop is under its top. It comes in four
+shapes, and *Shape* in the inspector swaps one for another where it stands:
+
+| Shape | Its top |
+|---|---|
+| *Straight* | a rectangle |
+| *Rounded end* | its right end a half circle |
+| *L-shaped* | a second arm, *Other arm* long, coming forward at its right end |
+| *Half-moon* | a half ring, its straight side at its back, as wide as it is across |
+
+Its *Length* (a half-moon's *Width*) is 600 to 4000 mm, its *Depth* 250 to 1000 mm and no more than its
+length (half its width for a half-moon), its *Height* 700 to 1200 mm to the top: a bar is about 1050 mm
+high, a counter-height one 900 mm, and the models come at those. Its top goes over whatever is lower
+than its underside: a radiator, base units, a window's sill. It may stand before a window as a worktop
+may, and the plan warns where it rises over the sill; its legs never stand before one. Nothing of it
+goes into a unit, a door's or an arch's way, the water riser or the tap of a sink.
+
+*Legs* are a kind and a number, 0 to 6:
+
+| Leg | |
+|---|---|
+| *Pipe* | 50 mm across, to the floor |
+| *Ceiling pipe* | 50 mm across, from the floor up through the top to the ceiling |
+| *Post* | 60 mm square |
+| *End panel* | 40 mm thick, as deep as the counter, square to its end and flush with it; on a half-moon a few millimetres short of its curved edges, so that it stays under the top |
+
+They stand under the middle of the top, evenly: with two or more the outer ones 100 mm in from its ends
+(an end panel 20 mm), one alone at its right end (an L-shaped counter's: the end of its other arm). A
+number of legs that would stand in one another is greyed out. Where the edge of the top runs along a wall,
+no farther than 50 mm from it, brackets hold it, at most 450 mm apart; a bracket that would stand in
+something, such as a radiator under the top, is left out. A counter with no legs has to be held by a wall or rest on units. The
+plan draws its legs and brackets, and says where it wants another leg (see *Planning rules*).
+
+**Bar stools.** A stool is a round seat 400 mm across, 280 mm under the counter's top. A model comes
+with its stools, along its front, 600 mm apart and a quarter of each under the top; a half-moon's
+round its curve. They move and turn with the counter, each also on its own as a chair does; *Add a
+stool* (or `D`) puts one more where there is room, along the front first, then the back. A stool goes
+under the top no farther than its middle, and never into a leg. A counter made deeper, or an L-shaped one
+given a longer other arm, keeps its back where it was and comes forward. When the counter changes its
+shape, sizes or legs, each stool stays at the stretch of the counter it was at, as far from its edge,
+and one with no room left goes to the next free place. *Delete* takes the counter away with its stools.
+
 **The gas boiler** hangs on a wall. Nothing stands in its pipes and its flue; it warns when a hob is
 closer than 100 mm sideways and when less than 700 mm is free in front of it. These are planning
 distances: the boiler's manual and the local gas rules decide.
@@ -286,12 +334,12 @@ have the recoloured texture too.
 |---|---|
 | drag a unit | move it along the walls (see *Placing a unit*) |
 | drag something from *Add units* | put a new one in the room |
-| click a unit, a table, a bench, a chair or anything in a wall | select it |
+| click a unit, a table, a bench, a chair, a bar counter, a stool or anything in a wall | select it |
 | click a face on an elevation | select what it is of |
 | drag the ● at a selected unit's edge (plan) | its width, snapping to the widths it comes in; any in 10 mm steps with `Alt` |
 | drag the ✥ over an island | move the whole island, in 50 mm cells |
-| drag a table or a bench | move it over the floor, a table with its chairs, in 50 mm cells |
-| drag a chair | move it on its own, in 50 mm cells |
+| drag a table, a bench or a bar counter | move it over the floor, a table with its chairs and a counter with its stools, in 50 mm cells |
+| drag a chair or a stool | move it on its own, in 50 mm cells |
 | drag a door, an arch, a window, a radiator or the riser | slide it along its wall |
 | drag the room (3D), right-drag, scroll | turn, pan, zoom |
 | drag the paper, scroll (plan) | pan, zoom |
@@ -301,10 +349,10 @@ have the recoloured texture too.
 | Keys | |
 |---|---|
 | `←` `→` | move the selected unit or opening 50 mm along its wall, 10 mm with `Alt` |
-| arrows | move a table, a bench, a chair or a unit standing free over the floor |
+| arrows | move a table, a bench, a chair, a bar counter, a stool or a unit standing free over the floor |
 | `⇧` + `←` `→` | the selected unit's next width down or up |
-| `R` | turn what is selected 90°: a unit, its whole island, a table with its chairs, a bench, a chair |
-| `D` | duplicate the unit; one more chair at the table |
+| `R` | turn what is selected 90°: a unit, its whole island, a table with its chairs, a counter with its stools, a bench, a chair, a stool |
+| `D` | duplicate the unit; one more chair at the table, one more stool at the counter |
 | `⌫` | delete what is selected |
 | `⌘Z`, `⇧⌘Z` | undo, redo (Ctrl on Windows and Linux) |
 | `Esc` | cancel a drag, close a board, clear the selection |
@@ -323,21 +371,22 @@ and offers it as a file.
 
 | File | What |
 |---|---|
-| `<name>.kitchen.json` | the plan as JSON: what it plans (`space`), room, layout, finishes, the runs (each unit's kind, width, `at`: where it starts along its wall from the wall's start, its right corner as seen from the room, metres, and `model`: its appliance's; `free: true` on an island's run of one unit placed freely), the tables with their models and `chairs`, the benches. An opening's `offset` is from the wall's start too, whatever `measure_from` says |
+| `<name>.kitchen.json` | the plan as JSON: what it plans (`space`), room, layout, finishes, the runs (each unit's kind, width, `at`: where it starts along its wall from the wall's start, its right corner as seen from the room, metres, and `model`: its appliance's; `free: true` on an island's run of one unit placed freely), the tables with their models and `chairs`, the benches, the bar counters (`kind: "bar"`) with their models and `chairs`, their stools. An opening's `offset` is from the wall's start too, whatever `measure_from` says |
 | `<name>.glb` | the 3D model, glTF 2.0, y up, metres. Its nodes are named `<part> (<class>)`, and each node's extras hold the class key and id. Textures are embedded and tile at their real size |
-| `<name>_plan.pdf`, `<name>_elevations.pdf`, `<name>_specification.pdf` | the project's documents to print: the plan on an A3 sheet and each wall's elevation on one of its own, at the largest scale of the GOST 2.302 series that fits (all the walls at one), with the rows of sizes from the corner; the specification on A4: the room; each unit with what it holds (its appliance, and the one it holds besides, such as an oven under a hob), its wall (both, for a corner unit against two; *Island* or *Placed freely* off the walls), its distance from the corner (less than nothing for one that runs past the wall's end), how far off the wall it stands and its sizes, an open shelf as high as its board; what stands in the walls; each table and bench as it is now, its shape, sizes and chairs; the finishes. Each sheet has a title block: the plan's name, the sheet, its scale, the corner the sizes are from, the day it was made. The sheets and scales are `documents` in `catalog/kitchen.yaml` |
+| `<name>_plan.pdf`, `<name>_elevations.pdf`, `<name>_specification.pdf` | the project's documents to print: the plan on an A3 sheet and each wall's elevation on one of its own, at the largest scale of the GOST 2.302 series that fits (all the walls at one), with the rows of sizes from the corner; the specification on A4: the room; each unit with what it holds (its appliance, and the one it holds besides, such as an oven under a hob), its wall (both, for a corner unit against two; *Island* or *Placed freely* off the walls), its distance from the corner (less than nothing for one that runs past the wall's end), how far off the wall it stands and its sizes, an open shelf as high as its board; what stands in the walls; each table, bench and bar counter as it is now, its shape, sizes, legs and chairs or stools; the finishes. Each sheet has a title block: the plan's name, the sheet, its scale, the corner the sizes are from, the day it was made. The sheets and scales are `documents` in `catalog/kitchen.yaml` |
 | `<name>_plan.svg`, `<name>_wall_<A…>.svg` | the plan and the elevations, 1 unit = 1 mm |
 | `<name>.ply` | the point cloud, binary: `x y z` (metres, z up), `nx ny nz`, the colour as RGB (`red green blue`), `class`. The header names the classes; CloudCompare shows `class` as a scalar field |
 | `<name>.xyz` | the same points as text: `x y z r g b class` |
 
 What is left out of a plan file is as it comes: a unit's `depth`, `height` and `gap` (how far its back is
-off the wall), an open shelf's `bottom` (how high its board hangs, metres), a table's `shape`, `width` and `depth`, a door's `hinge` (`"end"`: at the end of its
+off the wall), an open shelf's `bottom` (how high its board hangs, metres), a table's `shape`, `width` and `depth`, a bar counter's `width`, `depth`, `height`, `side` (an L-shaped one's other arm), `legs` (how many) and `leg` (their kind, an id of `bar.legs` in `kitchen.yaml`), a door's `hinge` (`"end"`: at the end of its
 opening along the wall, else at its start) and `swing` (`"out"`: out of the room, else into it). A finish
 is a `texture`, a `colour`, or both for a recoloured texture.
 
 A table's `chairs` lists where each chair stands in the table's own frame, so that they move and turn
 with it: `x` along the table's width and `y` across it from its middle, metres, and `facing`, the way
-the chair faces in degrees from the table's width. `null` (or no `chairs`) means the chairs its model
+the chair faces in degrees from the table's width. A bar counter's `chairs` are its stools, the same way
+in the frame of the box round its top. `null` (or no `chairs`) means the chairs its model
 comes with; `[]` means none.
 
 The point cloud samples every visible surface evenly at the spacing you choose. A textured surface's
@@ -366,15 +415,15 @@ microwaves are built into a wall cabinet or above the oven in a tall column.
 
 | id | key | id | key | id | key |
 |---|---|---|---|---|---|
-| 0 | floor | 8 | wall_cabinet | 16 | hood |
-| 1 | wall | 9 | tall_cabinet | 17 | fridge |
-| 2 | ceiling | 10 | worktop | 18 | dishwasher |
-| 3 | door | 11 | backsplash | 19 | washer |
-| 4 | window | 12 | sink | 20 | table |
-| 5 | radiator | 13 | hob | 21 | chair |
-| 6 | riser | 14 | oven | 22 | arch |
-| 7 | base_cabinet | 15 | microwave | 23 | boiler |
-| | | | | 24 | bench |
+| 0 | floor | 9 | tall_cabinet | 18 | dishwasher |
+| 1 | wall | 10 | worktop | 19 | washer |
+| 2 | ceiling | 11 | backsplash | 20 | table |
+| 3 | door | 12 | sink | 21 | chair |
+| 4 | window | 13 | hob | 22 | arch |
+| 5 | radiator | 14 | oven | 23 | boiler |
+| 6 | riser | 15 | microwave | 24 | bench |
+| 7 | base_cabinet | 16 | hood | 25 | bar |
+| 8 | wall_cabinet | 17 | fridge | 26 | stool |
 
 ## The catalog
 
@@ -384,9 +433,9 @@ key, and a test loads the shipped catalog.
 
 | File | What |
 |---|---|
-| `kitchen.yaml` | standard dimensions: plinth, carcass, worktop, wall cabinets, tall units, handles, fillers, hood, chairs (and how far one pushed in stands under the table, half its depth at most), the tables' legs, the corner bench and the table that comes with it; the sizes a thing can be given by hand (`sizes`, with `corner_front`: how much longer a corner unit's arm is than the unit is deep). How the planner arranges (preferred module width, island lengths, the units and the table it places); how things move by hand (`edit`: the grid, the fine grid with `Alt`, the magnet in pixels, how far from the walls' units a dropped unit stands free); and the planning rules with their sources |
+| `kitchen.yaml` | standard dimensions: plinth, carcass, worktop, wall cabinets, tall units, handles, fillers, hood, chairs (and how far one pushed in stands under the table, half its depth at most), the tables' legs, the corner bench and the table that comes with it; a bar counter (`bar`): its top, the kinds of leg, the brackets at a wall and the stools; the sizes a thing can be given by hand (`sizes`, with `corner_front`: how much longer a corner unit's arm is than the unit is deep). How the planner arranges (preferred module width, island lengths, the units and the table it places); how things move by hand (`edit`: the grid, the fine grid with `Alt`, the magnet in pixels, how far from the walls' units a dropped unit stands free); and the planning rules with their sources |
 | `modules.yaml` | the units: their row (base, tall, freestanding, wall), fronts, the corner shape of a corner unit (`corner`: blind, l or diagonal), the appliance each holds and the models of it it takes (the first it comes with), what else it holds (an oven under a hob), the widths it comes in, the wall unit the arrangement hangs above it |
-| `appliances.yaml` | the models of each appliance kind with their sizes, and the kitchen work zone of each kind; the tables with their shape (one of each shape at least) and the chairs each comes with; the corner benches |
+| `appliances.yaml` | the models of each appliance kind with their sizes, and the kitchen work zone of each kind; the tables with their shape (one of each shape at least) and the chairs each comes with; the corner benches; the bar counters with their shape (one of each at least), sizes, stools and legs. Without bar counters the planner offers none |
 | `spaces.yaml` | the kinds of room in the switcher, and which of them the planner plans |
 | `materials.yaml` | fixed materials (carcass, steel, glass…), the finished surfaces with their defaults, the plain colour palette |
 | `textures.yaml`, `textures/` | the textures: what each is for, the real size one tile covers, source (a web address), author, licence |
@@ -419,6 +468,19 @@ edited it. Their numbers are in `kitchen.yaml`, `rules`.
 - **Seating**: every chair inside the room, off the units and the doors' way. Behind one that stands so
   and faces its table, 800 mm from the table's edge to a wall or a cabinet; behind an island with seats
   the same.
+- **Bar counters**:
+  - held up by its legs, brackets at a wall or units it rests on, else an error; its legs not in one
+    another;
+  - an end reaching 300 mm or more past its last leg or bracket wants a leg under it;
+  - at most 1600 mm between two legs or brackets: a planning assumption, as no maker gives one
+    (Worktop Express puts two legs under the ends of a bar for three, some 1.8 m);
+  - its underside 100 mm or more over a radiator under it, for its heat;
+  - its top under a window's sill, as a worktop's.
+- **Bar stools**: 800 mm behind each, from the counter to a wall or a unit, as behind a chair. Before
+  each, room for the knees under the counter (NKBA): 460 mm deep under a counter 760 mm high, 380 mm at
+  910 mm, 300 mm at 1070 mm, for the nearest of these heights. It runs from the counter's edge to a wall,
+  or to a unit, a radiator or one of the counter's legs that is there at the height of the seat; the knees
+  pass over what is no higher.
 - **Gas boiler**: 100 mm sideways to a hob or a cooker (SP 402.1325800.2018 gives 10 cm from a gas
   cooker), 700 mm free in front to service it. The boiler's manual and the local gas rules decide.
 - **Heights**:
@@ -439,6 +501,16 @@ Sources:
   [a corner wall cabinet frame of 68 × 68 cm, IKEA METOD](https://mgmt.ikea.gr/en/products/metod-corner-wall-cabinet-frame/00212554/);
   [a diagonal wall cabinet, Kitchen Cabinet Kings](https://kitchencabinetkings.com/glossary/wall-diagonal-corner-cabinet/);
   [a blind corner wall cabinet 24 in wide and 12 in deep, Home Decorators](https://homedecoratorscabinetry.homedepot.com/products/wbcu2736pfgr-ndo)
+- bar counters: [bar and counter heights, Upgraded Home](https://upgradedhome.com/standard-bar-height);
+  [counter height, Wayfair](https://www.wayfair.com/sca/ideas-and-advice/guides/what-is-standard-counter-height-T23120);
+  [L-shaped and curved bars, Dimensions.com](https://www.dimensions.com/element/bar-l-shape-curve);
+  [legs under a breakfast bar, how many and where, Worktop Express](https://www.worktop-express.co.uk/use-legs-for-breakfast-bar-support);
+  [fitting breakfast bar legs, Worktop Express](https://www.worktop-express.co.uk/install-breakfast-bar-legs-kitchen-worksurfaces/);
+  [bar brackets](https://productcenter.ru/products/69836/barnyie-kronshtieiny-mietallichieskiie) (in Russian);
+  [a shelf over a radiator, Homes & Gardens](https://www.homesandgardens.com/uk/solved/are-shelves-over-radiators-a-good-idea)
+- bar stools: [seat sizes and heights, WebstaurantStore](https://www.webstaurantstore.com/article/1045/bar-stool-dimensions.html);
+  [the room each takes, Wayfair](https://www.wayfair.com/sca/ideas-and-advice/guides/bar-stool-dimensions-how-to-choose-the-right-ones-T494);
+  the knee room is NKBA's (above)
 
 ## Third-party material
 
@@ -500,12 +572,16 @@ The tests cover:
   neighbour, in front of a window, into a tall unit, a hood away from the hob);
 - the chairs: the ones a model comes with, chairs set by hand moving and turning with their table, a
   chair outside the room or on the units;
+- bar counters: held up or not, at a wall, on units and in the open, too long a reach or span, legs in
+  one another, over a radiator, before a window, through the riser, a stool's room behind it and for its
+  knees; each shape on each kind of leg, the page's against the server's;
 - the placing rule of the page (`testdata/edit.test.mjs`, run by `go test` through Node when Node is
   installed, skipped otherwise): the grid, lining up, stepping aside, swapping, refusing, doors, corner
   units, tables and benches, wall units and tall units, sizes and gaps set by hand, moving to another wall,
   adding without dragging, starting an island, turning it, where an island and furniture fit, a door
   sliding along its wall, a chair moving on its own, a table moving, turning and changing its shape with
-  its chairs, where one more chair goes;
+  its chairs, where one more chair goes, a bar counter dropped by a wall and given another height or
+  more legs;
 - the line of changes (`testdata/session.test.mjs`): each made on the plan the one before it left, refused
   ones leaving it as it was, undo, redo and a new arrangement finding the same things again;
 - plans saved by earlier versions (`testdata/saves`): each opens as it was saved and is worked on with all

@@ -362,24 +362,38 @@ func specification(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, day 
 	if len(spec.Items) > 0 {
 		l.heading("Furniture")
 		var rows [][]string
-		// Each as it is now, its shape and sizes its own (plan.Furniture), its chairs those at it: not as its model came.
+		// Each as it is now, its shape, sizes and legs its own (plan.Furniture), its chairs or stools those at it: not as its
+		// model came.
 		for i, item := range spec.Items {
-			piece, chairs := plan.Furniture(cat, item), ""
+			piece, seats := plan.Furniture(cat, item), ""
 			what, size := catalog.TableNames[piece.Shape], mm(piece.Width)+" × "+mm(piece.Depth)
-			if piece.Shape == catalog.ShapeRound {
-				size = "Ø " + mm(piece.Width)
-			}
-			if item.Kind == plan.ItemBench {
+			switch {
+			case item.Kind == plan.ItemBench:
 				what = cat.Class("bench").Name
+			case item.Kind == plan.ItemBar:
+				what = catalog.BarNames[piece.Shape] + ", no legs"
+				if leg, _ := cat.Kitchen.Bar.Leg(piece.Leg); piece.Legs > 0 {
+					what = fmt.Sprintf("%s, %d × %s", catalog.BarNames[piece.Shape], piece.Legs, strings.ToLower(leg.Name))
+				}
+				for _, bar := range a.Bars {
+					if bar.Item == i {
+						seats = strconv.Itoa(len(bar.Chairs))
+						if bar.Box.Depth > piece.Depth+1e-6 { // an L-shaped or a half-moon one: the box round it, and how deep its top is
+							size = mm(bar.Box.Length) + " × " + mm(bar.Box.Depth) + ", " + mm(piece.Depth) + " deep"
+						}
+					}
+				}
+			case piece.Shape == catalog.ShapeRound:
+				size = "Ø " + mm(piece.Width)
 			}
 			for _, dining := range a.Dining {
 				if dining.Item == i {
-					chairs = strconv.Itoa(len(dining.Chairs))
+					seats = strconv.Itoa(len(dining.Chairs))
 				}
 			}
-			rows = append(rows, []string{strconv.Itoa(i + 1), what, size, mm(piece.Height), chairs})
+			rows = append(rows, []string{strconv.Itoa(i + 1), what, size, mm(piece.Height), seats})
 		}
-		l.table([]column{{"No.", 7, true, false}, {"What", 50, false, false}, {"Size", 24, true, false}, {"Height", 12, true, false}, {"Chairs", 12, true, false}}, rows)
+		l.table([]column{{"No.", 7, true, false}, {"What", 50, false, false}, {"Size", 24, true, false}, {"Height", 12, true, false}, {"Seats", 12, true, false}}, rows)
 	}
 
 	l.heading("Finishes")

@@ -437,12 +437,14 @@ export class Viewer {
   clearPreview() { this.preview(null); }
 
   // showShapes outlines the boxes of what is moved: each a unit box or cylinder stretched to its corners, or of more or
-  // fewer corners than four (a diagonal corner unit) a prism of them.
+  // fewer corners than four (a diagonal corner unit) or asked for (prism: a part of a bar counter's top) a prism of them.
+  // A shape the plan alone draws (only) is not one.
   showShapes(p) {
     const colour = p?.ok ? COPPER : CHILI, filled = p && (p.ghost || !p.ok);
     const used = { box: 0, oval: 0, prism: 0 };
-    for (const { corners, oval = false, z0, z1 } of p?.shapes || []) {
-      const kind = corners.length !== 4 ? "prism" : oval ? "oval" : "box", pool = this.outlines[kind], i = used[kind]++;
+    for (const { corners, oval = false, prism: asked = false, only, z0, z1 } of p?.shapes || []) {
+      if (only === "plan") continue;
+      const kind = asked || corners.length !== 4 ? "prism" : oval ? "oval" : "box", pool = this.outlines[kind], i = used[kind]++;
       if (!pool[i]) this.drag.add(...(pool[i] = outlined(kind)));
       const [a, b, , d] = corners, centre = middle(corners), prism = kind === "prism" && prismOf(corners, z0, z1);
       const matrix = prism ? new THREE.Matrix4() : new THREE.Matrix4().makeBasis(new THREE.Vector3(b.x - a.x, b.y - a.y, 0), new THREE.Vector3(d.x - a.x, d.y - a.y, 0), new THREE.Vector3(0, 0, z1 - z0)).setPosition(centre.x, centre.y, (z0 + z1) / 2);

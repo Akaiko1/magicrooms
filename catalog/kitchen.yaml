@@ -53,6 +53,7 @@ sizes:
   wall: {width: [0.15, 1.50], depth: [0.15, 0.80], height: [0.20, 1.50]}
   table: {width: [0.50, 3.00], depth: [0.50, 1.60]}
   bench: {width: [0.90, 3.50], depth: [0.90, 3.50]}
+  bar: {width: [0.60, 4.00], depth: [0.25, 1.00], height: [0.70, 1.20]}   # an L-shaped one's other arm as its width
   wall_gap: 0.30
   corner_front: 0.20        # a corner unit of two walls (L-shaped, diagonal): how much longer each arm is than
                             # the unit is deep, at least; the room its doors take along each wall
@@ -122,6 +123,33 @@ bench:
   table_over: 0.08          # how far a table's top may reach over the seat's edge; its legs stand clear of it
   table: nook_90            # the table (appliances.yaml, dining) that comes with a bench
 
+# A bar counter (appliances.yaml, bar): a top on legs, held at a wall by brackets, with bar stools along its front.
+# Sources (checked 2026-12): a bar 42" (107 cm) high, a counter 36" (91 cm), a stool's seat 9-12" under the top and
+# 24" of the counter for each (dimensions.com, upgradedhome.com, webstaurantstore.com, wayfair.com); a pipe 50 mm across
+# to the floor or up to the ceiling, square posts, end panels, wall brackets (worktop-express.co.uk, productcenter.ru).
+bar:
+  top: 0.04                 # how thick the top is
+  most_legs: 6              # the most legs a counter can be given
+  # The kinds of leg. shape: round (size across) | square (size a side) | panel (size thick, as deep as the counter);
+  # in: from the counter's end to the middle of the leg at that end, at least half its size; ceiling: true for one going
+  # up through the top to the ceiling. The legs stand under the middle of the top, evenly: with two or more the outer
+  # ones `in` from its ends, one alone at its right end (an L-shaped counter's: the end of its other arm).
+  legs:
+    - {id: pipe, name: Pipe, shape: round, size: 0.05, in: 0.10}
+    - {id: ceiling_pipe, name: Ceiling pipe, shape: round, size: 0.05, in: 0.10, ceiling: true}
+    - {id: post, name: Post, shape: square, size: 0.06, in: 0.10}
+    - {id: panel, name: End panel, shape: panel, size: 0.04, in: 0.02}
+  # Brackets hold the counter where its edge runs along a wall: one at least every `every`, the end ones `in` from the
+  # ends of that stretch, each `depth` from the wall (no deeper than the counter), `height` under the top and `thick`
+  # across; one that would stand in something (a radiator under the counter) is left out. reach: how far off the wall
+  # the counter's edge may stand and still be held.
+  bracket: {every: 0.45, in: 0.05, depth: 0.25, height: 0.20, thick: 0.03, reach: 0.05}
+  stool:
+    width: 0.40             # a bar stool's round seat across (16"), as wide as the floor it takes
+    below: 0.28             # its seat under the counter's top (9-12")
+    tuck: 0.25              # share of its width under the top when pushed in, as the planner puts them, up to 0.5
+    space: 0.60             # of the counter's front each stool takes (24"): how far apart the planner puts them
+
 # The rules a layout is checked against. A broken one is a warning on the plan; the arrangement tries to
 # keep all of them.
 rules:
@@ -142,6 +170,19 @@ rules:
   # A gas boiler. These are planning distances: the boiler's manual and the local gas rules decide.
   boiler_to_hob: 0.10          # sideways from a hob or a cooker (SP 402.1325800.2018 gives 10 cm from a gas cooker)
   boiler_front: 0.70           # free in front of it to service it (Viessmann's sheets ask for about this)
+  # A bar counter. Its legs, the brackets that hold it at a wall and a unit it rests on hold it.
+  bar_overhang: 0.30           # an end reaching this far or more past what holds it wants a leg (worktop-express: 300 mm)
+  bar_span: 1.60               # the most between two of what holds it: a planning assumption, no maker gives one;
+                               # worktop-express puts two legs at the ends of a three-seat bar, some 1.8 m
+  over_radiator: 0.10          # a counter's underside at least this over a radiator under it, for its heat
+                               # (a shelf over a radiator: some 100-150 mm, homesandgardens.com, wickes.co.uk)
+  # Knee room under a bar counter before each stool: from the counter's edge to a unit, a wall or a radiator under it,
+  # as deep as `depth` for a counter as high as `height` (the nearest of these heights), the heights going up. NKBA's
+  # Kitchen Planning Guidelines: 18" deep at 30" high, 15" at 36", 12" at 42".
+  bar_knees:
+    - {height: 0.76, depth: 0.46}
+    - {height: 0.91, depth: 0.38}
+    - {height: 1.07, depth: 0.30}
 
 # The project's documents, the PDF files of an export: the plan and the walls' elevations to print at scale, and the
 # specification. In mm of paper, not metres.

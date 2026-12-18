@@ -3,12 +3,14 @@
 // typed in them is lost.
 import { $, el, entry, fieldNote, group, keyed, measure, mm, svgIcon } from "./dom.js";
 import { className, optionOf, optionsOf, partOf } from "./edit.js";
+import { SEATS } from "./edits.js";
 import { LAYOUT_GLYPHS, SHAPE_GLYPHS, SPACE_GLYPHS, UNIT_GLYPHS, unitGlyph } from "./glyphs.js";
 import { openingFields, openingIcon } from "./openings.js";
 
 const LAYOUT_NAMES = { straight: "Straight", l: "L", u: "U", galley: "Galley", island: "Island" };
 // The tray's groups of units, by what a unit is: storage on the floor, tall storage, appliances (wherever they
-// stand or hang, by the kitchen's work zone), storage on the wall. Furniture follows them.
+// stand or hang, by the kitchen's work zone), storage on the wall. Furniture follows them, then the bar counters where
+// the catalog has any.
 const TRAY_GROUPS = [
   ["Base units", (k) => k.row === "base" && !k.holds],
   ["Tall units", (k) => k.row === "tall" && !k.holds],
@@ -75,7 +77,8 @@ export class Panel {
     svgIcon(glyph, "0 0 30 22"), el("span", { className: "name", textContent: what.name }), el("span", { className: "size", textContent: size }));
   }
 
-  // tray lists the units to add, each in the sizes it comes in, and the furniture.
+  // tray lists the units to add, each in the sizes it comes in, and the furniture: a chair goes to a table, a stool to a
+  // bar counter (hands.js, chair: what it goes with).
   tray() {
     const { app } = this, { catalog, edits } = app;
     const titled = (name, ...parts) => el("div", { className: "tray-group" }, el("h3", { textContent: name }), parts), grid = (tiles) => el("div", { className: "tray" }, tiles);
@@ -90,7 +93,8 @@ export class Panel {
       const { width, depth } = optionOf(catalog, kind, model), what = { name, kind, model, table };
       return this.tile(glyph, `${mm(width)}×${mm(depth)}`, what, `${name}: drag it onto the floor, or click to put it where there is room`, () => app.tell(edits.addItems(what)));
     };
-    const [{ id: bench }] = optionsOf(catalog, "bench"), { chair } = catalog.kitchen, named = (key) => className(catalog, key);
+    const [{ id: bench }] = optionsOf(catalog, "bench"), { chair, bar } = catalog.kitchen, named = (key) => className(catalog, key);
+    const seat = (glyph, size, kind, text) => this.tile(glyph, size, { name: named(SEATS[kind].seat), chair: kind }, text, () => app.tell(edits.addChair(edits.tableNear(app.selection, kind), null, kind)));
     $("tray").replaceChildren(...TRAY_GROUPS.map(([name, test]) => {
       const kinds = catalog.modules.filter(test);
       if (name !== "Appliances") return titled(name, grid(kinds.map(unit)));
@@ -99,8 +103,11 @@ export class Panel {
       ...app.served.tables.map(({ shape, name, model }) => item(name, UNIT_GLYPHS[`table_${shape}`], "dining", model)),
       item(named("bench"), UNIT_GLYPHS.bench, "bench", bench),
       item("Bench and table", UNIT_GLYPHS.nook, "bench", bench, catalog.kitchen.bench.table),
-      this.tile(UNIT_GLYPHS.chair, `${mm(chair.width)}×${mm(chair.depth)}`, { name: named("chair"), chair: true }, "A chair: drag it beside a table, or click to put one more at the table selected", () => app.tell(edits.addChair(edits.tableNear(app.selection)))),
-    ])));
+      seat(UNIT_GLYPHS.chair, `${mm(chair.width)}×${mm(chair.depth)}`, "dining", "A chair: drag it beside a table, or click to put one more at the table selected"),
+    ])), ...(app.served.bars.length ? [titled("Bar counters", grid([
+      ...app.served.bars.map(({ shape, name, model }) => item(name, UNIT_GLYPHS[`bar_${shape}`], "bar", model)),
+      seat(UNIT_GLYPHS.stool, `Ø ${mm(bar.stool.width)}`, "bar", "A bar stool: drag it beside a bar counter, or click to put one more at the counter selected"),
+    ]))] : []));
   }
 
   // ---- The plan's own ------------------------------------------------------------------------------------------

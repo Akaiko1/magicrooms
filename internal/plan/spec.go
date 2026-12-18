@@ -129,19 +129,25 @@ type Module struct {
 	Bottom float64 `json:"bottom,omitempty"`
 }
 
-// Item is furniture standing free: a dining table with its chairs, or a corner bench.
+// Item is furniture standing free: a dining table with its chairs, a corner bench, or a bar counter with its bar stools.
 type Item struct {
-	Kind  string  `json:"kind"`  // ItemDining or ItemBench, a kind of appliances.yaml
+	Kind  string  `json:"kind"`  // ItemDining, ItemBench or ItemBar, a kind of appliances.yaml
 	Model string  `json:"model"` // one of its options
-	X     float64 `json:"x"`     // the middle of the floor it stands on
+	X     float64 `json:"x"`     // the middle of the floor it stands on: of the box round it, a bar counter's
 	Y     float64 `json:"y"`
-	Angle float64 `json:"angle"` // degrees; 0: its width along x, a bench's corner at the bottom left
-	// Its own shape (a table's) and sizes, when not its model's.
+	Angle float64 `json:"angle"` // degrees; 0: its width along x, a bench's corner at the bottom left, a counter's back down
+	// Its own shape (a table's or a bar counter's) and sizes, when not its model's.
 	Shape string  `json:"shape,omitempty"`
 	Width float64 `json:"width,omitempty"`
 	Depth float64 `json:"depth,omitempty"`
-	// Chairs of a table stand where these say, in the table's own frame, so that they move and turn with
-	// it; null: the chairs its model comes with.
+	// A bar counter's own: its height, an L-shaped one's other arm, how many legs it stands on (null: its model's; 0 is
+	// one of them) and their kind, when not its model's.
+	Height float64 `json:"height,omitempty"`
+	Side   float64 `json:"side,omitempty"`
+	Legs   *int    `json:"legs,omitempty"`
+	Leg    string  `json:"leg,omitempty"`
+	// Chairs of a table, or the stools of a bar counter, stand where these say, in its own frame, so that they move and
+	// turn with it; null: those its model comes with.
 	Chairs []Seat `json:"chairs"`
 }
 
@@ -157,6 +163,7 @@ type Seat struct {
 const (
 	ItemDining = catalog.KindDining
 	ItemBench  = catalog.KindBench
+	ItemBar    = catalog.KindBar
 )
 
 // Layouts are the arrangements the planner makes.
@@ -332,26 +339,39 @@ func (s *Spec) Check(cat *catalog.Catalog) error {
 
 func checkItem(cat *catalog.Catalog, item Item) error {
 	if !catalog.Furniture(item.Kind) || !finite(item.X+item.Y+item.Angle) {
-		return fmt.Errorf(": a %s or a %s with a position", ItemDining, ItemBench)
+		return fmt.Errorf(": a %s, a %s or a %s with a position", ItemDining, ItemBench, ItemBar)
 	}
 	if _, ok := cat.Appliance(item.Kind, item.Model); !ok {
 		return fmt.Errorf(".model %q is not a model of %s in %s", item.Model, item.Kind, catalog.AppliancesFile)
 	}
-	limits := cat.Kitchen.Sizes.Table
-	if item.Kind == ItemBench {
+	limits, shapes := cat.Kitchen.Sizes.Table, catalog.TableShapes
+	switch item.Kind {
+	case ItemBench:
 		limits = cat.Kitchen.Sizes.Bench
 		if item.Shape != "" || len(item.Chairs) > 0 {
 			return fmt.Errorf(": a bench has no shape and no chairs")
 		}
+	case ItemBar:
+		limits, shapes = cat.Kitchen.Sizes.Bar, catalog.BarShapes
+		bar := cat.Kitchen.Bar
+		if item.Legs != nil && (*item.Legs < 0 || *item.Legs > bar.MostLegs) {
+			return fmt.Errorf(".legs is %d: from 0 to %d", *item.Legs, bar.MostLegs)
+		}
+		if _, ok := bar.Leg(item.Leg); item.Leg != "" && !ok {
+			return fmt.Errorf(".leg %q is not one of bar.legs in %s", item.Leg, catalog.KitchenFile)
+		}
 	}
-	if item.Shape != "" && !slices.Contains(catalog.TableShapes, item.Shape) {
-		return fmt.Errorf(".shape %q is not one of %s", item.Shape, strings.Join(catalog.TableShapes, ", "))
+	if item.Kind != ItemBar && (item.Height != 0 || item.Side != 0 || item.Legs != nil || item.Leg != "") {
+		return fmt.Errorf(": a %s has its model's height, and no other arm and no legs to choose", item.Kind)
+	}
+	if item.Shape != "" && !slices.Contains(shapes, item.Shape) {
+		return fmt.Errorf(".shape %q is not one of %s", item.Shape, strings.Join(shapes, ", "))
 	}
 	for _, size := range []struct {
 		name  string
 		value float64
 		limit catalog.Range
-	}{{"width", item.Width, limits.Width}, {"depth", item.Depth, limits.Depth}} {
+	}{{"width", item.Width, limits.Width}, {"depth", item.Depth, limits.Depth}, {"height", item.Height, limits.Height}, {"side", item.Side, limits.Width}} {
 		if size.value != 0 && !size.limit.Holds(size.value) {
 			return fmt.Errorf(".%s is %g: from %g to %g", size.name, size.value, size.limit[0], size.limit[1])
 		}
@@ -458,22 +478,44 @@ func Also(cat *catalog.Catalog, module Module, kind string) (catalog.Appliance, 
 	return cat.Appliance(kind, id)
 }
 
-// Furniture is the table or the bench an item is: its model with the item's own shape and sizes. A round
-// table is as wide as the lesser of them: the other stays for when it is given another shape.
+// Furniture is the table, the bench or the bar counter an item is: its model with the item's own shape, sizes and legs.
+// What a shape cannot have gives way, the rest staying for when it is given another shape: a round table is as wide as
+// the lesser of its sizes; a counter is no deeper than it is wide, a half-moon one than half that, and an L-shaped one's
+// other arm is no shorter than it is deep. Its other arm, of a counter of another shape, is its model's or else as long
+// as it is wide.
 func Furniture(cat *catalog.Catalog, item Item) catalog.Appliance {
 	piece, _ := cat.Appliance(item.Kind, item.Model)
 	if item.Shape != "" {
 		piece.Shape = item.Shape
 	}
-	if item.Width > 0 {
-		piece.Width = item.Width
+	for _, own := range []struct {
+		value float64
+		to    *float64
+	}{{item.Width, &piece.Width}, {item.Depth, &piece.Depth}, {item.Height, &piece.Height}, {item.Side, &piece.Side}} {
+		if own.value > 0 {
+			*own.to = own.value
+		}
 	}
-	if item.Depth > 0 {
-		piece.Depth = item.Depth
+	if item.Legs != nil {
+		piece.Legs = *item.Legs
 	}
-	if piece.Shape == catalog.ShapeRound {
+	if item.Leg != "" {
+		piece.Leg = item.Leg
+	}
+	switch piece.Shape {
+	case catalog.ShapeRound:
 		piece.Width = math.Min(piece.Width, piece.Depth)
 		piece.Depth = piece.Width
+	case catalog.BarStraight, catalog.BarRounded, catalog.BarL:
+		piece.Depth = math.Min(piece.Depth, piece.Width)
+	case catalog.BarArc:
+		piece.Depth = math.Min(piece.Depth, piece.Width/2)
+	}
+	if piece.Shape == catalog.BarL {
+		if piece.Side == 0 {
+			piece.Side = piece.Width
+		}
+		piece.Side = math.Max(piece.Side, piece.Depth)
 	}
 	return piece
 }

@@ -61,6 +61,15 @@ func (r Rect) Ellipse() []Vec2 {
 	return out
 }
 
+// Mean is the mean of points: inside a convex outline of them.
+func Mean(points []Vec2) Vec2 {
+	sum := Vec2{}
+	for _, p := range points {
+		sum = sum.Add(p)
+	}
+	return sum.Scale(1 / float64(len(points)))
+}
+
 // Centre is the rectangle's centre.
 func (r Rect) Centre() Vec2 {
 	return r.Origin.Add(r.Dir.Scale(r.Length / 2)).Add(r.Dir.Left().Scale(r.Depth / 2))
@@ -130,7 +139,7 @@ func (p Polygon) ContainsOutline(outline []Vec2) bool {
 		}
 	}
 	for i := range p {
-		if strictlyInside(outline, p[i]) {
+		if StrictlyInside(outline, p[i]) {
 			return false
 		}
 		for k := range outline {
@@ -142,14 +151,33 @@ func (p Polygon) ContainsOutline(outline []Vec2) bool {
 	return true
 }
 
-// strictlyInside says whether a point is inside a convex outline (counter-clockwise), off its edges.
-func strictlyInside(outline []Vec2, point Vec2) bool {
+// StrictlyInside says whether a point is inside a convex outline (counter-clockwise), off its edges.
+func StrictlyInside(outline []Vec2, point Vec2) bool {
 	for i, a := range outline {
 		if edge := outline[(i+1)%len(outline)].Sub(a); edge.Cross(point.Sub(a)) <= 1e-9*edge.Len() {
 			return false
 		}
 	}
 	return true
+}
+
+// StrictlyContains says whether a point is inside the polygon, off its edges: of a polygon that need not be convex.
+func (p Polygon) StrictlyContains(point Vec2) bool {
+	for i := range p {
+		if SegmentDist(point, p[i], p[(i+1)%len(p)]) <= 1e-9 {
+			return false
+		}
+	}
+	return p.Contains(point)
+}
+
+// Circle is a circle round a point as an outline of so many corners, counter-clockwise from the X axis.
+func Circle(centre Vec2, radius float64, corners int) []Vec2 {
+	out := make([]Vec2, corners)
+	for i := range out {
+		out[i] = centre.Add(FromAngle(360 * float64(i) / float64(corners)).Scale(radius))
+	}
+	return out
 }
 
 // SegmentDist is the distance from a point to the segment a–b.

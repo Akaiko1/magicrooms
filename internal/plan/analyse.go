@@ -78,13 +78,15 @@ type Analysis struct {
 	Triangle *Triangle    `json:"triangle,omitempty"`
 	Dining   []Dining     `json:"dining"`
 	Benches  []Bench      `json:"benches"`
+	Bars     []Bar        `json:"bars"`
 	Checks   []Check      `json:"checks"`
 	Summary  Summary      `json:"summary"`
 	Keepouts []Keepout    `json:"keepouts"` // what the doors, arches, windows and radiators keep clear
+	Fixtures []Fixture    `json:"fixtures"` // what a bar counter keeps clear besides: the riser, the taps
 
 	ceiling   float64 // how high it is
 	clearance float64 // kept along the walls round a keepout
-	furniture []piece // the tables, the chairs and the benches where they stand, in the order of the items
+	furniture []piece // the tables, the chairs, the benches, the bar counters and the stools where they stand, by item
 }
 
 // Analyse places the plan's modules and checks the plan against the planning rules.
@@ -93,7 +95,7 @@ func Analyse(cat *catalog.Catalog, spec *Spec) *Analysis {
 	// Lists stay lists when empty: the page reads them as such.
 	a := &Analysis{Outline: Outline(spec.Room), Walls: walls, Keepouts: keepouts(cat, spec, walls),
 		ceiling: spec.Room.Height, clearance: cat.Kitchen.Rules.DoorClearance,
-		Lines: []Line{}, Placed: []Placed{}, Uppers: []Placed{}, Dining: []Dining{}, Benches: []Bench{}, Checks: []Check{}}
+		Lines: []Line{}, Placed: []Placed{}, Uppers: []Placed{}, Dining: []Dining{}, Benches: []Bench{}, Bars: []Bar{}, Checks: []Check{}}
 	for r, run := range spec.Runs {
 		line := runLine(cat, walls, run)
 		a.Lines = append(a.Lines, line)
@@ -689,34 +691,34 @@ func (a *Analysis) fronts(cat *catalog.Catalog, p Placed) []Front {
 // ray is how far from a point along a direction the first wall or module of another run is, and whether
 // it is a module.
 func (a *Analysis) ray(from, dir geom.Vec2, ownRun int) (float64, bool) {
-	best, hitRun := math.Inf(1), false
-	cross := func(p, q geom.Vec2) (float64, bool) {
-		edge := q.Sub(p)
-		denominator := dir.Cross(edge)
-		if math.Abs(denominator) < 1e-12 {
-			return 0, false
-		}
-		t := p.Sub(from).Cross(edge) / denominator
-		u := p.Sub(from).Cross(dir) / denominator
-		return math.Max(0, t), t > -1e-6 && u >= -1e-9 && u <= 1+1e-9
-	}
-	for i := range a.Outline {
-		if t, ok := cross(a.Outline[i], a.Outline[(i+1)%len(a.Outline)]); ok && t < best {
-			best, hitRun = t, false
-		}
-	}
+	best, hitRun := rayTo(from, dir, a.Outline), false
 	for _, placed := range a.Placed {
 		if placed.Run == ownRun {
 			continue
 		}
-		outline := placed.Shape(placed.Back, placed.Depth)
-		for k := range outline {
-			if t, ok := cross(outline[k], outline[(k+1)%len(outline)]); ok && t < best {
-				best, hitRun = t, true
-			}
+		if t := rayTo(from, dir, placed.Shape(placed.Back, placed.Depth)); t < best {
+			best, hitRun = t, true
 		}
 	}
 	return best, hitRun
+}
+
+// rayTo is how far from a point along a direction the first edge of an outline is, infinite when none is that way.
+func rayTo(from, dir geom.Vec2, outline []geom.Vec2) float64 {
+	best := math.Inf(1)
+	for i, p := range outline {
+		edge := outline[(i+1)%len(outline)].Sub(p)
+		denominator := dir.Cross(edge)
+		if math.Abs(denominator) < 1e-12 {
+			continue
+		}
+		t := p.Sub(from).Cross(edge) / denominator
+		u := p.Sub(from).Cross(dir) / denominator
+		if t > -1e-6 && u >= -1e-9 && u <= 1+1e-9 {
+			best = math.Min(best, math.Max(0, t))
+		}
+	}
+	return best
 }
 
 // checkBoilers: a boiler away from the flames, with room before it to service it: no unit, furniture or radiator

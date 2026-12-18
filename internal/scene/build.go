@@ -135,6 +135,7 @@ func Build(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis) *Scene {
 	b.backsplash()
 	b.dining()
 	b.benches()
+	b.bars()
 	return b.scene
 }
 
@@ -681,8 +682,8 @@ func (b *builder) sink(f Frame, p plan.Placed, top float64, id string) {
 		end = bowl.S1
 	}
 	ts, tt := hole.Tap()
-	steel.Cylinder(f.Plan(ts, tt), plan.TapRadius, top+deck, top+0.30, 20, FaceBottom)
-	steel.Box(f, ts-0.012, ts+0.012, tt, hole.T0+0.16, top+0.28, top+0.305, 0)
+	steel.Cylinder(f.Plan(ts, tt), plan.TapRadius, top+deck, top+plan.TapHeight-0.005, 20, FaceBottom)
+	steel.Box(f, ts-0.012, ts+0.012, tt, hole.T0+plan.TapReach, top+plan.TapHeight-0.025, top+plan.TapHeight, 0)
 }
 
 // bowl adds an open box seen from inside: its bottom and four walls facing in.
@@ -1073,6 +1074,70 @@ func (b *builder) benches() {
 			}
 			wood.Box(f, 0, length, 0, back/2, seat-cushion, height, FaceBottom)
 			cushions.Box(f, 0, length, back/2, back, seat+0.04, height-0.03, FaceBack)
+		}
+	}
+}
+
+// bars: each bar counter's top in the worktop's finish, its legs, the brackets that hold it at a wall, and its stools:
+// a round seat on a pipe with a ring to rest the feet on and a foot.
+func (b *builder) bars() {
+	never := func(geom.Vec2, geom.Vec2) bool { return false }
+	for _, bar := range b.a.Bars {
+		o := b.object(fmt.Sprintf("bar:%d", bar.Item), "bar", b.cat.Class("bar").Name, -1, -1, "worktop")
+		o.Item = bar.Item
+		// Where two parts of its top meet is inside it: unseen, so that no point of the cloud is there.
+		inside := func(a, c geom.Vec2) bool {
+			return slices.ContainsFunc(bar.Parts, func(part []geom.Vec2) bool {
+				for i, p := range part {
+					if p.Dist(c) < 1e-9 && part[(i+1)%len(part)].Dist(a) < 1e-9 {
+						return true
+					}
+				}
+				return false
+			})
+		}
+		for _, part := range bar.Parts {
+			o.prism("worktop", part, bar.Under, bar.Height, inside, true, true)
+		}
+		leg, _ := b.k.Bar.Leg(plan.Furniture(b.cat, b.spec.Items[bar.Item]).Leg)
+		for _, l := range bar.Legs {
+			// Up to the top, and from it on to the ceiling for one that goes there: not through it.
+			spans := [][2]float64{{l.Z0, math.Min(l.Z1, bar.Under)}}
+			if l.Z1 > bar.Height {
+				spans = append(spans, [2]float64{bar.Height, l.Z1})
+			}
+			for _, z := range spans {
+				switch leg.Shape {
+				case catalog.LegRound:
+					o.mesh("steel").Cylinder(geom.Mean(l.Outline), leg.Size/2, z[0], z[1], 20, FaceTop|FaceBottom)
+				case catalog.LegPanel:
+					o.prism("worktop", l.Outline, z[0], z[1], never, false, false)
+				default:
+					o.prism("steel", l.Outline, z[0], z[1], never, false, false)
+				}
+			}
+		}
+		bracket := b.k.Bar.Bracket
+		for _, r := range bar.Brackets {
+			f := Frame{Origin: r.Origin, U: r.Dir}
+			const plate = 0.008
+			o.mesh("steel").Box(f, 0, r.Length, 0, r.Depth, bar.Under-plate, bar.Under, FaceTop)
+			o.mesh("steel").Box(f, 0, r.Length, 0, plate, bar.Under-bracket.Height, bar.Under-plate, FaceBack)
+			o.mesh("steel").Box(f, r.Length/2-plate/2, r.Length/2+plate/2, plate, r.Depth*0.8, bar.Under-bracket.Height*0.6, bar.Under-plate, 0)
+		}
+		seat := bar.Seat
+		for c, stool := range bar.Chairs {
+			so := b.object(fmt.Sprintf("stool:%d:%d", bar.Item, c), "stool", b.cat.Class("stool").Name, -1, -1, "")
+			so.Item, so.Chair = bar.Item, c
+			centre, r := stool.Centre(), stool.Length/2
+			const cushion, pipe = 0.05, 0.022
+			so.mesh("chair").Cylinder(centre, r*0.9, seat-cushion, seat, 32, 0)
+			steel := so.mesh("steel")
+			steel.Cylinder(centre, pipe, 0.02, seat-cushion, 16, FaceTop|FaceBottom)
+			steel.Cylinder(centre, r*0.75, 0, 0.02, 32, FaceBottom)
+			ring := math.Min(seat*0.4, 0.35)
+			steel.Disc(centre, r*0.55, r*0.65, ring, 32, true)
+			steel.Disc(centre, r*0.55, r*0.65, ring-0.01, 32, false)
 		}
 	}
 }

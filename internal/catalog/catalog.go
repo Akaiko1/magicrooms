@@ -130,6 +130,7 @@ type Kitchen struct {
 		TableOver float64 `yaml:"table_over" json:"table_over"`
 		Table     string  `yaml:"table" json:"table"`
 	} `yaml:"bench" json:"bench"`
+	Bar       Bar       `yaml:"bar" json:"bar"`
 	Rules     Rules     `yaml:"rules" json:"rules"`
 	Documents Documents `yaml:"documents" json:"-"`
 }
@@ -199,6 +200,7 @@ type Sizes struct {
 	Wall    Limits  `yaml:"wall" json:"wall"`
 	Table   Limits  `yaml:"table" json:"table"`
 	Bench   Limits  `yaml:"bench" json:"bench"`
+	Bar     Limits  `yaml:"bar" json:"bar"`           // an L-shaped counter's other arm (side) as long as its width may be
 	WallGap float64 `yaml:"wall_gap" json:"wall_gap"` // the farthest a unit's back stands off its wall
 	// CornerFront is how much longer each arm of a corner unit of two walls (Module.TwoWalls) is than the unit is deep, at
 	// least: the front its doors take along each wall.
@@ -278,6 +280,81 @@ type Rules struct {
 	WindowSillOverWorktop float64    `yaml:"window_sill_over_worktop" json:"window_sill_over_worktop"`
 	BoilerToHob           float64    `yaml:"boiler_to_hob" json:"boiler_to_hob"`
 	BoilerFront           float64    `yaml:"boiler_front" json:"boiler_front"`
+	BarOverhang           float64    `yaml:"bar_overhang" json:"bar_overhang"`
+	BarSpan               float64    `yaml:"bar_span" json:"bar_span"`
+	OverRadiator          float64    `yaml:"over_radiator" json:"over_radiator"`
+	BarKnees              []KneeRoom `yaml:"bar_knees" json:"bar_knees"`
+}
+
+// KneeRoom is how deep the room for the knees under a counter as high as Height wants to be, before each seat.
+type KneeRoom struct {
+	Height float64 `yaml:"height" json:"height"`
+	Depth  float64 `yaml:"depth" json:"depth"`
+}
+
+// KneesWanted is the knee room wanted under a counter of a height: that of the nearest height rules.bar_knees gives.
+func (r Rules) KneesWanted(height float64) float64 {
+	best := r.BarKnees[0]
+	for _, knees := range r.BarKnees[1:] {
+		if math.Abs(knees.Height-height) < math.Abs(best.Height-height) {
+			best = knees
+		}
+	}
+	return best.Depth
+}
+
+// Bar is how a bar counter (appliances.yaml, bar) is made: its top, the legs it can stand on, the brackets that hold it
+// at a wall, and its bar stools.
+type Bar struct {
+	Top      float64 `yaml:"top" json:"top"` // how thick its top is
+	MostLegs int     `yaml:"most_legs" json:"most_legs"`
+	Legs     []Leg   `yaml:"legs" json:"legs"`
+	Bracket  struct {
+		Every  float64 `yaml:"every" json:"every"`   // the most from one to the next along a wall
+		In     float64 `yaml:"in" json:"in"`         // the end ones in from the ends of the stretch at the wall
+		Depth  float64 `yaml:"depth" json:"depth"`   // from the wall, under the top
+		Height float64 `yaml:"height" json:"height"` // down from the top's underside
+		Thick  float64 `yaml:"thick" json:"thick"`
+		Reach  float64 `yaml:"reach" json:"reach"` // the farthest the counter's edge may stand off the wall and be held
+	} `yaml:"bracket" json:"bracket"`
+	Stool struct {
+		Width float64 `yaml:"width" json:"width"` // its round seat across, as wide as the floor it takes
+		Below float64 `yaml:"below" json:"below"` // its seat under the counter's top
+		Tuck  float64 `yaml:"tuck" json:"tuck"`   // share of its width under the top when pushed in, as the planner puts them
+		Space float64 `yaml:"space" json:"space"` // of the counter's front each stool takes
+	} `yaml:"stool" json:"stool"`
+}
+
+// Leg is a kind of leg a bar counter stands on: a round pipe (Size across), a square post (Size a side) or an end panel
+// (Size thick, as deep as the counter), In from the counter's end to the middle of the leg at that end; Ceiling: it goes
+// up through the top to the ceiling.
+type Leg struct {
+	ID      string  `yaml:"id" json:"id"`
+	Name    string  `yaml:"name" json:"name"`
+	Shape   string  `yaml:"shape" json:"shape"`
+	Size    float64 `yaml:"size" json:"size"`
+	In      float64 `yaml:"in" json:"in"`
+	Ceiling bool    `yaml:"ceiling" json:"ceiling,omitempty"`
+}
+
+// The shapes of a leg.
+const (
+	LegRound  = "round"
+	LegSquare = "square"
+	LegPanel  = "panel"
+)
+
+// LegShapes are the shapes of a leg.
+var LegShapes = []string{LegRound, LegSquare, LegPanel}
+
+// Leg is the kind of leg of an id, and whether there is one.
+func (b Bar) Leg(id string) (Leg, bool) {
+	for _, leg := range b.Legs {
+		if leg.ID == id {
+			return leg, true
+		}
+	}
+	return Leg{}, false
 }
 
 // Module is a cabinet module (modules.yaml).
@@ -429,13 +506,20 @@ type Appliance struct {
 	Doors        int     `yaml:"doors" json:"doors,omitempty"`
 	Bowls        int     `yaml:"bowls" json:"bowls,omitempty"`
 	Seats        int     `yaml:"seats" json:"seats,omitempty"`
-	Shape        string  `yaml:"shape" json:"shape,omitempty"` // a table's: ShapeRectangle, ShapeOval or ShapeRound
+	Shape        string  `yaml:"shape" json:"shape,omitempty"` // a table's (TableShapes) or a bar counter's (BarShapes)
+	// A bar counter's: an L-shaped one's other arm, from its back to the end; the legs it stands on and their kind
+	// (kitchen.yaml, bar.legs).
+	Side float64 `yaml:"side" json:"side,omitempty"`
+	Legs int     `yaml:"legs" json:"legs,omitempty"`
+	Leg  string  `yaml:"leg" json:"leg,omitempty"`
 }
 
-// The kinds of appliances.yaml that are furniture standing free: a table and a bench.
+// The kinds of appliances.yaml that are furniture standing free: a table, a bench and a bar counter. A catalog may leave
+// the bar counter out (one made before there were any): the planner then offers none (Catalog.Bars).
 const (
 	KindDining = "dining"
 	KindBench  = "bench"
+	KindBar    = "bar"
 )
 
 // None is the option id that leaves an appliance out.
@@ -453,6 +537,22 @@ const (
 var (
 	TableShapes = []string{ShapeRound, ShapeOval, ShapeRectangle}
 	TableNames  = map[string]string{ShapeRound: "Round table", ShapeOval: "Oval table", ShapeRectangle: "Dining table"}
+)
+
+// The shapes of a bar counter: straight; straight with its right end rounded; L-shaped, its other arm coming forward at
+// its right end; a half ring, its straight side at its back.
+const (
+	BarStraight = "straight"
+	BarRounded  = "rounded"
+	BarL        = "l"
+	BarArc      = "arc"
+)
+
+// BarShapes are the shapes of a bar counter, in the order of the form; BarNames what a counter of each is called, on the
+// page's tray and in the specification.
+var (
+	BarShapes = []string{BarStraight, BarRounded, BarL, BarArc}
+	BarNames  = map[string]string{BarStraight: "Bar counter", BarRounded: "Bar counter, rounded end", BarL: "L-shaped bar counter", BarArc: "Half-moon bar counter"}
 )
 
 // Material is a material no finish picker chooses (materials.yaml, materials).
@@ -581,6 +681,8 @@ var (
 	codeClasses = []string{"floor", "wall", "ceiling", "door", "window", "radiator", "riser", "base_cabinet",
 		"wall_cabinet", "tall_cabinet", "worktop", "backsplash", "sink", "hob", "oven", "microwave", "hood",
 		"fridge", "dishwasher", "washer", "table", "chair", "arch", "boiler", "bench"}
+	// barClasses are the classes of a bar counter and its stools, wanted where the catalog has bar counters.
+	barClasses  = []string{"bar", "stool"}
 	codeModules = []string{"drawers", "doors", "sink", "cooking", "dishwasher", "washer", "corner", "filler",
 		"pantry", "oven_column", "fridge_column", "fridge", "cooker", "wall_cabinet", "wall_shelf", "hood_cabinet",
 		"chimney_hood", "cooking_oven", "oven_microwave_column", "microwave_cabinet", "boiler"}
@@ -797,7 +899,11 @@ func (cat *Catalog) checkClasses() error {
 		ids[class.ID] = true
 		cat.classByKey[class.Key] = class
 	}
-	for _, key := range codeClasses {
+	need := codeClasses
+	if cat.Bars() {
+		need = append(slices.Clip(need), barClasses...)
+	}
+	for _, key := range need {
 		if _, ok := cat.classByKey[key]; !ok {
 			return fileError(ClassesFile, "classes", "the class %q is missing: the planner draws parts of it", key)
 		}
@@ -888,12 +994,20 @@ func (cat *Catalog) checkKitchen() error {
 	if seat := k.Bench.SeatDepth; k.Sizes.Bench.Width[0] <= seat || k.Sizes.Bench.Depth[0] <= seat {
 		return fileError(KitchenFile, "sizes.bench", "from %g x %g: longer than the seat is deep, %g", k.Sizes.Bench.Width[0], k.Sizes.Bench.Depth[0], seat)
 	}
-	for _, limits := range []struct {
+	type limited struct {
 		key    string
 		of     Limits
 		height bool // its height can be given by hand
-	}{{RowBase, k.Sizes.Base, false}, {RowTall, k.Sizes.Tall, true}, {RowFree, k.Sizes.Free, true}, {RowWall, k.Sizes.Wall, true},
-		{"table", k.Sizes.Table, false}, {"bench", k.Sizes.Bench, false}} {
+	}
+	all := []limited{{RowBase, k.Sizes.Base, false}, {RowTall, k.Sizes.Tall, true}, {RowFree, k.Sizes.Free, true}, {RowWall, k.Sizes.Wall, true},
+		{"table", k.Sizes.Table, false}, {"bench", k.Sizes.Bench, false}}
+	if cat.Bars() {
+		if err := cat.checkBar(); err != nil {
+			return err
+		}
+		all = append(all, limited{KindBar, k.Sizes.Bar, true})
+	}
+	for _, limits := range all {
 		for _, size := range []struct {
 			name string
 			of   Range
@@ -906,6 +1020,72 @@ func (cat *Catalog) checkKitchen() error {
 			case size.set && !(size.of[0] > 0 && size.of[0] < size.of[1]):
 				return fileError(KitchenFile, key, "%v: the least and the most, above 0", size.of)
 			}
+		}
+	}
+	return nil
+}
+
+// checkBar: what makes a bar counter, where the catalog has them.
+func (cat *Catalog) checkBar() error {
+	k := cat.Kitchen
+	bar := k.Bar
+	for _, value := range []struct {
+		key    string
+		number float64
+	}{
+		{"bar.top", bar.Top}, {"bar.bracket.every", bar.Bracket.Every}, {"bar.bracket.depth", bar.Bracket.Depth},
+		{"bar.bracket.height", bar.Bracket.Height}, {"bar.bracket.thick", bar.Bracket.Thick}, {"bar.stool.width", bar.Stool.Width}, {"bar.stool.below", bar.Stool.Below},
+		{"bar.stool.space", bar.Stool.Space}, {"rules.bar_overhang", k.Rules.BarOverhang}, {"rules.bar_span", k.Rules.BarSpan},
+		{"rules.over_radiator", k.Rules.OverRadiator},
+	} {
+		if err := positive(KitchenFile, value.key, value.number); err != nil {
+			return err
+		}
+	}
+	for _, value := range []struct {
+		key    string
+		number float64
+	}{{"bar.bracket.in", bar.Bracket.In}, {"bar.bracket.reach", bar.Bracket.Reach}, {"bar.stool.tuck", bar.Stool.Tuck}} {
+		if !(value.number >= 0) {
+			return fileError(KitchenFile, value.key, "is %g: 0 or more", value.number)
+		}
+	}
+	if len(k.Rules.BarKnees) == 0 {
+		return fileError(KitchenFile, "rules.bar_knees", "at least one height and the knee room it wants are required")
+	}
+	for i, knees := range k.Rules.BarKnees {
+		key := fmt.Sprintf("rules.bar_knees[%d]", i)
+		if !(knees.Height > 0 && knees.Depth > 0) || i > 0 && knees.Height <= k.Rules.BarKnees[i-1].Height {
+			return fileError(KitchenFile, key, "height %g, depth %g: both above 0, the heights going up", knees.Height, knees.Depth)
+		}
+	}
+	if bar.Stool.Below <= bar.Top {
+		return fileError(KitchenFile, "bar.stool.below", "%g: more than bar.top, %g: a stool's seat goes in under the counter's top", bar.Stool.Below, bar.Top)
+	}
+	if bar.Stool.Tuck > 0.5 {
+		return fileError(KitchenFile, "bar.stool.tuck", "%g: a share of the stool's width, up to half: its middle stays before the counter", bar.Stool.Tuck)
+	}
+	if bar.MostLegs < 1 || bar.MostLegs > 12 {
+		return fileError(KitchenFile, "bar.most_legs", "%d: from 1 to 12", bar.MostLegs)
+	}
+	if len(bar.Legs) == 0 {
+		return fileError(KitchenFile, "bar.legs", "at least one kind of leg is required")
+	}
+	ids := map[string]bool{}
+	for i, leg := range bar.Legs {
+		key := fmt.Sprintf("bar.legs[%d]", i)
+		if leg.ID == "" || leg.Name == "" || ids[leg.ID] {
+			return fileError(KitchenFile, key, "an id no other leg has and a name are required")
+		}
+		ids[leg.ID] = true
+		if err := oneOf(KitchenFile, key+".shape", leg.Shape, LegShapes); err != nil {
+			return err
+		}
+		if err := positive(KitchenFile, key+".size", leg.Size); err != nil {
+			return err
+		}
+		if leg.In < leg.Size/2 {
+			return fileError(KitchenFile, key+".in", "%g: at least half its size, %g, for the leg at an end to stand under the top", leg.In, leg.Size/2)
 		}
 	}
 	return nil
@@ -1005,15 +1185,17 @@ func (cat *Catalog) checkAppliances() error {
 		}
 	}
 	for _, kind := range cat.Appliances.Keys {
-		if err := oneOf(AppliancesFile, "appliances."+kind, kind, ApplianceKinds); err != nil {
+		if err := oneOf(AppliancesFile, "appliances."+kind, kind, append(slices.Clip(ApplianceKinds), KindBar)); err != nil {
 			return err
 		}
 	}
 	for _, kind := range ApplianceKinds {
-		appliance, ok := cat.Appliances.Values[kind]
-		if !ok {
+		if _, ok := cat.Appliances.Values[kind]; !ok {
 			return fileError(AppliancesFile, "appliances", "the kind %q is missing", kind)
 		}
+	}
+	for _, kind := range cat.Appliances.Keys {
+		appliance := cat.Appliances.Values[kind]
 		if !Furniture(kind) {
 			if err := oneOf(AppliancesFile, "appliances."+kind+".zone", appliance.Zone, cat.Zones.Keys); err != nil {
 				return err
@@ -1078,27 +1260,59 @@ func (cat *Catalog) checkOption(kind, key string, option Appliance) error {
 		if err := oneOf(AppliancesFile, key+".shape", option.Shape, TableShapes); err != nil {
 			return err
 		}
-		if option.Seats < 0 || option.Seats > 8 {
-			return fileError(AppliancesFile, key+".seats", "%d: from 0 to 8", option.Seats)
+		if err := checkSeats(key, option); err != nil {
+			return err
 		}
 		return checkFurniture(key, option, cat.Kitchen.Sizes.Table, cat.Kitchen.Table.Top)
 	case KindBench:
 		return checkFurniture(key, option, cat.Kitchen.Sizes.Bench, cat.Kitchen.Bench.Seat)
+	case KindBar:
+		bar := cat.Kitchen.Bar
+		if err := oneOf(AppliancesFile, key+".shape", option.Shape, BarShapes); err != nil {
+			return err
+		}
+		if err := checkSeats(key, option); err != nil {
+			return err
+		}
+		if option.Legs < 0 || option.Legs > bar.MostLegs {
+			return fileError(AppliancesFile, key+".legs", "%d: from 0 to bar.most_legs of %s, %d", option.Legs, KitchenFile, bar.MostLegs)
+		}
+		if _, ok := bar.Leg(option.Leg); !ok {
+			return fileError(AppliancesFile, key+".leg", "%q is not one of bar.legs of %s", option.Leg, KitchenFile)
+		}
+		if (option.Shape == BarL) != (option.Side != 0) || option.Side != 0 && !cat.Kitchen.Sizes.Bar.Width.Holds(option.Side) {
+			return fileError(AppliancesFile, key+".side", "%g: an L-shaped counter's other arm, in the widths of sizes.bar of %s; none for another", option.Side, KitchenFile)
+		}
+		return checkFurniture(key, option, cat.Kitchen.Sizes.Bar, bar.Top)
 	}
 	return nil
 }
 
-// Furniture says whether a kind of appliances.yaml is furniture standing free: a table or a bench.
-func Furniture(kind string) bool { return kind == KindDining || kind == KindBench }
+// Furniture says whether a kind of appliances.yaml is furniture standing free: a table, a bench or a bar counter.
+func Furniture(kind string) bool { return kind == KindDining || kind == KindBench || kind == KindBar }
 
-// checkFurniture: a table or a bench comes in a size it can be given by hand, higher than its top is thick or its
-// seat is high.
+// Bars says whether the catalog has bar counters.
+func (cat *Catalog) Bars() bool {
+	_, ok := cat.Appliances.Values[KindBar]
+	return ok
+}
+
+// checkFurniture: a table, a bench or a bar counter comes in a size it can be given by hand, higher than its top is
+// thick or its seat is high.
+// checkSeats: the chairs a table comes with, the stools a counter does.
+func checkSeats(key string, option Appliance) error {
+	if option.Seats < 0 || option.Seats > 8 {
+		return fileError(AppliancesFile, key+".seats", "%d: from 0 to 8", option.Seats)
+	}
+	return nil
+}
+
 func checkFurniture(key string, option Appliance, limits Limits, least float64) error {
 	if option.Height <= least {
 		return fileError(AppliancesFile, key+".height", "%g: more than the top or the seat of %s, %g", option.Height, KitchenFile, least)
 	}
-	if !limits.Width.Holds(option.Width) || !limits.Depth.Holds(option.Depth) {
-		return fileError(AppliancesFile, key, "%g x %g is outside sizes of %s", option.Width, option.Depth, KitchenFile)
+	if !limits.Width.Holds(option.Width) || !limits.Depth.Holds(option.Depth) || limits.Height != (Range{}) && !limits.Height.Holds(option.Height) {
+		return fileError(AppliancesFile, key, "%g x %g x %g is outside sizes of %s", option.Width, option.Depth, option.Height, KitchenFile)
 	}
 	if option.Shape == ShapeRound && option.Width != option.Depth {
 		return fileError(AppliancesFile, key, "a round table is as deep as it is wide: %g x %g", option.Width, option.Depth)
@@ -1277,6 +1491,11 @@ func (cat *Catalog) checkArrangeUnits() error {
 	for _, shape := range TableShapes { // the tray offers one of each
 		if !slices.ContainsFunc(cat.Appliances.Values[KindDining].Options, func(table Appliance) bool { return table.Shape == shape }) {
 			return fileError(AppliancesFile, "appliances.dining.options", "a table of shape %s is missing", shape)
+		}
+	}
+	for _, shape := range BarShapes {
+		if cat.Bars() && !slices.ContainsFunc(cat.Appliances.Values[KindBar].Options, func(bar Appliance) bool { return bar.Shape == shape }) {
+			return fileError(AppliancesFile, "appliances.bar.options", "a bar counter of shape %s is missing", shape)
 		}
 	}
 	if table := cat.Kitchen.Arrange.Table; table != None {
@@ -1530,6 +1749,17 @@ func (cat *Catalog) Table(shape string) Appliance {
 		}
 	}
 	return own
+}
+
+// Bar is the bar counter to place of a shape: the first that has it.
+func (cat *Catalog) Bar(shape string) Appliance {
+	options := cat.Appliances.Values[KindBar].Options
+	for _, bar := range options {
+		if bar.Shape == shape {
+			return bar
+		}
+	}
+	return options[0]
 }
 
 // Shape is the shape of an id, and whether there is one.

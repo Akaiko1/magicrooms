@@ -31,3 +31,5 @@ classes:
   - {id: 22, key: arch, name: Arch, colour: "#b79f86"}
   - {id: 23, key: boiler, name: Gas boiler, colour: "#d9b23c"}
   - {id: 24, key: bench, name: Corner bench, colour: "#86693f"}
+  - {id: 25, key: bar, name: Bar counter, colour: "#7d5a3a"}
+  - {id: 26, key: stool, name: Bar stool, colour: "#b98a52"}

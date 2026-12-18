@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Akaiko1/magicrooms/internal/catalog"
+	"github.com/Akaiko1/magicrooms/internal/geom"
 	"github.com/Akaiko1/magicrooms/internal/plan"
 	"github.com/Akaiko1/magicrooms/internal/scene"
 )
@@ -278,7 +279,8 @@ func embedded(t *testing.T, data []byte) map[string][]byte {
 }
 
 // furnished is the planner's kitchen with what it never places itself: an arch, a door opening out with its
-// hinges at the far end, a boiler, a unit of its own sizes off the wall, a corner bench and an oval table.
+// hinges at the far end, a boiler, a unit of its own sizes off the wall, a corner bench, an oval table and a half-moon
+// bar counter, its back to wall C, on legs of its own.
 func furnished(t *testing.T) (*catalog.Catalog, *plan.Spec, *plan.Analysis, *scene.Scene) {
 	t.Helper()
 	cat, spec, _, _ := kitchen(t)
@@ -289,6 +291,7 @@ func furnished(t *testing.T) (*catalog.Catalog, *plan.Spec, *plan.Analysis, *sce
 	}
 	arch := cat.Openings["arch"]
 	spec.Room.Openings = append(spec.Room.Openings, plan.Opening{Kind: "arch", Wall: 3, Offset: 0.3, Width: arch.Width, Height: arch.Height, Rise: arch.Rise})
+	posts := 3
 	spec.Runs = []plan.Run{
 		{Wall: 1, Modules: []plan.Module{{Kind: "fridge", Width: 0.8, Depth: 0.73, At: 0.3, Gap: 0.1}, {Kind: "boiler", Width: 0.4, At: 1.3}}},
 		{Wall: plan.Island, Origin: &plan.Point{X: 1.2, Y: 1.9}, Modules: []plan.Module{{Kind: "fridge", Width: 0.6}}},
@@ -296,6 +299,7 @@ func furnished(t *testing.T) (*catalog.Catalog, *plan.Spec, *plan.Analysis, *sce
 	spec.Items = []plan.Item{
 		{Kind: plan.ItemBench, Model: "nook_150", X: 2.6, Y: 0.7},
 		{Kind: plan.ItemDining, Model: "nook_90", Shape: catalog.ShapeOval, X: 2.6, Y: 0.8, Angle: 30},
+		{Kind: plan.ItemBar, Model: "bar_arc_160", X: 1.8, Y: 2.4, Angle: 180, Legs: &posts, Leg: "post"},
 	}
 	if err := spec.Check(cat); err != nil {
 		t.Fatal(err)
@@ -325,7 +329,9 @@ func TestDrawings(t *testing.T) {
 			a := plan.Analyse(cat, spec)
 			return cat, spec, a, scene.Build(cat, spec, a)
 		}, []string{`<polygon class="triangle"`}},
-		{"furnished", furnished, []string{`<ellipse class="table"`, `<circle class="upper"`, `<polyline class="overhang"`, `<polygon class="way"`}},
+		// The radiator under wall C's window is under the half-moon's top: dashed over it, to pick.
+		{"furnished", furnished, []string{`<ellipse class="table"`, `<circle class="upper"`, `<polyline class="overhang"`, `<polygon class="way"`,
+			`<g class="opening" data-opening="2"><polygon class="overhang"`}},
 		{"with corner units of two walls and a blind one on the wall", func(t *testing.T) (*catalog.Catalog, *plan.Spec, *plan.Analysis, *scene.Scene) {
 			cat, spec, a, _ := kitchen(t)
 			at := a.Walls[0].Length - 0.9
@@ -543,6 +549,33 @@ func TestClosedAgainstTheWall(t *testing.T) {
 			}
 		}
 	}
+	// Nor is any inside a bar counter's top: where two of the half-moon's parts meet, where a pipe goes through it to
+	// the ceiling.
+	cat, spec, _, _ = furnished(t)
+	spec.Items[2].Leg = "ceiling_pipe"
+	a = plan.Analyse(cat, spec)
+	if cloud, err = Sample(cat, scene.Build(cat, spec, a), 0.01, 1); err != nil {
+		t.Fatal(err)
+	}
+	bar, barID := a.Bars[0], uint8(cat.Class("bar").ID)
+	for i, class := range cloud.Classes {
+		at, z := geom.Vec2{X: float64(cloud.Positions[3*i]), Y: float64(cloud.Positions[3*i+1])}, float64(cloud.Positions[3*i+2])
+		if class != barID || z < bar.Under+0.002 || z > bar.Height-0.002 || !geom.Polygon(bar.Outline).Contains(at) {
+			continue
+		}
+		if edgeDist(bar.Outline, at) > 0.002 {
+			t.Fatalf("a point inside the bar counter's top at %v, %.3f high", at, z)
+		}
+	}
+}
+
+// edgeDist is how far a point is from the edge of an outline.
+func edgeDist(outline []geom.Vec2, point geom.Vec2) float64 {
+	far := math.Inf(1)
+	for i, p := range outline {
+		far = math.Min(far, geom.SegmentDist(point, p, outline[(i+1)%len(outline)]))
+	}
+	return far
 }
 
 // An open shelf's board hangs where the plan says, its top so far from the ceiling as the elevation writes and as
@@ -646,7 +679,8 @@ func TestDocuments(t *testing.T) {
 			fridge = a.Walls[1].Length - 0.3 - 0.8
 		}
 		want := []string{"Scale 1:", "Кухня ??", fmt.Sprintf("Sheet %d of %d", len(a.Walls), len(a.Walls)), "From the " + corner, "Corner bench", "Island",
-			fmt.Sprintf("B %d 100 800 730", int(math.Round(fridge*1000))), "Oval table 900 × 600"}
+			fmt.Sprintf("B %d 100 800 730", int(math.Round(fridge*1000))), "Oval table 900 × 600",
+			"Half-moon bar counter, 3 × post 1600 × 800, 400 deep 1050 3"}
 		for i, o := range spec.Room.Openings {
 			distance := o.Offset // from the wall's start, its right corner as seen from the room
 			if corner == plan.MeasureLeft {

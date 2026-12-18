@@ -86,7 +86,7 @@ export function className(catalog, key) { return catalog.classes.find((c) => c.k
 // worktop reaches behind its units (overhang), how a hob sits on its unit (cooktop: forward of the worktop's middle,
 // the edge left round it, what a cooker keeps off its neighbours), how far a window's sill stands out of its wall (proud).
 export class Layout {
-  constructor(spec, analysis, { catalog, seats, tables, inside: tolerance, ellipse: corners, overhang, cooktop, proud, touching }) {
+  constructor(spec, analysis, { catalog, seats, tables, inside: tolerance, ellipse: corners, leg_corners: legCorners, overhang, cooktop, proud, touching }) {
     this.spec = spec;
     this.names = new Map(things(spec));
     this.catalog = catalog;
@@ -100,19 +100,24 @@ export class Layout {
     this.touching = touching;
     this.oval = (rect) => ellipse(rect, corners);
     this.ellipseCorners = corners;
+    this.legCorners = legCorners;
     this.kinds = new Map(catalog.modules.map((m) => [m.id, m]));
     this.sizes = catalog.kitchen.sizes;
     this.edit = catalog.kitchen.edit;
     this.outline = analysis.outline;
     this.walls = this.wallLines(analysis.walls);
     this.keepouts = analysis.keepouts.map((keep, i) => this.keepout(keep, `keepout:${i}`));
+    // What a bar counter keeps clear besides (plan.Fixture): the water risers, the sinks' taps, as the server found them.
+    this.fixtures = analysis.fixtures.map(({ outline, z0, z1 }, i) => ({ id: `fixture:${i}`, bodies: [{ outline, z0, z1 }] }));
+    // A table's chairs and a bar counter's stools are its "chair" pieces; under: its middle is under the top.
+    const seated = (item, chairs) => chairs.map((rect, chair) => {
+      const of = this.frameOf(spec.items[item]), corners = rectCorners(rect);
+      return this.piece("chair", item, corners, { rect, chair, under: onTop(of, inFrame(of, middle(corners))) });
+    });
     this.pieces = [
-      ...analysis.dining.flatMap(({ table, item, chairs }) => [this.piece("table", item, rectCorners(table)),
-        ...chairs.map((rect, chair) => {
-          const of = this.frameOf(spec.items[item]), corners = rectCorners(rect);
-          return this.piece("chair", item, corners, { rect, chair, under: onTop(of, inFrame(of, middle(corners))) }); // under: its middle is under the top
-        })]),
+      ...analysis.dining.flatMap(({ table, item, chairs }) => [this.piece("table", item, rectCorners(table)), ...seated(item, chairs)]),
       ...analysis.benches.flatMap(({ item, seats }) => seats.map((rect, part) => this.piece("bench", item, rectCorners(rect), { part }))),
+      ...analysis.bars.flatMap(({ item, box, outline, parts, legs, under, chairs }) => [this.piece("bar", item, rectCorners(box), { outline, parts, under, legs: legs.map(({ outline, z0, z1 }) => ({ outline, z0, z1 })) }), ...seated(item, chairs)]),
     ].map((piece) => ({ ...piece, bodies: this.pieceBodies(piece) }));
     this.known = new Map(); // what had found of the things asked about
     this.worktop = Math.max(...catalog.modules.filter((m) => m.row === "base").flatMap((m) => Object.values(m.sizes).map((s) => s.height))); // its top
@@ -120,11 +125,13 @@ export class Layout {
       ({ run: r, index, line, at: module.at, unit: this.unit(module, line) })); }));
   }
 
-  // setting is what decides the chairs a table comes with.
+  // setting is what decides the chairs a table or the stools a bar counter comes with; build all that makes an item
+  // what it stands as: its setting, and a counter's height and legs too.
   setting(item) {
-    const { shape, width, depth } = this.furniture(item);
-    return JSON.stringify([item.model, shape, width, depth, item.chairs]);
+    const { shape, width, depth, side } = this.furniture(item);
+    return JSON.stringify([item.model, shape, width, depth, side, item.chairs]);
   }
+  build(item) { const { height, legs, leg } = this.furniture(item); return JSON.stringify([this.setting(item), height, legs, leg]); }
 
   // follow says, after the plan was changed in place, where each of its things went: the same object somewhere
   // else, or null when it is gone.
@@ -414,7 +421,7 @@ export class Layout {
     if (!this.known.has(id)) {
       const unit = this.units.find((o) => o.id === id), piece = this.pieces.find((p) => p.id === id);
       const into = unit ? this.meets(unit, this.units.filter((o) => o !== unit)) : piece ? this.clashes(piece, this.pieces.filter((p) => p !== piece)) : [];
-      const out = unit ? this.floorOut(unit) : piece ? this.outOf(piece.corners, this.tolerance.furniture, piece.oval) : 0;
+      const out = unit ? this.floorOut(unit) : piece ? this.pieceOut(piece) : 0;
       this.known.set(id, { into: new Set(into), out });
     }
     return this.known.get(id);
@@ -544,13 +551,17 @@ export class Layout {
     return [at(line, hinges), ...(hinge ? arc.reverse() : arc)];
   }
 
-  // keptOff is the stretch of a wall that an opening on it may not share for one of its keepouts (keepoutsOf, wherever
-  // along the wall) to be clear of a unit or a piece of furniture (o), as meets and clashes have it: a unit of the wall
-  // with the clearance at its sides where the keepout meets it (takes: the same wherever along the wall, as for a
+  // keptOff are the stretches of a wall that an opening on it may not share for one of its keepouts (keepoutsOf,
+  // wherever along the wall) to be clear of a unit or a piece of furniture (o), as meets and clashes have it: a unit of the
+  // wall with the clearance at its sides where the keepout meets it (takes: the same wherever along the wall, as for a
   // window's glass, which meets no unit of another wall); where the keepout would reach into the room round a unit of
-  // another wall (guardOf), or into the bodies of one standing free or of furniture. A unit at the walls is so taken by
-  // each of its arms (arms; keptOffBy, one of them), the stretch from the first to the last. null where nowhere.
-  keptOff(line, keep, o) { return hull((o.line?.wall >= 0 ? this.arms(o) : [o]).map((part) => this.keptOffBy(line, keep, part))); }
+  // another wall (guardOf), or into each body of one standing free or of furniture (a bar counter's top before a window
+  // too, where the server would only warn). A unit at the walls is so taken by each of its arms (arms; keptOffBy, one of
+  // them), the stretch from the first to the last. null where nowhere.
+  keptOff(line, keep, o) {
+    if (o.line?.wall >= 0) return [hull(this.arms(o).map((arm) => this.keptOffBy(line, keep, arm)))];
+    return o.bodies.map((body) => this.keptOffBy(line, keep, { bodies: [body] }));
+  }
   keptOffBy(line, keep, o) {
     const wall = o.line?.wall >= 0, { lets, clearance } = wall ? this.lets(keep, o.line, o.unit) : {};
     if (lets) return null;
@@ -737,8 +748,8 @@ export class Layout {
       const free = walls.map((wall) => this.walls[wall]).flatMap((line) => {
         const keeps = this.keepoutsOf({ ...opening, wall: line.wall, offset: 0 }), others = this.keepouts.filter((other) => other.opening !== index);
         const taken = [...openings.filter((o, i) => i !== index && o.wall === line.wall && (through(o) && through(opening) || high(this.span(o), own))).map((o) => ({ lo: o.offset, hi: o.offset + o.width })),
-          ...keeps.flatMap((keep) => others.filter((other) => blocking(keep, other)).map((other) => this.keptOff(line, keep, { bodies: [other.body] }))),
-          ...occupants.flatMap((o) => keeps.map((keep) => this.keptOff(line, keep, o)))].filter(Boolean);
+          ...keeps.flatMap((keep) => others.filter((other) => blocking(keep, other)).flatMap((other) => this.keptOff(line, keep, { bodies: [other.body] }))),
+          ...occupants.flatMap((o) => keeps.flatMap((keep) => this.keptOff(line, keep, o)))].filter(Boolean);
         return this.freeStretches(this.ends(line), taken).filter((s) => roomFor(s, width)).map((s) => ({ ...s, line }));
       });
       for (const leaf of swingsIn(opening) ? [true, false] : [false]) {
@@ -1050,7 +1061,7 @@ export class Layout {
     });
     meets(this.outline);
     for (const o of this.units) if (o.unit.floor && !same(o, exclude)) this.floors(o).forEach(meets);
-    for (const { bodies: [{ outline }] } of this.pieces) meets(outline);
+    for (const { bodies } of this.pieces) for (const { outline } of bodies) meets(outline);
     return far;
   }
 
@@ -1331,22 +1342,25 @@ export class Layout {
   // ---- Furniture ------------------------------------------------------------------------------------------------
 
   // piece is a piece of furniture on the floor (plan.piece): the corners of its rectangle, from its back; a
-  // round or an oval table is the ellipse in it. item is the place of its table or bench in the plan, or what the plan
-  // would say of it; of is then its place, where it has one: it, with the number of a chair or of a bench's seat
-  // (part), is the piece's name (id).
+  // round or an oval table and a stool are the ellipse in it; a bar counter's, the box round it, with its top's edge
+  // (outline) and its top in convex parts (parts) from its underside (under) up, and the bodies of its legs (legs). item is the place of its table, bench
+  // or counter in the plan, or what the plan would say of it; of is then its place, where it has one: it, with the number
+  // of a chair or a stool (both "chair") or of a bench's seat (part), is the piece's name (id).
   piece(name, item, corners, { of = item, ...rest } = {}) {
-    const { oval, height } = this.furniture(this.spec.items[item] || item);
+    const own = this.spec.items[item] || item, { oval, height } = this.furniture(own), stool = own.kind === "bar";
     const id = typeof of === "number" ? keyOf({ type: name, item: of, index: rest.part, chair: rest.chair }) : "";
-    return { id, name, item, corners, oval: name === "table" && oval, height: name === "chair" ? this.catalog.kitchen.chair.back : height, ...rest };
+    const seat = stool ? height - this.catalog.kitchen.bar.stool.below : this.catalog.kitchen.chair.back;
+    return { id, name, item, corners, oval: name === "table" && oval || name === "chair" && stool, height: name === "chair" ? seat : height, ...rest };
   }
 
   // pieceBodies are what a piece of furniture takes of the room: all its height, a table its top and, in from
-  // its edge, the room its legs stand round.
-  pieceBodies({ name, corners, oval, height }) {
+  // its edge, the room its legs stand round, a bar counter its top and its legs.
+  pieceBodies({ name, corners, oval, height, parts, under, legs }) {
+    if (parts) return [...parts.map((outline) => ({ outline, z0: under, z1: height })), ...legs];
     const floor = (margin) => { const own = margin ? inset(corners, margin) : corners; return oval ? this.oval(own) : own; };
     if (name !== "table") return [{ outline: floor(0), z0: 0, z1: height }];
-    const { top, under } = this.catalog.kitchen.table;
-    return [{ outline: floor(0), z0: height - top, z1: height }, { outline: floor(under), z0: 0, z1: height - top }];
+    const { top, under: inner } = this.catalog.kitchen.table; // inner: how far in from its edge its legs stand
+    return [{ outline: floor(0), z0: height - top, z1: height }, { outline: floor(inner), z0: 0, z1: height - top }];
   }
 
   // standsClear says whether pieces of furniture stand in the room, off the units, what the openings keep
@@ -1355,19 +1369,31 @@ export class Layout {
     const others = [...this.pieces.filter((p) => !skip(p)), ...also];
     return pieces.every((piece) => {
       const { into, out } = this.had(piece.id);
-      return this.outOf(piece.corners, this.tolerance.furniture, piece.oval) <= out + EPS && this.clashes(piece, others).every((id) => into.has(id));
+      return this.pieceOut(piece) <= out + EPS && this.clashes(piece, others).every((id) => into.has(id));
     });
   }
 
-  // clashes are the names of what a piece of furniture runs into: the units, what the openings keep clear, and of the
-  // pieces given.
-  clashes(piece, pieces) {
-    const own = this.pieceBodies(piece);
-    return [...this.units.filter((o) => collide(own, o.bodies)), ...this.keepouts.filter((keep) => collide(own, [keep.body])), ...pieces.filter((other) => this.clash(piece, other))].map((o) => o.id);
+  // pieceOut is how much of a piece of furniture's floor is out of the room (outOf): of a bar counter's, of all its top.
+  pieceOut({ corners, oval, parts }) {
+    return (parts || [corners]).reduce((out, outline) => out + this.outOf(outline, this.tolerance.furniture, oval), 0);
   }
 
-  // clash says whether two pieces stand in one place; a table's top may reach over the edge of a bench's seat.
+  // clashes are the names of what a piece of furniture runs into: the units, what the openings keep clear, a bar
+  // counter the fixtures and its own legs one another (plan.legsMeet), and of the pieces given.
+  clashes(piece, pieces) {
+    const own = this.pieceBodies(piece), fixtures = piece.parts ? this.fixtures : [], legs = piece.legs && legsMeet(piece.legs.map((l) => l.outline)) ? [{ id: `${piece.id}:legs` }] : [];
+    return [...this.units.filter((o) => collide(own, o.bodies)), ...this.keepouts.filter((keep) => this.blocksPiece(piece, keep)), ...fixtures.filter((f) => collide(own, f.bodies)), ...legs, ...pieces.filter((other) => this.clash(piece, other))].map((o) => o.id);
+  }
+
+  // blocksPiece says whether a piece of furniture stands in what an opening keeps clear (plan.inWayOfPiece): a bar
+  // counter's top may go before a window, as a worktop may (the server warns of it), never its legs.
+  blocksPiece(piece, keep) { return collide(piece.parts && keep.clear === "light" ? piece.legs : this.pieceBodies(piece), [keep.body]); }
+
+  // clash says whether two pieces stand in one place (plan.clash). A table's top may reach over the edge of a bench's
+  // seat; its own chairs, a counter's own stools, stand under its top (chairFits says how far), never in its legs.
   clash(one, other) {
+    const [seat, of] = one.name === "chair" ? [one, other] : [other, one], whose = ({ item }) => (typeof item === "number" ? this.spec.items[item] : item); // a piece's item: its place, or itself
+    if (seat.name === "chair" && of.name !== "chair" && whose(seat) === whose(of)) return collide(this.pieceBodies(seat), of.legs || []);
     const bodies = (p, by) => this.pieceBodies(p.name === "bench" && by.name === "table" ? { ...p, corners: this.seatEdge(p.corners) } : p);
     return collide(bodies(one, other), bodies(other, one));
   }
@@ -1379,30 +1405,57 @@ export class Layout {
     return [a, b, part(b, c), part(a, d)];
   }
 
-  // furniture is the table or the bench an item is (plan.Furniture): its model with the item's own shape and
-  // sizes, oval for a top with no sides (a round one's too); a round table is as wide as the smaller of them.
+  // furniture is the table, the bench or the bar counter an item is (plan.Furniture): its model with the item's own
+  // shape, sizes and a counter's legs (none, 0, is the item's own too), oval for a table's top with no sides (a round
+  // one's too). A round table is as wide as the smaller of them; a counter no deeper than it is wide, a half-moon one
+  // than half that, and an L-shaped one's other arm (side) as long as it is wide where it is not given, never shorter
+  // than it is deep.
   furniture(item) {
-    const model = this.option(item.kind, item.model);
-    const out = { ...model, shape: item.shape || model.shape, width: item.width || model.width, depth: item.depth || model.depth };
+    const model = this.option(item.kind, item.model), own = (key) => item[key] || model[key];
+    const out = { ...model, shape: own("shape"), width: own("width"), depth: own("depth"), height: own("height"), side: own("side") || 0, legs: item.legs ?? model.legs ?? 0, leg: own("leg") };
     if (out.shape === "round") out.width = out.depth = Math.min(out.width, out.depth);
-    return { ...out, oval: !!out.shape && out.shape !== "rectangle" };
+    if (item.kind === "bar") out.depth = Math.min(out.depth, out.shape === "arc" ? out.width / 2 : out.width);
+    if (out.shape === "l") out.side = Math.max(out.side || out.width, out.depth);
+    return { ...out, oval: item.kind === "dining" && out.shape !== "rectangle" };
   }
 
-  // frameOf is an item's own frame (at, local): from its middle along its width, its half sizes and whether its edge is
-  // an oval's (a round one's too).
+  // frameOf is an item's own frame (at, local): from its middle along its width, its half sizes, whether its edge is
+  // an oval's (a round one's too), a bar counter's top in it (bar: barShape), and the floor each of its seats takes
+  // (seat: a chair's or a stool's, plan.SeatSize).
   frameOf(item) {
-    const { width, depth, oval } = this.furniture(item);
-    return { ...frame({ x: item.x, y: item.y }, direction(item.angle || 0)), half: { x: width / 2, y: depth / 2 }, oval };
+    const piece = this.furniture(item), of = frame({ x: item.x, y: item.y }, direction(item.angle || 0));
+    const { chair, bar: { stool } } = this.catalog.kitchen, seat = item.kind === "bar" ? { width: stool.width, depth: stool.width } : { width: chair.width, depth: chair.depth };
+    if (item.kind === "bar") { const bar = { ...barShape(piece, this.ellipseCorners), depth: piece.depth }; return { ...of, half: bar.half, oval: false, bar, seat }; }
+    return { ...of, half: { x: piece.width / 2, y: piece.depth / 2 }, oval: piece.oval, seat };
   }
 
-  // piecesOf are the pieces an item is, where it says, with chairs where the seats say; index is its place in the
-  // plan, none for a new one.
+  // piecesOf are the pieces an item is, where it says, with chairs or stools where the seats say; index is its place
+  // in the plan, none for a new one. A bar counter's legs go up to its top's underside, or to the ceiling (placeBar).
   piecesOf(item, seats = [], index = undefined) {
     const of = this.frameOf(item), { x, y } = of.half, deep = this.catalog.kitchen.bench.seat_depth;
-    const on = (...corners) => corners.map(([u, v]) => at(of, u, v));
+    const on = (...corners) => corners.map(([u, v]) => at(of, u, v)), mapped = (points) => points.map((p) => at(of, p.x, p.y));
+    const chairs = () => seats.map((seat, chair) => this.piece("chair", item, this.chairCorners(of, seat), { of: index, chair }));
+    if (item.kind === "bar") {
+      const { bar } = of, piece = this.furniture(item), under = piece.height - this.catalog.kitchen.bar.top, { kind, outlines } = this.barLegs(piece, bar);
+      const legs = outlines.map((outline) => ({ outline: mapped(outline), z0: 0, z1: kind.ceiling ? this.spec.room.height : under }));
+      return [this.piece("bar", item, on([-x, -y], [x, -y], [x, y], [-x, y]), { of: index, outline: mapped(bar.outline), parts: bar.parts.map(mapped), under, legs }), ...chairs()];
+    }
     // Each of a bench's seats goes from its back: one along its width, one back along its depth (plan.furnish).
     if (item.kind === "bench") return [on([-x, -y], [x, -y], [x, deep - y], [-x, deep - y]), on([-x, y], [-x, deep - y], [deep - x, deep - y], [deep - x, y])].map((corners, part) => this.piece("bench", item, corners, { of: index, part }));
-    return [this.piece("table", item, on([-x, -y], [x, -y], [x, y], [-x, y]), { of: index }), ...seats.map((seat, chair) => this.piece("chair", item, this.chairCorners(of, seat), { of: index, chair }))];
+    return [this.piece("table", item, on([-x, -y], [x, -y], [x, y], [-x, y]), { of: index }), ...chairs()];
+  }
+
+  // barLegs are the legs of a bar counter (as furniture has it) of a shape (barShape): their kind, and the floor each
+  // takes in the counter's frame (placeBar). legsApart says whether so many of a kind (its id) stand apart under an item's
+  // counter, none in another (plan.legsMeet).
+  barLegs(piece, shape) {
+    const kind = this.catalog.kitchen.bar.legs.find((k) => k.id === piece.leg);
+    const spots = legSpots(piece.legs, kind, shape), end = (k) => kind.shape === "panel" && (k === 0 || k === spots.length - 1); // an end panel: square to its end
+    return { kind, outlines: spots.map((s, k) => { const { point, dir } = end(k) ? pathAtEnd(shape, s, k === spots.length - 1) : pathAt(shape, s); return legOutline(kind, shape, point, dir, piece.depth, this.legCorners); }) };
+  }
+  legsApart(item, legs, leg) {
+    const piece = this.furniture({ ...item, legs, leg });
+    return !legsMeet(this.barLegs(piece, barShape(piece, this.ellipseCorners)).outlines);
   }
 
   // itemFits says whether a table with its chairs, or a bench, moved by delta (and turned by turn degrees round
@@ -1424,23 +1477,36 @@ export class Layout {
   // also are pieces that will stand there with it, index the place in the plan of the one it stands in for. Of the
   // chairs its model comes with it brings those there is room for.
   newItem(item, also = [], index = undefined) {
-    const skip = (p) => p.item === index;
-    const { width, depth, height } = this.furniture(item), comes = item.chairs || this.comesWith[item.model] || [];
-    const seats = comes.filter((seat) => this.standsClear(this.piecesOf(item, [seat]).slice(1), skip, also));
-    const full = seats.length === comes.length, [table] = this.piecesOf(item), { corners: [corner] } = table;
+    const skip = (p) => p.item === index, [own] = this.piecesOf(item); // own: the table or the counter, for its chairs or stools (clash)
+    const { width, depth, height } = this.furniture(item), comes = item.chairs || this.comesWith[item.kind]?.[item.model] || [];
+    const seats = comes.filter((seat) => this.standsClear(this.piecesOf(item, [seat]).slice(1), skip, [...also, own]));
+    const full = seats.length === comes.length, { corners: [corner] } = own;
     return { item: full ? item : { ...item, chairs: seats }, pieces: this.piecesOf(item, seats), full, line: this.freeLine(corner, item.angle), at: 0, width, depth, height,
       ok: this.standsClear(this.piecesOf(item, [], index), skip, also) };
   }
 
-  // itemAt is where a new table or bench of a model goes for a point of the floor: a table with its middle
-  // there, on the room's grid; a bench in the room's corner when the point is near where it would stand there
-  // and there is room for it. With it goes what comes with it there (set): all of it, as newItem has each.
+  // itemAt is where a new table, bench or bar counter of a model goes for a point of the floor: a table or a counter
+  // with its middle there, on the room's grid; a bench in the room's corner when the point is near where it would stand
+  // there, a counter with its back to a wall the point is near (backTo), the nearest first, where there is room for it.
+  // With it goes what comes with it there (set): all of it, as newItem has each.
   itemAt(kind, model, point, fine, set = (placed) => [placed]) {
     const here = this.newItem({ kind, model, x: this.cell(point.x, fine), y: this.cell(point.y, fine), angle: 0 });
     const away = (p) => Math.hypot(p.item.x - point.x, p.item.y - point.y);
-    const corners = kind === "bench" ? this.corners(model).filter((p) => away(p) < this.edit.island).sort((a, b) => away(a) - away(b)) : [];
-    const all = [...corners, here].map(set);
+    const by = kind === "bench" ? this.corners(model).filter((p) => away(p) < this.edit.island) : kind === "bar" ? this.backTo(model, point, fine) : [];
+    const all = [...by.sort((a, b) => away(a) - away(b)), here].map(set);
     return all.find(stand) || all[0];
+  }
+
+  // backTo are a new bar counter of a model with its back to each wall a point is near (edit.island) in front of it:
+  // across from the point, on the room's grid, and no further along than the wall goes.
+  backTo(model, point, fine) {
+    const { half } = this.frameOf({ kind: "bar", model, x: 0, y: 0 });
+    return this.walls.flatMap((line) => {
+      const { s, t } = local(line, point);
+      if (t < -EPS || t > this.edit.island || s < 0 || s > line.length || line.length < 2 * half.x) return [];
+      const { x, y } = at(line, clamp(this.cell(s, fine), [half.x, line.length - half.x]), half.y);
+      return [this.newItem({ kind: "bar", model, x, y, angle: turned(angleOf(line.dir)) })];
+    });
   }
 
   // corners are a bench of a model in each corner of the room: along the wall that starts there and back along
@@ -1461,13 +1527,13 @@ export class Layout {
     const corner = kind === "bench" && this.corners(model).map(set).find(stand);
     if (corner) return corner;
     const xs = this.outline.map((p) => p.x), ys = this.outline.map((p) => p.y), step = this.edit.grid, spots = [];
-    const middle = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 }, { width, depth } = this.furniture({ kind, model });
-    // Its middle is as far in from the room's extent as half its sizes, and a table's on the floor: a bench's seats go
-    // round its middle, which may not be.
-    for (let x = this.cell(Math.min(...xs) + width / 2); x <= Math.max(...xs) - width / 2 + EPS; x += step) {
-      for (let y = this.cell(Math.min(...ys) + depth / 2); y <= Math.max(...ys) - depth / 2 + EPS; y += step) {
+    const middle = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 }, { half } = this.frameOf({ kind, model, x: 0, y: 0 });
+    // Its middle is as far in from the room's extent as half its box, and a table's on the floor: a bench's seats and an
+    // L-shaped or a half-moon counter's top go round its middle, which may not be.
+    for (let x = this.cell(Math.min(...xs) + half.x); x <= Math.max(...xs) - half.x + EPS; x += step) {
+      for (let y = this.cell(Math.min(...ys) + half.y); y <= Math.max(...ys) - half.y + EPS; y += step) {
         const spot = { x: this.cell(x), y: this.cell(y) };
-        if (kind === "bench" || inside(this.outline, spot)) spots.push({ ...spot, d: Math.hypot(x - middle.x, y - middle.y) });
+        if (kind !== "dining" || inside(this.outline, spot)) spots.push({ ...spot, d: Math.hypot(x - middle.x, y - middle.y) });
       }
     }
     let some = null; // the nearest without room for all its chairs
@@ -1494,35 +1560,38 @@ export class Layout {
 
   // ---- Chairs: each stands where its table's frame says (spec item.chairs), null for its model's own.
 
-  // resize gives an item of the plan another model, shape or sizes: a table about its middle, a bench from its
-  // corner, and says why it cannot stand there then, "" when it does. Its chairs stay as far from its edge as they are;
-  // one with no room there then goes to the next free place at the table. Where they leave it none, all are seated anew,
-  // or else stay on the floor where they are.
+  // resize gives an item of the plan another model, shape or sizes (a bar counter's height and legs too): a table or a
+  // counter about its middle, a bench from its corner, and says why it cannot stand there then, "" when it does. Its
+  // chairs or stools stay as far from its edge as they are; one with no room there then goes to the next free place at
+  // it. Where they leave it none, all are seated anew, or else stay on the floor where they are.
   resize(index, change) {
     const item = this.spec.items[index], was = this.frameOf(item), seats = item.kind === "bench" ? [] : this.seats(index);
     const next = Object.fromEntries(Object.entries({ ...item, ...change }).filter(([, value]) => value != null));
-    if (this.setting(next) === this.setting(item)) return ""; // it is as it was
+    if (this.build(next) === this.build(item)) return ""; // it is as it was
     become(item, next);
-    const now = this.frameOf(item);
+    let now = this.frameOf(item);
     if (seats.length) item.chairs = seats; // those its model comes with are the ones that stay: from now on the plan lists them
-    if (now.oval === was.oval && now.half.x === was.half.x && now.half.y === was.half.y) return ""; // on the same floor
+    // On the same floor a table or a bench stands as it did; a bar counter may stand on other legs, up to another height.
+    if (item.kind !== "bar" && now.oval === was.oval && now.half.x === was.half.x && now.half.y === was.half.y) return "";
     if (item.kind === "bench") Object.assign(item, at(was, now.half.x - was.half.x, now.half.y - was.half.y));
-    const own = (p) => p.item === index, chairs = item.chairs || [];
+    Object.assign(item, this.keptBack(item, was));
+    now = this.frameOf(item);
+    const own = (p) => p.item === index, chairs = item.chairs || [], [whole] = this.piecesOf(item, [], index); // whole: the table or the counter as it is now
     // seated are all the chairs at the table, each where stay has it if it fits there, null when one finds no place.
     const seated = (stay) => {
-      const to = new Map(), fits = (seat, chair) => this.chairFits(index, chair, seat, own, [...to].map(([c, at]) => this.chairPiece(index, c, at)));
+      const to = new Map(), fits = (seat, chair) => this.chairFits(index, chair, seat, own, [whole, ...[...to].map(([c, at]) => this.chairPiece(index, c, at))]);
       chairs.forEach((seat, c) => { const there = stay(seat); if (there && fits(there, c)) to.set(c, there); });
       const all = chairs.every((_, c) => { const at = to.get(c) || this.placeAt(now, (seat) => fits(seat, -1)) || this.placeAt(now, (seat) => fits(seat, c)); if (at) to.set(c, at); return at; });
       return all ? to : null;
     };
-    if (!this.standsClear(this.piecesOf(item, [], index), own)) return NO_ROOM;
+    if (!this.standsClear([whole], own)) return NO_ROOM;
     const places = seated((seat) => this.reseated(seat, was, now)) || seated(() => null) || seated((seat) => seat);
     for (const [c, at] of places || []) Object.assign(chairs[c], at);
     return places ? "" : NO_SEATS;
   }
 
-  // reshaped is the change (resize) that gives a table another shape: an oval of one as deep as it is wide is as
-  // deep for its width as the catalog's own.
+  // reshaped is the change (resize) that gives a table or a bar counter another shape: an oval of one as deep as it is
+  // wide is as deep for its width as the catalog's own.
   reshaped(index, shape) {
     const item = this.spec.items[index], { width, depth, shape: now } = this.furniture(item), model = this.option(item.kind, item.model);
     if (shape === now) return {};
@@ -1537,14 +1606,20 @@ export class Layout {
   remodel(index, model) {
     const item = this.spec.items[index], { kind, x, y, angle } = item;
     if (kind === "bench") return this.resize(index, { model, width: null, depth: null });
-    const placed = this.newItem({ kind, model, x, y, angle }, [], index);
+    const placed = this.newItem(this.keptBack({ kind, model, x, y, angle }, this.frameOf(item)), [], index);
     become(item, placed.item);
     return placed.ok ? "" : NO_ROOM;
   }
 
+  // keptBack is a bar counter as an item has it once its box is another (was: its frame before), its back where it was,
+  // at a wall or not: made deeper, given a longer other arm or another model, it comes forward. Anything else is as it is.
+  keptBack(item, was) { return item.kind === "bar" ? { ...item, ...at(was, 0, this.frameOf(item).half.y - was.half.y) } : item; }
+
   // reseated is where a chair stands once its table's frame is another: as far from the edge, on the same side of
-  // a table with sides, the same way from the middle of an oval one.
+  // a table with sides, the same way from the middle of an oval one. A stool at a bar counter stays at the stretch of
+  // its middle line it is nearest (reseatedBar).
   reseated({ x, y, facing }, was, now) {
+    if (was.bar && now.bar) return reseatedBar({ x, y, facing }, was.bar, now.bar);
     if (!was.oval && !now.oval) {
       const along = (v, half, next) => (Math.abs(v) > half ? v + Math.sign(v) * (next - half) : (v * next) / half);
       return { x: along(x, was.half.x, now.half.x), y: along(y, was.half.y, now.half.y), facing };
@@ -1566,18 +1641,20 @@ export class Layout {
     });
   }
 
-  // chairCorners are the floor a chair takes where a seat puts it in a table's frame (the server's SeatRect).
+  // chairCorners are the floor a chair or a stool takes where a seat puts it in its table's or counter's frame (the
+  // server's SeatRect).
   chairCorners(of, { x, y, facing }) {
-    const { width, depth } = this.catalog.kitchen.chair, seat = frame({ x, y }, direction(facing));
+    const { width, depth } = of.seat, seat = frame({ x, y }, direction(facing));
     return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, f]) => { const p = at(seat, (f * depth) / 2, (-a * width) / 2); return at(of, p.x, p.y); });
   }
 
   // chairPiece is a chair of a table (its number, -1 for a new one) where a seat puts it.
   chairPiece(index, chair, seat) { return this.piece("chair", index, this.chairCorners(this.frameOf(this.spec.items[index]), seat), { chair }); }
 
-  // chairFits says whether a chair stands where a seat puts it: clear of everything but its own table and what else
-  // skip picks, and under that no further than its front (its middle off the top), unless it stands so already.
-  chairFits(index, chair, seat, skip = (p) => p.item === index && (p.name === "table" || p.chair === chair), also = []) {
+  // chairFits says whether a chair stands where a seat puts it: clear of everything but what skip picks (itself), its
+  // own table or counter as clash has it, and under that no further than its front (its middle off the top), unless it
+  // stands so already.
+  chairFits(index, chair, seat, skip = (p) => p.item === index && p.name === "chair" && p.chair === chair, also = []) {
     const piece = this.chairPiece(index, chair, seat), under = this.pieces.find((p) => p.id === piece.id)?.under;
     return (under || !onTop(this.frameOf(this.spec.items[index]), seat)) && this.standsClear([piece], skip, also);
   }
@@ -1592,7 +1669,7 @@ export class Layout {
   // within a chair's depth of it, else the way it faced.
   facingTable(of, x, y, facing) {
     const edge = nearestEdge(of, { x, y });
-    return edge.away <= this.catalog.kitchen.chair.depth ? edge.inward : facing;
+    return edge.away <= of.seat.depth ? edge.inward : facing;
   }
 
   // chairMove is where a chair dragged by delta on the floor goes (delta on the grid already): its seat,
@@ -1605,27 +1682,34 @@ export class Layout {
   }
 
   // chairAt is a new chair for a point of the floor at the table whose edge is nearest it, facing that table when it
-  // is beside it; null without a table.
-  chairAt(point) {
+  // is beside it, a new stool (kind: "bar") so at a bar counter; null without one.
+  chairAt(point, kind = "dining") {
     const tables = this.spec.items.flatMap((item, index) => {
-      if (item.kind !== "dining") return [];
+      if (item.kind !== kind) return [];
       const of = this.frameOf(item), { x, y } = inFrame(of, point);
       return [{ index, of, x, y, away: nearestEdge(of, { x, y }).away }];
     });
     if (!tables.length) return null;
     const { index, x, y, of } = tables.reduce((a, b) => (b.away < a.away ? b : a)), seat = { x, y, facing: this.facingTable(of, x, y, 90) };
-    const { width, depth, back } = this.catalog.kitchen.chair, piece = this.chairPiece(index, -1, seat), [a, b] = piece.corners;
+    const { width, depth } = of.seat, piece = this.chairPiece(index, -1, seat), [a, b] = piece.corners;
     const line = this.freeLine(a, angleOf({ x: b.x - a.x, y: b.y - a.y }));
-    return { item: index, seat, pieces: [piece], line, at: 0, width, depth, height: back, ok: this.chairFits(index, -1, seat) };
+    return { item: index, seat, pieces: [piece], line, at: 0, width, depth, height: piece.height, ok: this.chairFits(index, -1, seat) };
   }
 
-  // chairSpot is a place for one more chair at a table, null when none is free; placeAt the first place at a table
-  // (its frame) where a chair fits, pushed in and facing it: along the longer sides of one with sides first, from
-  // their middles out, then at its ends; all round an oval one.
+  // chairSpot is a place for one more chair at a table or stool at a counter, null when none is free; placeAt the first
+  // place at a table (its frame) where a chair fits, pushed in and facing it: along the longer sides of one with sides
+  // first, from their middles out, then at its ends; all round an oval one; at a counter, as far out as its stools are put
+  // (plan.BarSeats), along its front from the middle of its middle line out, then along its back.
   chairSpot(index) { return this.placeAt(this.frameOf(this.spec.items[index]), (seat) => this.chairFits(index, -1, seat)); }
   placeAt(of, fits) {
-    const { half, oval } = of, { depth, tuck } = this.catalog.kitchen.chair;
+    const { half, oval, bar } = of, { depth, tuck } = this.catalog.kitchen.chair;
     const out = depth / 2 - depth * tuck, places = [];
+    if (bar) {
+      const { stool } = this.catalog.kitchen.bar, off = bar.depth / 2 + stool.width / 2 - stool.width * stool.tuck, mid = pathLength(bar.path) / 2, along = [mid];
+      for (let s = this.edit.grid; s <= mid + EPS; s += this.edit.grid) along.push(mid + s, mid - s);
+      const side = (sign) => along.map((s) => { const { point, dir } = pathAt(bar, s), out = left(dir); return { x: point.x + sign * out.x * off, y: point.y + sign * out.y * off, facing: angleOf({ x: -sign * out.x, y: -sign * out.y }) }; });
+      return [...side(1), ...side(-1)].find(fits) || null;
+    }
     if (oval) {
       for (let k = 0; k < 24; k++) {
         const edge = direction((k * 360) / 24), x = half.x * edge.x, y = half.y * edge.y, back = direction(this.facingTable(of, x, y, 0));
@@ -1671,10 +1755,16 @@ export class Layout {
       return [{ corners: footprint(this.walls[wall], offset, width, t0, t1), ...this.span(opening) }];
     }
     if (ref.item === undefined) return this.units.filter((o) => partOf({ type: "module", run: o.run, index: o.index }, ref)).flatMap((o) => this.unitShapes(o.line, o.s0, o.unit));
-    return this.pieces.filter((p) => p.item === ref.item && (ref.type === "item" || p.name === "chair" && p.chair === ref.chair)).map((p) => this.pieceShape(p));
+    return this.pieces.filter((p) => p.item === ref.item && (ref.type === "item" || p.name === "chair" && p.chair === ref.chair)).flatMap((p) => this.pieceShapes(p));
   }
   unitShapes(line, s, unit) { return this.bodies(line, s, unit).map(({ outline, z0, z1 }) => ({ corners: outline, z0, z1 })); }
-  pieceShape({ corners, oval, height }) { return { corners, oval, z0: 0, z1: height }; }
+  // pieceShapes are a piece's: a bar counter's top in its convex parts (prism: of any outline, not a box) and its legs,
+  // with the edge of its top for the plan alone (only: the one view that draws it).
+  pieceShapes({ corners, oval, height, parts, under, legs, outline }) {
+    if (!parts) return [{ corners, oval, z0: 0, z1: height }];
+    return [{ corners: outline, z0: under, z1: height, only: "plan" }, ...parts.map((part) => ({ corners: part, z0: under, z1: height, prism: true, only: "scene" })),
+      ...legs.map((leg) => ({ corners: leg.outline, z0: leg.z0, z1: leg.z1, prism: true }))];
+  }
 }
 
 // turnOf is how far one frame of the plan is turned from another, in degrees; carry is the move that takes what stands
@@ -1817,18 +1907,21 @@ function ellipse([a, b, c, d], count) {
 }
 
 // edgeAt is how far from its middle a table's edge is in a direction of its frame, onTop whether a point of the
-// frame is under its top, off the edge (plan.onTop).
+// frame is under its top or a bar counter's, off the edge (plan.onTop).
 function edgeAt({ half, oval }, { x, y }) {
   return oval ? 1 / Math.hypot(x / half.x, y / half.y) : Math.min(half.x / Math.max(EPS, Math.abs(x)), half.y / Math.max(EPS, Math.abs(y)));
 }
 function onTop(of, { x, y }) {
+  if (of.bar) return strictlyWithin(of.bar.outline, { x, y }); // where two parts meet too
   const far = Math.hypot(x, y);
   return far < EPS || far < edgeAt(of, { x: x / far, y: y / far }) - EPS;
 }
 
-// nearestEdge is how far a point of a table's frame is from its top (away, 0 under it) and the way into the top (inward,
-// as an angle): towards the nearest point of its edge, and from on or under it square to the edge there.
-function nearestEdge({ half, oval }, { x, y }) {
+// nearestEdge is how far a point of a table's or a bar counter's frame is from its top (away, 0 under it) and the way
+// into the top (inward, as an angle): towards the nearest point of its edge, and from on or under it square to the edge
+// there (a counter's: nearestOn).
+function nearestEdge({ half, oval, bar }, { x, y }) {
+  if (bar) return nearestOn(bar.outline, { x, y }, onTop({ bar }, { x, y }));
   let edge, square;
   if (oval) {
     // The edge is (half.x·cos, half.y·sin) of an angle: along the quarter the point is in, that gets nearer up to one.
@@ -1847,6 +1940,141 @@ function nearestEdge({ half, oval }, { x, y }) {
   }
   const away = onTop({ half, oval }, { x, y }) ? 0 : Math.hypot(x - edge.x, y - edge.y);
   return { away, inward: away > EPS ? angleOf({ x: edge.x - x, y: edge.y - y }) : square };
+}
+
+// ---- A bar counter, in its own frame (plan.shapeOf): its origin the middle of the box round it, x along its width,
+// y to its front, its back at -y. The server's are checked against these (edit.test.mjs).
+
+// barShape is a bar counter's top (its sizes as furniture has them): half the box round it, its edge (outline,
+// counter-clockwise), its convex parts, part i along its middle line (path, from its left end to its right) from point i
+// to point i+1, and how far along that line it is its whole depth across (full: to a rounded end's round). An ellipse
+// has so many corners (corners), a rounded end and a half-moon half as many.
+function barShape({ shape, width: w, depth: d, side }, corners) {
+  const n = corners / 2, rect = (x0, y0, x1, y1) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+  const straight = (half) => {
+    const top = rect(-w / 2, -half.y, w / 2, -half.y + d), y = -half.y + d / 2;
+    return { half, outline: top, parts: [top], path: [{ x: -w / 2, y }, { x: w / 2, y }], full: w };
+  };
+  if (shape === "rounded") {
+    const r = d / 2, round = Array.from({ length: n + 1 }, (_, i) => { const turn = direction(-90 + (180 * i) / n); return { x: w / 2 - r + turn.x * r, y: turn.y * r }; });
+    const outline = [{ x: -w / 2, y: -r }, ...round, { x: -w / 2, y: r }];
+    return { half: { x: w / 2, y: r }, outline, parts: [outline], path: [{ x: -w / 2, y: 0 }, { x: w / 2, y: 0 }], full: w - r };
+  }
+  if (shape === "l") {
+    const half = { x: w / 2, y: side / 2 }, out = straight(half), y0 = -half.y, y1 = half.y;
+    if (side - d < EPS) return out; // no other arm: a straight one
+    out.outline = [{ x: -w / 2, y: y0 }, { x: w / 2, y: y0 }, { x: w / 2, y: y1 }, { x: w / 2 - d, y: y1 }, { x: w / 2 - d, y: y0 + d }, { x: -w / 2, y: y0 + d }];
+    out.parts.push(rect(w / 2 - d, y0 + d, w / 2, y1));
+    out.path = [out.path[0], { x: w / 2 - d / 2, y: y0 + d / 2 }, { x: w / 2 - d / 2, y: y1 }];
+    return { ...out, full: pathLength(out.path) };
+  }
+  if (shape === "arc") {
+    const outer = w / 2, inner = outer - d, centre = { x: 0, y: -outer / 2 }, disc = inner < 1e-9; // disc: a half disc, its parts meeting in its middle
+    const on = (radius, k) => { const turn = direction((180 * k) / n); return { x: centre.x + turn.x * radius, y: centre.y + turn.y * radius }; };
+    // hole, rim: how far from its round's middle a point of the floor stands under its top (plan.barShape)
+    const out = { half: { x: outer, y: outer / 2 }, outline: [], parts: [], path: [], round: centre, hole: Math.max(0, inner), rim: outer * Math.cos(Math.PI / (2 * n)) };
+    for (let k = n; k >= 0; k--) {
+      out.path.push(on(outer - d / 2, k));
+      if (k > 0) { const part = [on(inner, k - 1), on(outer, k - 1), on(outer, k), on(inner, k)]; out.parts.push(disc ? part.slice(1) : part); }
+    }
+    for (let k = 0; k <= n; k++) out.outline.push(on(outer, k));
+    if (disc) out.outline.push(centre);
+    else for (let k = n; k >= 0; k--) out.outline.push(on(inner, k));
+    return { ...out, full: pathLength(out.path) };
+  }
+  return straight({ x: w / 2, y: d / 2 });
+}
+
+// reseatedBar is where a stool stands once its counter's top is another: at the stretch of the middle line it is
+// nearest, as far along it for its length (past an end, as far past it) and as far off the edge it is at, facing it the
+// same way; along the line as far for its whole length when the line has other stretches now (another shape).
+function reseatedBar({ x, y, facing }, was, now) {
+  const stretches = (path) => path.slice(1).map((b, i) => { const a = path[i], length = Math.hypot(b.x - a.x, b.y - a.y); return { a, length, dir: { x: (b.x - a.x) / length, y: (b.y - a.y) / length } }; });
+  const from = stretches(was.path), to = stretches(now.path), into = (p, { a, dir }) => ({ s: (p.x - a.x) * dir.x + (p.y - a.y) * dir.y, t: (p.x - a.x) * -dir.y + (p.y - a.y) * dir.x });
+  const far = ({ s, t }, { length }) => Math.hypot(Math.max(0, -s, s - length), t);
+  const i = from.reduce((best, stretch, k) => (far(into({ x, y }, stretch), stretch) < far(into({ x, y }, from[best]), from[best]) - EPS ? k : best), 0);
+  const { s, t } = into({ x, y }, from[i]), off = Math.sign(t) * Math.max(0, Math.abs(t) - was.depth / 2 + now.depth / 2);
+  let point, dir;
+  if (to.length === from.length) {
+    const { length } = from[i], next = to[i], along = s < 0 ? s : s > length ? next.length + s - length : (s * next.length) / length;
+    ({ dir } = next);
+    point = { x: next.a.x + dir.x * along, y: next.a.y + dir.y * along };
+  } else {
+    const before = from.slice(0, i).reduce((sum, st) => sum + st.length, 0) + clamp(s, [0, from[i].length]);
+    ({ point, dir } = pathAt(now, (before / pathLength(was.path)) * pathLength(now.path)));
+  }
+  return { x: point.x - dir.y * off, y: point.y + dir.x * off, facing: facing + angleOf(dir) - angleOf(from[i].dir) };
+}
+
+// pathLength is how long a line through points is; pathAt the point of a bar counter's middle line so far along it and
+// the way the line goes there (plan barShape.at): at a corner, the way it comes in; round a half-moon, the way its round
+// goes there.
+function pathLength(path) { return path.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - path[i].x, p.y - path[i].y), 0); }
+function pathAt({ path, round }, s) {
+  const last = path.length - 1;
+  for (let i = 1; i <= last; i++) {
+    const a = path[i - 1], b = path[i], step = Math.hypot(b.x - a.x, b.y - a.y);
+    if (s <= step + 1e-9 || i === last) {
+      const dir = { x: (b.x - a.x) / step, y: (b.y - a.y) / step }, point = { x: a.x + dir.x * s, y: a.y + dir.y * s };
+      return { point, dir: round ? roundTangent(round, point) : dir };
+    }
+    s -= step;
+  }
+  return { point: path[0], dir: { x: 1, y: 0 } };
+}
+
+// pathAtEnd is where an end panel stands so far along a counter's middle line, and the way it goes (plan barShape.atEnd):
+// square to the line's left end, or to its right one (right), however short the line's stretch there.
+function pathAtEnd({ path, round }, s, right) {
+  const [end, next] = right ? [path[path.length - 1], path[path.length - 2]] : [path[0], path[1]], far = right ? s - pathLength(path) : s;
+  const step = Math.hypot(next.x - end.x, next.y - end.y), sign = right ? -1 : 1;
+  const dir = round ? roundTangent(round, end) : { x: (sign * (next.x - end.x)) / step, y: (sign * (next.y - end.y)) / step };
+  return { point: { x: end.x + dir.x * far, y: end.y + dir.y * far }, dir };
+}
+
+// roundTangent is the way a half-moon's middle line goes round at a point (plan barShape.tangent).
+function roundTangent(round, p) { const out = { x: p.x - round.x, y: p.y - round.y }, far = Math.hypot(out.x, out.y); return { x: out.y / far, y: -out.x / far }; }
+
+// legsMeet says whether any two of a counter's legs, their outlines, stand in one another (plan.legsMeet).
+function legsMeet(outlines) { return outlines.some((one, i) => outlines.slice(0, i).some((other) => overlap(one, other))); }
+
+// legSpots are how far along a counter's middle line its legs stand (plan.legSpots): one alone its kind's in from the
+// right end, more evenly from in in from the left end to in in from the right; a panel no further right than the top
+// is its whole depth.
+function legSpots(n, leg, shape) {
+  const to = leg.shape === "panel" ? shape.full : pathLength(shape.path);
+  return n === 1 ? [to - leg.in] : Array.from({ length: n }, (_, k) => leg.in + (k * (to - 2 * leg.in)) / (n - 1));
+}
+
+// legOutline is the floor a leg of a kind takes at a point of a counter of a shape, as deep as depth, its middle line
+// going dir there (plan.legOutline): a round one's with so many corners; a panel across the whole top, on a half-moon
+// no further than its corners stay under the top.
+function legOutline(leg, shape, p, dir, depth, corners) {
+  if (leg.shape === "round") return Array.from({ length: corners }, (_, i) => { const turn = direction((360 * i) / corners); return { x: p.x + (turn.x * leg.size) / 2, y: p.y + (turn.y * leg.size) / 2 }; });
+  const along = leg.size / 2, side = left(dir);
+  let [toLeft, toRight] = leg.shape === "panel" ? [depth / 2, depth / 2] : [along, along];
+  if (leg.shape === "panel" && shape.round) {
+    const from = { x: p.x - shape.round.x, y: p.y - shape.round.y }, off = Math.abs(dot(from, dir)), across = dot(from, side), out = Math.abs(across);
+    const reach = (radius, off) => Math.sqrt(Math.max(0, radius * radius - off * off)); // how far out a corner so far off the radius stays under the top
+    const outward = Math.min(depth / 2, reach(shape.rim, off + along) - out), inward = Math.min(depth / 2, out - reach(shape.hole, Math.max(0, off - along)));
+    [toLeft, toRight] = across < 0 ? [inward, outward] : [outward, inward];
+  }
+  return [[-1, -toRight], [1, -toRight], [1, toLeft], [-1, toLeft]].map(([a, c]) => ({ x: p.x + dir.x * along * a + side.x * c, y: p.y + dir.y * along * a + side.y * c }));
+}
+
+// nearestOn is how far a point is from an outline's edge (away, 0 inside it) and the way into the outline (inward, as an
+// angle): towards the nearest point of its edge, and from inside square to the edge nearest it. The outline goes
+// counter-clockwise.
+function nearestOn(outline, point, within) {
+  let best = null;
+  for (const [a, b] of edges(outline)) {
+    const edge = { x: b.x - a.x, y: b.y - a.y }, length = Math.hypot(edge.x, edge.y);
+    if (length < EPS) continue;
+    const t = clamp(((point.x - a.x) * edge.x + (point.y - a.y) * edge.y) / length, [0, length]), on = { x: a.x + (edge.x * t) / length, y: a.y + (edge.y * t) / length };
+    const far = Math.hypot(point.x - on.x, point.y - on.y);
+    if (!best || far < best.far) best = { far, on, square: angleOf(left(edge)) };
+  }
+  return within ? { away: 0, inward: best.square } : { away: best.far, inward: best.far > EPS ? angleOf({ x: best.on.x - point.x, y: best.on.y - point.y }) : best.square };
 }
 
 // rectCorners are a rectangle of the server's (Origin, Dir, Length, Depth to Dir's left) as its corners.
@@ -1883,6 +2111,13 @@ function outside(outline, polygon) {
     out += wide * (heights[i] - heights[i - 1]);
   }
   return out;
+}
+
+// strictlyWithin says whether a point is inside an outline that need not be convex, more than a millionth of a
+// millimetre off its edges, as the server has it (geom.Polygon.StrictlyContains): how far, then which side by the edges
+// it crosses to its right.
+function strictlyWithin(outline, p) {
+  return nearestOn(outline, p, false).away > 1e-9 && edges(outline).reduce((into, edge) => { const x = across(edge, p.y); return x !== null && p.x < x ? !into : into; }, false);
 }
 
 // strictlyInside says whether a point is inside a convex outline (counter-clockwise), off its edges.

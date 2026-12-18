@@ -2,18 +2,21 @@
 // stay the same elements while the same thing is selected, whatever the plan does: what is being typed is kept.
 import { $, check, choice, el, fieldNote, keyed, measure, mm, seg, svgIcon } from "./dom.js";
 import { IN_CORNER, SHOWN, partOf, refsOf, stays } from "./edit.js";
-import { CORNER_GLYPHS, TABLE_GLYPHS } from "./glyphs.js";
+import { SEATS } from "./edits.js";
+import { BAR_GLYPHS, CORNER_GLYPHS, TABLE_GLYPHS, legGlyph } from "./glyphs.js";
 import { fromCorner, openingFields } from "./openings.js";
 
 const FREE = "It stands free: drag it, or move it with the arrow keys";
 const PLACED = "It stands where you put it, lined up with no wall and no other unit: drag it, or move it with the arrow keys";
 const PLACING = "Off the walls where you put it, lined up with nothing, its worktop no deeper than the unit: by a radiator or a window";
 const SHAPE_NAMES = { rectangle: "With sides", oval: "Oval", round: "Round" };
+const BAR_NAMES = { straight: "Straight", rounded: "Rounded", l: "L-shaped", arc: "Half-moon" };
 
 // What can be done with most things; what it does to one is in the title.
 const rotate = (title, off) => ({ label: "Rotate", title: `${title} (R)`, off, act: (edits, ref) => edits.turn(ref) });
 const remove = (title = "Delete it") => ({ label: "Delete", title: `${title} (⌫)`, danger: true, act: (edits, ref) => edits.remove(ref) });
-const ADD_CHAIR = { label: "Add a chair", title: "One more chair where there is room at the table (D)", act: (edits, { item }) => edits.addChair(item) };
+// addSeat is one more chair at a table or stool at a bar counter (SEATS: what each is called, by what it goes with).
+const addSeat = ({ seat, at }) => ({ label: `Add a ${seat}`, title: `One more ${seat} where there is room at the ${at} (D)`, act: (edits, { item }) => edits.addChair(item) });
 
 // named are models or kinds of unit as a choice has them (dom.js).
 const named = (list) => list.map(({ id, name }) => ({ value: id, name }));
@@ -69,10 +72,10 @@ export class Inspector {
   where() {
     const { ref, lay, spec } = this;
     if (ref.type === "opening") return `Wall ${lay.walls[this.opening.wall].name}`;
-    if (ref.type === "chair") return `${ref.chair + 1} of ${lay.seats(ref.item).length} at the table`;
+    if (ref.type === "chair") return `${ref.chair + 1} of ${lay.seats(ref.item).length} at the ${SEATS[this.item.kind].at}`;
     if (ref.type === "item") {
-      const { length } = this.item.kind === "dining" ? lay.seats(ref.item) : [];
-      return length ? `${length} ${length === 1 ? "chair" : "chairs"}` : "";
+      const called = SEATS[this.item.kind], { length } = called ? lay.seats(ref.item) : [];
+      return length ? `${length} ${called.seat}${length === 1 ? "" : "s"}` : "";
     }
     const { wall, modules } = spec.runs[ref.run];
     if (wall >= 0) return `Wall ${lay.walls[wall].name}`;
@@ -105,7 +108,7 @@ export class Inspector {
         : [this.lay.placedFreely(ref.run) ? "Drag it over the floor" : this.lay.kind(this.unit.kind).floor ? "Drag it along the walls or onto the floor" : "Drag it along the walls",
           this.lay.alone(ref.run) ? floor : line, ` · <kbd>⇧</kbd>${line} width`]),
       item: () => ["Drag it over the floor", floor, ""],
-      chair: () => ["Beside the table it turns to face it", floor, ""],
+      chair: () => [`Beside the ${SEATS[this.item.kind].at} it turns to face it`, floor, ""],
       opening: () => ["Drag it along its wall", line, ""],
     }[ref.type]();
     return { name: "keys", make: () => el("p", { className: "keys" }), show: (node) => {
@@ -230,27 +233,83 @@ export class Inspector {
   // ---- Furniture -----------------------------------------------------------------------------------------------
 
   itemParts() {
-    const { item } = this, bench = item.kind === "bench", { table } = this.app.catalog.kitchen.bench;
+    const { item } = this, bench = item.kind === "bench", { table } = this.app.catalog.kitchen.bench, { shape } = this.lay.furniture(item);
+    if (item.kind === "bar") {
+      return [
+        this.actions([rotate("Turn it with its stools a quarter"), addSeat(SEATS.bar), remove("Delete it with its stools")]),
+        this.itemShape(this.app.served.bars, BAR_NAMES, BAR_GLYPHS),
+        this.counterSize(shape),
+        this.counterLegs(),
+        this.itemModel(),
+        this.finish(["worktop"]),
+      ];
+    }
     return [
       this.actions([
         rotate(bench ? "Turn it a quarter" : "Turn it with its chairs a quarter"),
         bench ? { label: "Add its table", title: `${this.lay.option("dining", table).name}, in the bench's corner`, act: (edits, at) => edits.tableTo(at, table) }
-          : ADD_CHAIR,
+          : addSeat(SEATS.dining),
         remove(bench ? undefined : "Delete it with its chairs"),
       ]),
-      !bench && this.tableShape(),
-      this.itemSize(bench ? "bench" : this.lay.furniture(item).shape === "round" ? "round" : "table"),
+      !bench && this.itemShape(this.app.served.tables, SHAPE_NAMES, TABLE_GLYPHS),
+      this.itemSize(bench ? "bench" : shape === "round" ? "round" : "table"),
       this.itemModel(),
       this.finish(["table"]),
     ];
   }
 
-  tableShape() {
+  // itemShape is the shape of a table or a bar counter, the others it comes in to choose from (served: {shape, name}),
+  // each drawn as the plan draws it (glyphs) and called by its short name (names).
+  itemShape(served, names, glyphs) {
     return { name: "shape", make: () => {
-      const shapes = seg({ label: "Shape", className: "wide shapes-seg", options: this.app.served.tables.map(({ shape: value }) => ({ value, name: SHAPE_NAMES[value], icon: [svgIcon(TABLE_GLYPHS[value], "0 0 24 18"), SHAPE_NAMES[value]] })),
+      const shapes = seg({ label: "Shape", className: "wide shapes-seg", options: served.map(({ shape: value, name }) => ({ value, name: names[value], title: name, icon: [svgIcon(glyphs[value], "0 0 24 18"), names[value]] })),
         pick: (shape) => this.ask((edits, ref) => edits.item(ref, (lay, index) => lay.reshaped(index, shape))) });
       return Object.assign(section(shapes.label, shapes), { shapes });
     }, show: ({ shapes }) => shapes.show(this.lay.furniture(this.item).shape) };
+  }
+
+  // counterSize is a bar counter's length (a half-moon one's width across its back), depth and height, and an L-shaped
+  // one's other arm, each within the catalog's sizes and what its shape leaves (Layout.furniture): no deeper than it is
+  // long, a half-moon one than half its width, the other arm no shorter than it is deep.
+  counterSize(shape) {
+    const limits = () => this.app.catalog.kitchen.sizes.bar, now = () => this.lay.furniture(this.item);
+    const ranges = {
+      width: () => limits().width,
+      depth: () => [limits().depth[0], Math.min(limits().depth[1], shape === "arc" ? now().width / 2 : now().width)],
+      height: () => limits().height,
+      side: () => [Math.max(limits().width[0], now().depth), limits().width[1]],
+    };
+    return { name: `size bar ${shape}`, make: () => {
+      const note = fieldNote(this.app.toast), node = section("Size");
+      const field = (label, key, title = "") => measure({ label, name: key, title, note, range: ranges[key], commit: (value) => this.app.edits.item(this.ref, { [key]: value }) });
+      node.fields = {
+        width: shape === "arc" ? field("Width", "width", "Across its straight back") : field("Length", "width"),
+        depth: field("Depth", "depth", shape === "arc" ? "Of its top, from its round edge in" : "Of its top"),
+        height: field("Height", "height", "From the floor to its top"),
+        ...(shape === "l" ? { side: field("Other arm", "side", "The arm at its right end, from its back to the arm's end") } : {}),
+      };
+      const { side, ...three } = node.fields;
+      node.append(el("div", { className: "three" }, Object.values(three)), ...(side ? [el("div", { className: "two" }, side)] : []), note);
+      return node;
+    }, show: ({ fields }) => { const size = now(); for (const [key, field] of Object.entries(fields)) field.show(size[key]); } };
+  }
+
+  // counterLegs are what a bar counter stands on: the kind of its legs (kitchen.yaml, bar.legs), each drawn from its
+  // front, and how many, from none (held by brackets at a wall, or resting on units) up; a count or a kind whose legs
+  // would stand in one another is not offered (Layout.legsApart).
+  counterLegs() {
+    const { legs: kinds, most_legs: most } = this.app.catalog.kitchen.bar, counts = Array.from({ length: most + 1 }, (_, n) => n);
+    return { name: "legs", make: () => {
+      const kind = seg({ label: "Legs", className: "wide shapes-seg", options: kinds.map((leg) => ({ value: leg.id, name: leg.name, icon: [svgIcon(legGlyph(leg), "0 0 24 18"), leg.name] })),
+        pick: (leg) => this.ask((edits, ref) => edits.item(ref, { leg })) });
+      const count = seg({ label: "How many legs", className: "wide", options: counts.map((n) => ({ value: n, name: String(n), title: n ? `${n} ${n === 1 ? "leg" : "legs"}` : "No legs: held by brackets at a wall, or resting on units" })),
+        pick: (legs) => this.ask((edits, ref) => edits.item(ref, { legs })) });
+      return Object.assign(section(kind.label, kind, count), { kind, count });
+    }, show: ({ kind, count }) => {
+      const { legs, leg } = this.lay.furniture(this.item), apart = (n, id) => this.lay.legsApart(this.item, n, id);
+      kind.show(leg, Object.fromEntries(kinds.filter((k) => !apart(legs, k.id)).map((k) => [k.id, `${legs} legs of this kind would stand in one another: give it fewer first`])));
+      count.show(legs, Object.fromEntries(counts.filter((n) => !apart(n, leg)).map((n) => [n, `${n} legs would stand in one another under it`])));
+    } };
   }
 
   // itemSize is a table's or a bench's width and depth (the height is its model's), one size for a round table.
@@ -278,7 +337,7 @@ export class Inspector {
     }, show: ({ model }) => model.show(named(this.lay.options(this.item.kind)), this.item.model) };
   }
 
-  chairParts() { return [this.actions([rotate("Turn it a quarter"), ADD_CHAIR, remove()])]; }
+  chairParts() { return [this.actions([rotate("Turn it a quarter"), addSeat(SEATS[this.item.kind]), remove()])]; }
 
   // ---- What stands in a wall -----------------------------------------------------------------------------------
 

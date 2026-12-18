@@ -15,8 +15,8 @@ func TestShippedCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cat.Shapes) == 0 || len(cat.Modules) == 0 || cat.Kitchen.WorktopTop() < 0.8 {
-		t.Fatalf("a catalog without shapes or modules, or a worktop at %g", cat.Kitchen.WorktopTop())
+	if len(cat.Shapes) == 0 || len(cat.Modules) == 0 || cat.Kitchen.WorktopTop() < 0.8 || !cat.Bars() {
+		t.Fatalf("a catalog without shapes, modules or bar counters, or a worktop at %g", cat.Kitchen.WorktopTop())
 	}
 }
 
@@ -79,34 +79,80 @@ func TestCatalogErrors(t *testing.T) {
 		{"a shape's size missing", RoomsFile, "      cut_offset: {label: Niche from the left, default: 0.7, min: 0.2, max: 10}\n", "", "shapes[2].params: the shape takes width, depth, cut_width, cut_depth, cut_offset"},
 		{"a default colour that is not one", MaterialsFile, `default: {colour: "#e8e2d6"}`, `default: {colour: "brown"}`, `finishes.walls.default: "brown" is not a colour`},
 		{"a default texture of another use", MaterialsFile, `default: {texture: floor_oak_planks}`, `default: {texture: front_walnut}`, `finishes.floor.default: the texture "front_walnut" is for front`},
+		{"no bar counter of a shape", AppliancesFile, "shape: arc,", "shape: straight,", "appliances.yaml: appliances.bar.options: a bar counter of shape arc is missing"},
+		{"a bar counter on legs of no kind", AppliancesFile, "seats: 2, legs: 2, leg: pipe}", "seats: 2, legs: 2, leg: rod}", `appliances.yaml: appliances.bar.options[0].leg: "rod" is not one of bar.legs of kitchen.yaml`},
+		{"a stool's seat in the counter's top", KitchenFile, "below: 0.28 ", "below: 0.03 ", "kitchen.yaml: bar.stool.below: 0.03: more than bar.top, 0.04"},
+		{"knee room for heights going down", KitchenFile, "{height: 1.07, depth: 0.30}", "{height: 0.80, depth: 0.30}", "kitchen.yaml: rules.bar_knees[2]: height 0.8, depth 0.3: both above 0, the heights going up"},
 		{"a door wall past the shape's", RoomsFile, "{kind: door, wall: 0, offset: 0.25}\n      - {kind: window, wall: 2", "{kind: door, wall: 4, offset: 0.25}\n      - {kind: window, wall: 2", "shapes[0].openings[0].wall: 4: the shape has walls 0 to 3"},
 	} {
-		dir := t.TempDir()
-		textures, err := filepath.Abs("../../catalog/textures")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(textures, filepath.Join(dir, "textures")); err != nil {
-			t.Fatal(err)
-		}
-		for _, name := range []string{ClassesFile, KitchenFile, ModulesFile, AppliancesFile, MaterialsFile, TexturesFile, RoomsFile, SpacesFile} {
-			data, err := os.ReadFile(filepath.Join("../../catalog", name))
-			if err != nil {
-				t.Fatal(err)
+		dir := edited(t, func(name, text string) string {
+			if name != example.file {
+				return text
 			}
-			text := string(data)
-			if name == example.file {
-				if !strings.Contains(text, example.old) {
-					t.Fatalf("%s: %s lacks %q", example.name, name, example.old)
-				}
-				text = strings.Replace(text, example.old, example.new, 1)
+			if !strings.Contains(text, example.old) {
+				t.Fatalf("%s: %s lacks %q", example.name, name, example.old)
 			}
-			if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
-				t.Fatal(err)
-			}
-		}
+			return strings.Replace(text, example.old, example.new, 1)
+		})
 		if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), example.want) {
 			t.Errorf("%s: %v, want %q", example.name, err, example.want)
 		}
 	}
+}
+
+// A catalog made before there were bar counters loads, and offers none: appliances.yaml without the kind, kitchen.yaml
+// without their sizes, their section and their rules, classes.yaml without the bar counter and the stool.
+func TestCatalogWithoutBars(t *testing.T) {
+	dir := edited(t, func(name, text string) string {
+		// cut takes out the text from one that starts it up to one that follows it, which stays ("": to the end).
+		cut := func(from, to string) {
+			i := strings.Index(text, from)
+			j := strings.Index(text[max(i, 0):], to)
+			if i < 0 || j < 0 {
+				t.Fatalf("%s lacks %q up to %q", name, from, to)
+			}
+			if to == "" {
+				j = len(text) - i
+			}
+			text = text[:i] + text[i+j:]
+		}
+		switch name {
+		case AppliancesFile:
+			cut("  bar:\n    options:", "")
+		case KitchenFile:
+			cut("  bar: {width:", "  wall_gap:")
+			cut("# A bar counter (appliances.yaml", "# The rules")
+			cut("  # A bar counter. Its legs", "\n\n")
+		case ClassesFile:
+			cut("  - {id: 25, key: bar", "")
+		}
+		return text
+	})
+	cat, err := Load(dir)
+	if err != nil || cat.Bars() {
+		t.Errorf("a catalog without bar counters: %v, with bar counters %v", err, err == nil && cat.Bars())
+	}
+}
+
+// edited is the shipped catalog copied into a directory of its own, the text of each of its files as change has it.
+func edited(t *testing.T, change func(name, text string) string) string {
+	t.Helper()
+	dir := t.TempDir()
+	textures, err := filepath.Abs("../../catalog/textures")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(textures, filepath.Join(dir, "textures")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{ClassesFile, KitchenFile, ModulesFile, AppliancesFile, MaterialsFile, TexturesFile, RoomsFile, SpacesFile} {
+		data, err := os.ReadFile(filepath.Join("../../catalog", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(change(name, string(data))), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
 }

@@ -730,10 +730,19 @@ func TestArrangeHangs(t *testing.T) {
 func TestChairs(t *testing.T) {
 	cat := shipped(t)
 	models := slices.Clone(cat.Appliances.Values["dining"].Options)
-	crowded := shipped(t)
-	crowded.Appliances.Values["dining"].Options[1].Seats = 8
-	if err := CheckSeats(crowded); CheckSeats(cat) != nil || err == nil || !strings.Contains(err.Error(), "appliances.dining.options[1].seats: table_120") {
-		t.Errorf("tables with as many chairs as fit: %v, with more: %v", CheckSeats(cat), err)
+	if err := CheckSeats(cat); err != nil {
+		t.Errorf("tables and bar counters with as many chairs and stools as fit: %v", err)
+	}
+	for _, crowd := range []struct {
+		kind  string
+		model int
+		want  string
+	}{{"dining", 1, "appliances.dining.options[1].seats: table_120"}, {"bar", 0, "appliances.bar.options[0].seats: bar_160 has no room round it for 8 seats"}} {
+		crowded := shipped(t)
+		crowded.Appliances.Values[crowd.kind].Options[crowd.model].Seats = 8
+		if err := CheckSeats(crowded); err == nil || !strings.Contains(err.Error(), crowd.want) {
+			t.Errorf("a %s with more than fit: %v", crowd.kind, err)
+		}
 	}
 	for _, seats := range []int{5, 6} { // the ends of a long table and odd counts, which the catalog may lack
 		long := models[0]
@@ -749,13 +758,13 @@ func TestChairs(t *testing.T) {
 			t.Errorf("%s: %d chairs for %d seats", option.Name, len(seats), option.Seats)
 		}
 		for c, seat := range seats {
-			chair := SeatRect(cat, table, seat)
+			chair := SeatRect(SeatSize(cat, ItemDining), table, seat)
 			towards := table.Centre().Sub(chair.Centre())
 			if chair.Dir.Left().Dot(towards) <= 0 || !geom.RectsOverlap(chair, table) {
 				t.Errorf("%s, %d seats: chair %d does not face the table pushed in", option.Name, option.Seats, c)
 			}
 			for other := range c {
-				if geom.RectsOverlap(chair, SeatRect(cat, table, seats[other])) {
+				if geom.RectsOverlap(chair, SeatRect(SeatSize(cat, ItemDining), table, seats[other])) {
 					t.Errorf("%s, %d seats: chairs %d and %d overlap", option.Name, option.Seats, other, c)
 				}
 			}
@@ -899,6 +908,123 @@ func TestBench(t *testing.T) {
 		}
 		if want := fmt.Sprintf("%d: %s", example.item, example.want); example.want == "" && len(found) > 0 || example.want != "" && !slices.Equal(found, []string{want}) {
 			t.Errorf("%s: %v, want %q", example.name, found, want)
+		}
+	}
+}
+
+// A bar counter in the rectangle room as it comes (a window over a radiator in wall C, the riser in wall D) stands on
+// its legs, on brackets at a wall and on units: put wrong or held badly, each row has its errors and warnings at it.
+func TestBar(t *testing.T) {
+	cat := shipped(t)
+	mid := func(model string) Item { return Item{Kind: ItemBar, Model: model, X: 1.8, Y: 1.4} }
+	// atWall has a counter's back to wall C, its middle at x 1.8: under the window and over the radiator.
+	atWall := func(model string) Item {
+		item := mid(model)
+		item.Y, item.Angle = 2.8-Furniture(cat, item).Depth/2, 180
+		return item
+	}
+	with := func(item Item, change func(*Item)) Item { change(&item); return item }
+	legs := func(n int) *int { return &n }
+	// drawers are base units along wall B from y 0.6 to 2.2, their worktop's top 858 mm high.
+	drawers := []Run{{Wall: 1, Modules: []Module{{Kind: "drawers", Width: 0.8, At: 0.6}, {Kind: "drawers", Width: 0.8, At: 1.4}}}}
+	onUnits := func(height float64) Item {
+		return Item{Kind: ItemBar, Model: "counter_160", X: 3.6 - 0.25, Y: 1.4, Angle: 90, Height: height, Legs: legs(0), Chairs: []Seat{}}
+	}
+	for _, example := range []struct {
+		name string
+		item Item
+		runs []Run
+		want []string // "rule severity: the start of the message", of each check of the furniture
+	}{
+		{"its top under the sill, over the radiator, held at the wall", atWall("counter_160"), nil, nil},
+		{"held by brackets alone", with(atWall("counter_160"), func(i *Item) { i.Legs = legs(0) }), nil, nil},
+		{"its top before the window", atWall("bar_160"), nil, []string{"bar warning: The bar counter rises 150 mm over the sill of the window"}},
+		{"99 mm over the radiator", with(atWall("counter_160"), func(i *Item) { i.Height, i.Chairs = 0.759, []Seat{} }), nil, []string{"bar warning: The bar counter is 99 mm over the radiator"}},
+		{"100 mm over it", with(atWall("counter_160"), func(i *Item) { i.Height, i.Chairs = 0.76, []Seat{} }), nil, nil},
+		{"a leg before the radiator", with(atWall("counter_160"), func(i *Item) { i.Depth, i.Y, i.X, i.Chairs = 0.25, 2.8-0.125, 1.4, []Seat{} }), nil,
+			[]string{"dining error: The bar counter stands in the way of the radiator"}},
+		// The knees, at the height of a stool's seat, pass over a radiator under a counter of 900 mm (the first row) and
+		// run into it under one of 760 mm; a wall and a unit stop them at any height.
+		{"a low counter's stools before the radiator", with(atWall("counter_160"), func(i *Item) { i.Height = 0.76 }), nil, []string{"dining warning: Before a stool: 360 mm for the knees"}},
+		{"a shallow counter at a wall", Item{Kind: ItemBar, Model: "bar_160", X: 3.6 - 0.14, Y: 1.4, Angle: 90, Depth: 0.28}, nil, []string{"dining warning: Before a stool: 280 mm for the knees"}},
+		{"on two legs in the open", mid("bar_160"), nil, nil},
+		{"on nothing", with(mid("bar_160"), func(i *Item) { i.Legs = legs(0) }), nil, []string{"bar error: The bar counter stands on nothing"}},
+		{"a rounded one on one leg", mid("bar_rounded_140"), nil, []string{"bar warning: An end of the bar counter reaches 1300 mm past its last leg or bracket: from 300 mm"}},
+		{"too long between its legs", with(mid("bar_160"), func(i *Item) { i.Width = 3.4 }), nil, []string{"bar warning: The bar counter goes 3200 mm between two of its legs or brackets: 1600 mm at most"}},
+		{"its legs in one another", with(mid("bar_arc_160"), func(i *Item) { i.Width, i.Depth, i.Legs, i.Leg, i.Chairs = 0.6, 0.3, legs(6), "post", []Seat{} }), nil,
+			[]string{"bar error: The bar counter's legs stand in one another"}},
+		{"a stool clear of its legs", with(mid("bar_160"), func(i *Item) { i.Chairs = []Seat{{X: 0, Y: 0.21, Facing: -90}} }), nil, nil},
+		{"a stool in a leg, its middle off the top", with(mid("bar_160"), func(i *Item) { i.Chairs = []Seat{{X: -0.7, Y: 0.21, Facing: -90}} }), nil,
+			[]string{"dining error: A stool stands on a bar counter"}},
+		{"resting on base units", onUnits(0.898), drawers, nil},
+		{"its stools' knees at their worktop, the seat as high as its underside", with(onUnits(1.10), func(i *Item) { i.Depth, i.X, i.Width, i.Legs, i.Chairs = 0.8, 3.6-0.4, 2.4, nil, nil }), drawers,
+			[]string{"dining warning: Before a stool: 200 mm for the knees"}},
+		{"its stools' knees at them", with(onUnits(0.898), func(i *Item) { i.Depth, i.X, i.Chairs = 0.8, 3.6-0.4, nil }), drawers, []string{"dining warning: Before a stool: 200 mm for the knees"}},
+		{"over them", onUnits(1.05), drawers, []string{"bar error: The bar counter stands on nothing"}},
+		// A stool's middle may come up to the edge of the top, no further, where two of its parts meet too; behind one at the
+		// edge, the room is from there. Before one at the end panel, the panel stops the knees.
+		{"a stool's middle at its edge", with(mid("bar_160"), func(i *Item) { i.Chairs = []Seat{{X: 0, Y: 0.2, Facing: -90}} }), nil, nil},
+		{"a stool where two parts of a half-moon meet", with(mid("bar_arc_160"), func(i *Item) { i.Legs, i.Chairs = legs(2), []Seat{{X: 0, Y: 0.3, Facing: -90}} }), nil,
+			[]string{"dining error: A stool stands on a bar counter"}},
+		{"a stool at its end panel", with(mid("bar_160"), func(i *Item) { i.Leg, i.Chairs = "panel", []Seat{{X: 0.8 + 0.25, Y: 0, Facing: 180}} }), nil,
+			[]string{"dining warning: Before a stool: 0 mm for the knees"}},
+		{"a half-moon on end panels, its back at wall B", Item{Kind: ItemBar, Model: "bar_arc_160", X: 3.6 - 0.4, Y: 1.4, Angle: 90, Leg: "panel", Legs: legs(2), Chairs: []Seat{}}, nil, nil},
+		// Its middle line's end stretches are shorter than the panels stand in from its ends.
+		{"a small half disc on two end panels", Item{Kind: ItemBar, Model: "bar_arc_160", Width: 0.6, Depth: 0.3, X: 1.8, Y: 1.4, Leg: "panel", Legs: legs(2), Chairs: []Seat{}}, nil, nil},
+		{"a small half disc on one end panel", Item{Kind: ItemBar, Model: "bar_arc_160", Width: 0.6, Depth: 0.3, X: 1.8, Y: 1.4, Leg: "panel", Legs: legs(1), Chairs: []Seat{}}, nil,
+			[]string{"bar warning: An end of the bar counter reaches 451 mm past its last leg"}}, // round half its middle line, 150 mm out, less 20
+		{"held by brackets 50 mm off a wall", Item{Kind: ItemBar, Model: "bar_160", X: 3.6 - 0.05 - 0.2, Y: 1.4, Angle: 90, Legs: legs(0), Chairs: []Seat{}}, nil, nil},
+		{"its top through the riser", Item{Kind: ItemBar, Model: "bar_160", X: 0.2, Y: 1.9, Angle: 270}, nil, []string{"dining error: The bar counter stands in the way of the water riser"}},
+	} {
+		spec, _ := NewSpec(cat, "rectangle")
+		spec.Runs, spec.Items = example.runs, []Item{example.item}
+		spec.Room.Openings[3].Offset = 1.0 // the riser at y 1.75
+		if err := spec.Check(cat); err != nil {
+			t.Fatalf("%s: %v", example.name, err)
+		}
+		var found []string
+		a := Analyse(cat, spec)
+		for _, bar := range a.Bars { // whatever else: its legs under its top, its end panels flush with its ends
+			// the edges of its top a point stands on
+			edges := func(p geom.Vec2) []int {
+				var on []int
+				for i, q := range bar.Outline {
+					if geom.SegmentDist(p, q, bar.Outline[(i+1)%len(bar.Outline)]) < 1e-9 {
+						on = append(on, i)
+					}
+				}
+				return on
+			}
+			ends := map[int]geom.Vec2{len(bar.Legs) - 1: bar.Path[len(bar.Path)-1]}
+			if len(bar.Legs) > 1 {
+				ends[0] = bar.Path[0]
+			}
+			if bar.Shape == catalog.BarRounded {
+				delete(ends, len(bar.Legs)-1) // its right panel stands where its round begins
+			}
+			for i, leg := range bar.Legs {
+				if out := slices.IndexFunc(leg.Outline, func(p geom.Vec2) bool { return edges(p) == nil && !geom.Polygon(bar.Outline).Contains(p) }); out >= 0 {
+					t.Errorf("%s: a leg out of the top at %v", example.name, leg.Outline[out])
+				}
+				end, at := ends[i]
+				if !at || spec.Items[bar.Item].Leg != "panel" {
+					continue
+				}
+				edge := edges(end)
+				if flush := slices.DeleteFunc(slices.Clone(leg.Outline), func(p geom.Vec2) bool { return len(edge) != 1 || !slices.Contains(edges(p), edge[0]) }); len(flush) < 2 {
+					t.Errorf("%s: an end panel short of its end at %v: %v", example.name, end, leg.Outline)
+				}
+			}
+		}
+		for _, check := range a.Checks {
+			if check.Rule == "dining" || check.Rule == "bar" {
+				found = append(found, fmt.Sprintf("%s %s: %s", check.Rule, check.Severity, check.Message))
+			}
+		}
+		if len(found) != len(example.want) || slices.ContainsFunc(example.want, func(want string) bool {
+			return !slices.ContainsFunc(found, func(f string) bool { return strings.HasPrefix(f, want) })
+		}) {
+			t.Errorf("%s: %q, want %q", example.name, found, example.want)
 		}
 	}
 }

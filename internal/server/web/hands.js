@@ -3,7 +3,7 @@
 // dropped. A view (viewer.js, plan.js) turns the pointer into a point of the room and draws the preview.
 import { NO_ROOM, at, carry, dragged, local, stand, track } from "./edit.js";
 import { el, mm } from "./dom.js";
-import { NO_TABLE, fits, furnish } from "./edits.js";
+import { SEATS, fits, furnish } from "./edits.js";
 
 const LABEL_OVER = 0.05; // m the measures stand over the worktop, or under what hangs on the wall
 
@@ -223,9 +223,9 @@ export class Hands {
   // ---- The tray ------------------------------------------------------------------------------------------------
 
   // take follows something new from the tray: what is {name, module} for a unit, {name, kind, model, table} for
-  // furniture (edits.js, furnish), {name, chair: true} for a chair. Dropped on a wall or the floor in 3D or on the
-  // plan it goes there; a click (add) puts it where there is room. Like a press on a thing, one at a time, on the
-  // plan as the page shows it (begin).
+  // furniture (edits.js, furnish), {name, chair} for a chair (chair: "dining", what it goes with) or a stool ("bar").
+  // Dropped on a wall or the floor in 3D or on the plan it goes there; a click (add) puts it where there is room. Like a
+  // press on a thing, one at a time, on the plan as the page shows it (begin).
   take(e, what, add) {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -264,18 +264,18 @@ export class Hands {
     }
     // Furniture is put down by the pieces it is of, all of them.
     const show = (view, placed, pieces) => {
-      view.preview({ ok: placed.ok, ghost: true, moves: [], shapes: pieces.map((p) => lay.pieceShape(p)), labels: [] });
+      view.preview({ ok: placed.ok, ghost: true, moves: [], shapes: pieces.flatMap((p) => lay.pieceShapes(p)), labels: [] });
       return placed;
     };
     const floor = (view, ev) => view.planPoint(ev.clientX, ev.clientY, 0);
     if (chair) {
-      return { drag: {}, put: ({ item, seat }) => edits.addChair(item, seat), aim: (view, ev) => {
+      return { drag: {}, put: ({ item, seat }) => edits.addChair(item, seat, chair), aim: (view, ev) => {
         const point = floor(view, ev);
         if (!point) return null;
-        const placed = lay.chairAt(point);
+        const placed = lay.chairAt(point, chair);
         if (placed) return show(view, placed, placed.pieces);
         view.preview(null);
-        return { ok: false, why: NO_TABLE };
+        return { ok: false, why: SEATS[chair].none };
       } };
     }
     return { drag: {}, put: ({ point, fine }) => edits.addItems(what, point, fine), aim: (view, ev) => {

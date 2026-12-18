@@ -26,6 +26,11 @@
 #                as many as fit round it; a round one is as deep as it is wide
 #   bench        a corner bench: width along one wall, depth along the other, height to the top of its back; the
 #                seat is kitchen.yaml's
+#   bar          a bar counter (left out: the planner offers none): shape: straight | rounded (its right end round)
+#                | l (side: its other arm, coming forward at its right end) | arc (a half ring, its straight side at its
+#                back; as wide as across), one counter of each at least; width, depth, height its top; seats: the bar
+#                stools it comes with, 0 to 8; legs: how many it stands on, 0 to kitchen.yaml's bar.most_legs; leg: their
+#                kind, one of kitchen.yaml's bar.legs
 zones:
   cooking: Cooking
   washing: Washing
@@ -94,3 +99,10 @@ appliances:
     options:
       - {id: nook_150, name: "Corner bench 150 x 110", width: 1.50, depth: 1.10, height: 0.85}
       - {id: nook_180, name: "Corner bench 180 x 140", width: 1.80, depth: 1.40, height: 0.85}
+  bar:
+    options:
+      - {id: bar_160, name: "Bar counter 160 x 40", shape: straight, width: 1.60, depth: 0.40, height: 1.05, seats: 2, legs: 2, leg: pipe}
+      - {id: bar_rounded_140, name: "Bar counter 140 x 50, rounded end", shape: rounded, width: 1.40, depth: 0.50, height: 1.05, seats: 2, legs: 1, leg: pipe}
+      - {id: bar_l_160, name: "L-shaped bar counter 160 x 120", shape: l, width: 1.60, depth: 0.40, side: 1.20, height: 1.05, seats: 2, legs: 3, leg: pipe}
+      - {id: bar_arc_160, name: "Half-moon bar counter 160", shape: arc, width: 1.60, depth: 0.40, height: 1.05, seats: 3, legs: 4, leg: pipe}
+      - {id: counter_160, name: "Counter-height bar 160 x 50", shape: straight, width: 1.60, depth: 0.50, height: 0.90, seats: 2, legs: 2, leg: post}

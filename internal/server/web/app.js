@@ -3,7 +3,7 @@
 // inspector, the finish board and the export have a module each.
 import { $, download, el, group, mm, seg } from "./dom.js";
 import { at, keyOf, refOf } from "./edit.js";
-import { Edits } from "./edits.js";
+import { Edits, SEATS } from "./edits.js";
 import { Exporter, PlanFile } from "./export.js";
 import { Finishes } from "./finishes.js";
 import { Hands } from "./hands.js";
@@ -402,7 +402,7 @@ function keyed(e, ref) {
   const { edits, tab, session: { spec, layout } } = app, arrow = ARROWS[e.key], step = layout.cellSize(e.altKey);
   if (e.key === "Delete" || e.key === "Backspace") return () => edits.remove(ref);
   if (e.code === "KeyR") return ref.type === "opening" ? null : () => edits.turn(ref);
-  if (e.code === "KeyD") return ref.type === "module" ? () => edits.duplicate(ref) : ref.item >= 0 && spec.items[ref.item].kind === "dining" ? () => edits.addChair(ref.item) : null;
+  if (e.code === "KeyD") return ref.type === "module" ? () => edits.duplicate(ref) : ref.item >= 0 && spec.items[ref.item].kind in SEATS ? () => edits.addChair(ref.item) : null;
   if (!arrow) return null;
   if (ref.type === "module" && e.shiftKey) return () => edits.unit(ref, (module, lay) => ({ ...module, width: lay.nextWidth(module, arrow.x + arrow.y) }));
   return () => edits.step(ref, { x: arrow.x * step, y: arrow.y * step }, (line) => along(line, arrow, tab) * step);

@@ -206,7 +206,7 @@ export class PlanView {
     // Cells under 6 pixels would be a smear to paint, so then only the darker lines.
     this.svg.querySelector(".grid").setAttribute("fill", this.grid * 1000 / this.perPixel() >= 6 ? "url(#cells-major)" : "url(#cells-coarse)");
     for (const moved of p.moves) move(moved, !p.ok);
-    for (const { corners, oval } of p.shapes) this.overlay.append(this.outline(corners, oval, p.ok ? "ghost" : "ghost refused"));
+    for (const { corners, oval, only } of p.shapes) if (only !== "scene") this.overlay.append(this.outline(corners, oval, p.ok ? "ghost" : "ghost refused"));
     for (const { at, out, text } of p.labels) {
       const { x, y } = this.paper({ x: at.x + out.x * LABEL_OFF, y: at.y + out.y * LABEL_OFF }), node = shape("text", "measure-label", { x, y });
       node.textContent = text;

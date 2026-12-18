@@ -377,8 +377,13 @@ func Cooktop(cat *catalog.Catalog, p Placed) geom.Rect {
 	return p.Line.Rect(at.S0, at.S1, at.T0, at.T1)
 }
 
-// TapRadius is how thick a sink's tap is, from its middle.
-const TapRadius = 0.018
+// TapRadius is how thick a sink's tap is, from its middle; TapHeight how high over the worktop it rises, TapReach how far
+// in front of its sink's cut-out's back its spout reaches.
+const (
+	TapRadius = 0.018
+	TapHeight = 0.305
+	TapReach  = 0.16
+)
 
 // Tap is where a sink's tap stands: behind the middle of its cut-out, before the sill of a window over it.
 func (c Cut) Tap() (s, t float64) {
@@ -680,7 +685,7 @@ func (a *Analysis) Free(p Placed) []geom.Interval {
 // standing free where it stands.
 func (a *Analysis) inWayOf(p Placed) *Keepout {
 	if p.Line.Wall == Island {
-		return a.blocks(p.bodies())
+		return a.blocks(p.bodies(), nil)
 	}
 	for _, arm := range p.Arms() {
 		for i, keep := range a.Keepouts {
@@ -692,10 +697,10 @@ func (a *Analysis) inWayOf(p Placed) *Keepout {
 	return nil
 }
 
-// blocks is the keepout something stands in, nil when none.
-func (a *Analysis) blocks(bodies []body) *Keepout {
+// blocks is the keepout something stands in, nil when none; lets says which it may stand in (nil: none).
+func (a *Analysis) blocks(bodies []body, lets func(Keepout) bool) *Keepout {
 	for i, keep := range a.Keepouts {
-		if collide(bodies, []body{keep.body()}) {
+		if (lets == nil || !lets(keep)) && collide(bodies, []body{keep.body()}) {
 			return &a.Keepouts[i]
 		}
 	}

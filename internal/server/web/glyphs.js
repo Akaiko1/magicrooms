@@ -53,6 +53,23 @@ const cornerShapes = (deep) => ({
 export const CORNER_GLYPHS = cornerShapes(6);
 // inTray is a drawing of 24 by 18 in the middle of a tray's box; hangsOver one of what hangs, dashed as the plan draws it.
 const inTray = (shape) => `<g transform="translate(3 2)">${shape}</g>`;
+// A bar counter's shapes on the plan, in a box of 24 by 18, its back at the top: straight, its right end round, L-shaped
+// (its other arm coming to the front at its right end) and a half-moon one; in the tray with its stools before it.
+export const BAR_GLYPHS = {
+  straight: '<rect x="2" y="3" width="20" height="6"/>',
+  rounded: '<path d="M2 3h17a3 3 0 0 1 0 6H2z"/>',
+  l: '<path d="M2 3h20v13h-6V9H2z"/>',
+  arc: '<path d="M2 3a10 10 0 0 0 20 0h-5a5 5 0 0 1-10 0z"/>',
+};
+const STOOLS = { straight: [[7, 13.5], [17, 13.5]], rounded: [[6, 13.5], [14, 13.5]], l: [[5, 13.5], [11, 13.5]], arc: [[3.5, 10.5], [12, 15.5], [20.5, 10.5]] };
+const barTile = (shape) => inTray(BAR_GLYPHS[shape] + STOOLS[shape].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.8"/>`).join(""));
+// A leg's kind seen from the counter's front, in a box of 24 by 18: the top a line across and under it from the floor a
+// pipe with its foot, a post, or a panel at the end; one to the ceiling goes up through the top.
+export function legGlyph({ shape, ceiling }) {
+  const top = ceiling ? 7 : 3, from = ceiling ? 1 : top;
+  const leg = { round: `<path d="M12 ${from}V16M9.5 16h5"/>`, square: `<rect x="10" y="${from}" width="4" height="${16 - from}"/>`, panel: `<rect x="17" y="${from}" width="3" height="${16 - from}"/>` }[shape];
+  return `<path d="M3 ${top}h18"/>${leg}`;
+}
 const hangsOver = (shape) => `<g transform="translate(3 2)" stroke-dasharray="2 2">${shape}</g>`;
 export const UNIT_GLYPHS = {
   drawers: '<rect x="4" y="2" width="22" height="18"/><path d="M4 7h22M4 13h22M12 4.5h6M12 10h6M12 16h6"/>',
@@ -87,6 +104,11 @@ export const UNIT_GLYPHS = {
   bench: `${BENCH}<path d="M4 14h5v6"/>`,
   nook: `${BENCH}<rect x="12" y="4" width="11" height="7"/>`,
   chair: '<rect x="9" y="9" width="12" height="10" rx="1"/><path d="M9 6h12M10 19v3M20 19v3"/>',
+  stool: '<rect x="9" y="2" width="12" height="3" rx="1.5"/><path d="M15 5v15M10.5 20h9M11.5 14h7"/>',
+  bar_straight: barTile("straight"),
+  bar_rounded: barTile("rounded"),
+  bar_l: barTile("l"),
+  bar_arc: barTile("arc"),
 };
 // A unit's pictogram: its own, or the one of its row.
 const ROW_GLYPHS = { base: UNIT_GLYPHS.doors, tall: UNIT_GLYPHS.pantry, free: UNIT_GLYPHS.fridge, wall: UNIT_GLYPHS.wall_cabinet };

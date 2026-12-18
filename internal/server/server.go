@@ -107,18 +107,28 @@ func (s *Server) readSpec(r *http.Request, into any, spec func() *plan.Spec) err
 }
 
 func (s *Server) catalog(w http.ResponseWriter, _ *http.Request) {
-	seats := map[string][]plan.Seat{} // the chairs each table comes with
+	// The chairs each table comes with and the stools each bar counter does, by kind and model.
+	seats := map[string]map[string][]plan.Seat{catalog.KindDining: {}, catalog.KindBar: {}}
 	for _, table := range s.cat.Appliances.Values[catalog.KindDining].Options {
-		seats[table.ID] = plan.DefaultSeats(s.cat, table)
+		seats[catalog.KindDining][table.ID] = plan.DefaultSeats(s.cat, table)
+	}
+	for _, bar := range s.cat.Appliances.Values[catalog.KindBar].Options { // none where the catalog has no bar counters
+		seats[catalog.KindBar][bar.ID] = plan.BarSeats(s.cat, bar)
 	}
 	type table struct {
 		Shape string `json:"shape"`
-		Name  string `json:"name"`  // what a table of the shape is called
-		Model string `json:"model"` // the one a new table of the shape is
+		Name  string `json:"name"`  // what a table or a bar counter of the shape is called
+		Model string `json:"model"` // the one a new one of the shape is
 	}
 	tables := make([]table, 0, len(catalog.TableShapes))
 	for _, shape := range catalog.TableShapes {
 		tables = append(tables, table{shape, catalog.TableNames[shape], s.cat.Table(shape).ID})
+	}
+	bars := []table{}
+	for _, shape := range catalog.BarShapes {
+		if s.cat.Bars() {
+			bars = append(bars, table{shape, catalog.BarNames[shape], s.cat.Bar(shape).ID})
+		}
 	}
 	type corner struct {
 		Shape catalog.CornerShape `json:"shape"`
@@ -128,9 +138,9 @@ func (s *Server) catalog(w http.ResponseWriter, _ *http.Request) {
 	for _, shape := range catalog.CornerShapes {
 		corners = append(corners, corner{shape, catalog.CornerNames[shape]})
 	}
-	s.reply(w, map[string]any{"catalog": s.cat, "name": plan.DefaultName, "layouts": plan.Layouts, "openings": catalog.OpeningKeys, "tables": tables, "corners": corners, "doors": export.DoorWays(), "seats": seats,
+	s.reply(w, map[string]any{"catalog": s.cat, "name": plan.DefaultName, "layouts": plan.Layouts, "openings": catalog.OpeningKeys, "tables": tables, "bars": bars, "corners": corners, "doors": export.DoorWays(), "seats": seats,
 		"inside": map[string]float64{"unit": plan.InsideUnit, "furniture": plan.InsideFurniture}, "ellipse": geom.EllipseCorners, "overhang": plan.IslandBack(s.cat),
-		"cooktop": map[string]float64{"forward": plan.BehindTap, "edge": plan.HobEdge, "aside": plan.Aside}, "proud": plan.Proud, "touching": plan.Touching, "file": plan.FileSuffix})
+		"cooktop": map[string]float64{"forward": plan.BehindTap, "edge": plan.HobEdge, "aside": plan.Aside}, "proud": plan.Proud, "leg_corners": plan.LegCorners, "touching": plan.Touching, "file": plan.FileSuffix})
 }
 
 // tinted is a texture of the catalog, by its id, recoloured to a colour (rrggbb): the image the 3D view

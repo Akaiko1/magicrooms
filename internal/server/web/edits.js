@@ -6,7 +6,12 @@ import { mm } from "./dom.js";
 import { Refusal } from "./session.js";
 
 const NO_TURN = "There is no room to turn it there";
-export const NO_TABLE = "A chair goes with a table: add a table first";
+// SEATS are what a table's chairs and a bar counter's stools are called, by the kind of what they go with, and why one
+// cannot be put down without that (none).
+export const SEATS = {
+  dining: { seat: "chair", at: "table", none: "A chair goes with a table: add a table first" },
+  bar: { seat: "stool", at: "counter", none: "A stool goes with a bar counter: add one first" },
+};
 
 // put makes a placement (Layout.place and its like), or says why it cannot be: none is the reason when there is
 // no placement at all.
@@ -47,9 +52,9 @@ export class Edits {
   name(ref) {
     const { spec, layout } = this.session, named = (key) => className(this.catalog, key);
     if (ref.type === "module") return layout.kind(layout.moduleAt(ref).kind).name;
-    if (ref.type === "item") return spec.items[ref.item].kind === "bench" ? named("bench") : named("table");
+    if (ref.type === "item") { const { kind } = spec.items[ref.item]; return named(kind === "dining" ? "table" : kind); }
     if (ref.type === "opening") return this.catalog.openings[spec.room.openings[ref.index].kind].name;
-    return ref.type === "run" ? "Island" : named("chair");
+    return ref.type === "run" ? "Island" : named(SEATS[spec.items[ref.item].kind].seat);
   }
 
   // ---- Units ---------------------------------------------------------------------------------------------------
@@ -190,7 +195,7 @@ export class Edits {
     });
   }
 
-  // item gives a table or a bench another shape or sizes: change has what is new (or works it out, of the layout
+  // item gives a table, a bench or a bar counter another shape, sizes or legs: change has what is new (or works it out, of the layout
   // and the item's place), null for the model's own. What the planner then finds wrong with it, a chair in the way
   // of a wall, is why it is not made.
   item(ref, change) {
@@ -200,7 +205,8 @@ export class Edits {
     });
   }
 
-  // itemModel gives a table or a bench another model in its sizes, a table with the chairs of that model.
+  // itemModel gives a table, a bench or a bar counter another model in its sizes, a table or a counter with the chairs or
+  // stools of that model.
   itemModel(ref, model) {
     return this.run([ref], (spec, lay, { item }) => {
       const why = lay.remodel(item, model);
@@ -208,25 +214,27 @@ export class Edits {
     });
   }
 
-  // seat puts a chair of a table where a seat says: from then on the plan lists the table's chairs.
+  // seat puts a chair of a table, or a stool of a counter, where a seat says: from then on the plan lists them all.
   seat(spec, lay, { item, chair }, seat) {
     const seats = lay.seats(item);
     Object.assign(seats[chair], seat);
     spec.items[item].chairs = seats;
   }
 
-  // tableNear is the table a new chair goes to: the one selected or of the chair selected, else the first; -1 for none.
-  tableNear(ref) {
-    const { items } = this.session.spec, table = (item) => item?.kind === "dining";
+  // tableNear is the table a new chair goes to, or the bar counter a new stool does (kind: what it goes with): the one
+  // selected or of the chair or stool selected, else the first; -1 for none.
+  tableNear(ref, kind = "dining") {
+    const { items } = this.session.spec, table = (item) => item?.kind === kind;
     return table(items[ref?.item]) ? ref.item : items.findIndex(table);
   }
 
-  // addChair puts one more chair at a table: where a seat of its frame says, with none where there is room.
-  addChair(item, seat = null) {
-    if (item < 0) return Promise.resolve(NO_TABLE);
+  // addChair puts one more chair at a table or stool at a bar counter (kind: what it goes with, for when there is none):
+  // where a seat of its frame says, with none where there is room.
+  addChair(item, seat = null, kind = "dining") {
+    if (item < 0) return Promise.resolve(SEATS[kind].none);
     return this.run([{ type: "item", item }], (spec, lay, at) => {
-      const there = seat || lay.chairSpot(at.item);
-      if (!there) throw new Refusal("There is no room for another chair at the table");
+      const there = seat || lay.chairSpot(at.item), called = SEATS[spec.items[at.item].kind];
+      if (!there) throw new Refusal(`There is no room for another ${called.seat} at the ${called.at}`);
       if (seat && !lay.chairFits(at.item, -1, seat)) throw new Refusal(NO_ROOM);
       spec.items[at.item].chairs = [...lay.seats(at.item), there];
       return there;
