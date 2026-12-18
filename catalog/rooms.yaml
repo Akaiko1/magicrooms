@@ -54,12 +54,20 @@ shapes:
 height: {label: Ceiling height, default: 2.7, min: 2.2, max: 4.0}
 wall_thickness: 0.12       # drawn on the plan and in 3D, outside the room
 
-# What stands in a wall. offset (on the plan file) is from the wall's start to the thing's left edge as
-# seen from inside the room; width, height and sill are these defaults unless the plan says otherwise.
-#   blocks   what may not stand in front of it: base (cabinets under the worktop), tall, wall (wall
-#            cabinets), all (anything of the kitchen)
+# What stands in a wall: the sizes a new one comes with, metres. A plan file keeps each opening's own sizes,
+# and its offset from the wall's start (the wall's left end on the plan when it runs along the bottom). A new one
+# is no higher than its room's ceiling, and needs room under the lowest (height.min).
+#   width, height, sill   the opening; sill is how far its bottom is from the floor. A riser has no height or
+#                         sill: it runs from the floor to the ceiling
+#   rise                  an arch: how high its curve rises over its straight sides; 0 is a flat top
+#   depth                 a radiator: how deep it is; nothing else has one (a riser is as deep as it is wide)
+#   standoff              a radiator or a riser: how far from the wall
+# What each keeps clear goes with what it is: a door and an arch the floor one walks through them on, a
+# window the wall before its glass, a radiator its own room. Units along the walls keep kitchen.yaml's
+# rules.door_clearance from it, at its sides and with their fronts.
 openings:
-  door: {name: Door, width: 0.80, height: 2.00, sill: 0, blocks: all}
-  window: {name: Window, width: 1.20, height: 1.40, sill: 0.90, blocks: wall}
-  radiator: {name: Radiator, width: 0.80, height: 0.50, sill: 0.12, depth: 0.10, blocks: base}
-  riser: {name: Water riser, width: 0.10, depth: 0.10, blocks: none}
+  door: {name: Door, width: 0.80, height: 2.00, sill: 0}
+  arch: {name: Arch, width: 0.90, height: 2.10, sill: 0, rise: 0.45}
+  window: {name: Window, width: 1.20, height: 1.40, sill: 0.90}
+  radiator: {name: Radiator, width: 0.80, height: 0.50, sill: 0.12, depth: 0.10, standoff: 0.04}
+  riser: {name: Water riser, width: 0.10, standoff: 0.02}

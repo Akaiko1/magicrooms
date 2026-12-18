@@ -46,6 +46,21 @@ func (r Rect) Corners() [4]Vec2 {
 	return [4]Vec2{r.Origin, r.Origin.Add(along), r.Origin.Add(along).Add(side), r.Origin.Add(side)}
 }
 
+// EllipseCorners is how many corners stand for an ellipse: the edge of a table's top, drawn and kept clear, is
+// off by 1 mm on a table 1 m wide and by 3 mm on one of 3 m.
+const EllipseCorners = 48
+
+// Ellipse is the outline of the ellipse that fills the rectangle edge to edge, counter-clockwise.
+func (r Rect) Ellipse() []Vec2 {
+	centre, along, side := r.Centre(), r.Dir.Scale(r.Length/2), r.Dir.Left().Scale(r.Depth/2)
+	out := make([]Vec2, EllipseCorners)
+	for i := range out {
+		at := FromAngle(360 * float64(i) / EllipseCorners)
+		out[i] = centre.Add(along.Scale(at.X)).Add(side.Scale(at.Y))
+	}
+	return out
+}
+
 // Centre is the rectangle's centre.
 func (r Rect) Centre() Vec2 {
 	return r.Origin.Add(r.Dir.Scale(r.Length / 2)).Add(r.Dir.Left().Scale(r.Depth / 2))
@@ -88,21 +103,35 @@ func (p Polygon) Contains(point Vec2) bool {
 
 // ContainsRect says whether a rectangle lies inside the polygon, up to tolerance.
 func (p Polygon) ContainsRect(r Rect, tolerance float64) bool {
-	shrunk := r.Grow(-tolerance)
-	corners := shrunk.Corners()
-	for _, corner := range corners {
+	corners := r.Grow(-tolerance).Corners()
+	return p.ContainsOutline(corners[:])
+}
+
+// ContainsOutline says whether a convex outline lies inside the polygon.
+func (p Polygon) ContainsOutline(outline []Vec2) bool {
+	for _, corner := range outline {
 		if !p.Contains(corner) {
 			return false
 		}
 	}
 	for i := range p {
-		if RectContains(shrunk, p[i]) {
+		if strictlyInside(outline, p[i]) {
 			return false
 		}
-		for k := range corners {
-			if SegmentsCross(p[i], p[(i+1)%len(p)], corners[k], corners[(k+1)%4]) {
+		for k := range outline {
+			if SegmentsCross(p[i], p[(i+1)%len(p)], outline[k], outline[(k+1)%len(outline)]) {
 				return false
 			}
+		}
+	}
+	return true
+}
+
+// strictlyInside says whether a point is inside a convex outline (counter-clockwise), off its edges.
+func strictlyInside(outline []Vec2, point Vec2) bool {
+	for i, a := range outline {
+		if edge := outline[(i+1)%len(outline)].Sub(a); edge.Cross(point.Sub(a)) <= 1e-9*edge.Len() {
+			return false
 		}
 	}
 	return true
@@ -125,12 +154,9 @@ func SegmentsCross(a, b, c, d Vec2) bool {
 	return ((d1 > 1e-12 && d2 < -1e-12) || (d1 < -1e-12 && d2 > 1e-12)) && ((d3 > 1e-12 && d4 < -1e-12) || (d3 < -1e-12 && d4 > 1e-12))
 }
 
-// RectContains says whether a point is strictly inside a rectangle.
-func RectContains(r Rect, point Vec2) bool {
-	local := point.Sub(r.Origin)
-	along, side := local.Dot(r.Dir), local.Dot(r.Dir.Left())
-	const inset = 1e-9
-	return along > inset && along < r.Length-inset && side > inset && side < r.Depth-inset
+// SegmentsMeet says whether the segments a–b and c–d have a point in common, their ends among them.
+func SegmentsMeet(a, b, c, d Vec2) bool {
+	return SegmentsCross(a, b, c, d) || math.Min(math.Min(SegmentDist(a, c, d), SegmentDist(b, c, d)), math.Min(SegmentDist(c, a, b), SegmentDist(d, a, b))) < 1e-9
 }
 
 // RectContainsPoint says whether a point is inside a rectangle or on its edge.
@@ -143,20 +169,36 @@ func RectContainsPoint(r Rect, point Vec2) bool {
 
 // RectsOverlap says whether two rectangles share area (touching does not count).
 func RectsOverlap(a, b Rect) bool {
-	for _, axis := range []Vec2{a.Dir, a.Dir.Left(), b.Dir, b.Dir.Left()} {
-		amin, amax := project(a, axis)
-		bmin, bmax := project(b, axis)
-		if amax <= bmin+1e-6 || bmax <= amin+1e-6 {
-			return false
+	one, other := a.Corners(), b.Corners()
+	return Overlap(one[:], other[:])
+}
+
+// Overlap says whether two convex outlines share area (touching does not count): how far they reach across each of
+// their edges shares a stretch.
+func Overlap(a, b []Vec2) bool {
+	for _, outline := range [][]Vec2{a, b} {
+		for i, p := range outline {
+			axis := outline[(i+1)%len(outline)].Sub(p).Unit().Left()
+			alow, ahigh := Extent(a, axis)
+			blow, bhigh := Extent(b, axis)
+			if !Shares(alow, ahigh, blow, bhigh) {
+				return false
+			}
 		}
 	}
 	return true
 }
 
-func project(r Rect, axis Vec2) (float64, float64) {
-	low, high := math.Inf(1), math.Inf(-1)
-	for _, corner := range r.Corners() {
-		value := corner.Dot(axis)
+// Shares says whether two stretches (from lo to hi: of a line, of heights) have any length in common; touching is not.
+func Shares(lo, hi, otherLo, otherHi float64) bool {
+	return hi > otherLo+1e-6 && otherHi > lo+1e-6
+}
+
+// Extent is how far an outline reaches along a direction: its least and its most.
+func Extent(outline []Vec2, axis Vec2) (low, high float64) {
+	low, high = math.Inf(1), math.Inf(-1)
+	for _, p := range outline {
+		value := p.Dot(axis)
 		low, high = math.Min(low, value), math.Max(high, value)
 	}
 	return low, high
@@ -194,6 +236,30 @@ func RectToPolygon(r Rect, p Polygon) float64 {
 		}
 	}
 	return best
+}
+
+// Clip is what of a convex outline lies on normal's side of the line through at.
+func Clip(outline []Vec2, at, normal Vec2) []Vec2 {
+	var out []Vec2
+	for i, p := range outline {
+		q := outline[(i+1)%len(outline)]
+		dp, dq := p.Sub(at).Dot(normal), q.Sub(at).Dot(normal)
+		if dp >= -1e-9 {
+			out = append(out, p)
+		}
+		if dp > 1e-9 && dq < -1e-9 || dp < -1e-9 && dq > 1e-9 {
+			out = append(out, p.Lerp(q, dp/(dp-dq)))
+		}
+	}
+	return out
+}
+
+// Common is what two convex outlines (counter-clockwise) share, empty when nothing.
+func Common(a, b []Vec2) []Vec2 {
+	for i, p := range b {
+		a = Clip(a, p, b[(i+1)%len(b)].Sub(p).Left())
+	}
+	return a
 }
 
 // Interval is a stretch [Lo, Hi] along a line.

@@ -42,6 +42,18 @@ handle:
   thickness: 0.012
   standoff: 0.025           # from the front
 
+# The sizes a unit, a table or a bench can be given by hand, each [least, most]. The widths of modules.yaml
+# and the models of appliances.yaml are the quick picks; the arrangement uses those alone. A base unit is as
+# high as the worktop. wall_gap: how far a unit's back can stand off its wall (a radiator or pipes behind it).
+sizes:
+  base: {width: [0.15, 1.50], depth: [0.30, 1.20]}
+  tall: {width: [0.20, 1.50], depth: [0.30, 1.00], height: [1.00, 3.00]}
+  free: {width: [0.20, 1.50], depth: [0.30, 1.00], height: [0.50, 2.40]}
+  wall: {width: [0.15, 1.50], depth: [0.15, 0.80], height: [0.20, 1.50]}
+  table: {width: [0.50, 3.00], depth: [0.50, 1.60]}
+  bench: {width: [0.90, 3.50], depth: [0.90, 3.50]}
+  wall_gap: 0.30
+
 # Fillers close a gap that no module width fits: from min to max.
 filler:
   min: 0.02
@@ -75,13 +87,16 @@ arrange:
 
 # Placing by hand, on the plan and in 3D.
 edit:
-  grid: 0.05                # a dragged module moves along its wall in cells of this, from the wall's start;
-                            # the table in cells of the room; arrow keys move by one cell
-  fine: 0.01                # the cell with Alt held, and of doors and windows
+  grid: 0.05                # a dragged module or opening moves along its wall in cells of this, from the
+                            # wall's start, and a new opening goes on it, or against an end of the free
+                            # stretch of wall it goes in where no cell there takes it; the table in cells
+                            # of the room; arrow keys move by one cell
+  fine: 0.01                # the cell with Alt held; a new door goes on it where neither the grid nor an
+                            # end of its stretch gives a start from which its leaf opens clear of the walls
   magnet: 10                # pixels: a module dragged this close to a neighbour's edge, a wall's end or an
                             # opening's edge lines up with it
-  island: 0.9               # metres: a floor unit dropped at least this far from every wall's units and every
-                            # island starts an island there, facing the nearest wall
+  island: 0.9               # metres: a floor unit dropped at least this far from every wall's units, from where
+                            # it would stand at a wall itself and from every island stands free there
 
 # Dining chairs round the table (appliances.yaml, dining).
 chair:
@@ -89,13 +104,26 @@ chair:
   depth: 0.48
   seat: 0.45                # seat height
   back: 0.88                # top of the back
-  tuck: 0.35                # share of its depth under the table when pushed in, as the planner puts them
+  tuck: 0.35                # share of its depth, up to 0.5, under the table when pushed in, as the planner puts them
+
+# A dining table (appliances.yaml, dining): its top, and the legs it stands on.
+table:
+  top: 0.03                 # how thick the top is
+  under: 0.09               # how far the legs stand in from the top's edge: more than a bench's table_over
+  leg: 0.05                 # how thick a leg is
+
+# A corner bench (appliances.yaml, bench): two seats along the walls round a corner.
+bench:
+  seat: 0.45                # seat height
+  seat_depth: 0.45          # from the wall to the seat's edge, its back included
+  table_over: 0.08          # how far a table's top may reach over the seat's edge; its legs stand clear of it
+  table: nook_90            # the table (appliances.yaml, dining) that comes with a bench
 
 # The rules a layout is checked against. A broken one is a warning on the plan; the arrangement tries to
 # keep all of them.
 rules:
   aisle: 1.07               # NKBA: a work aisle, one cook (42")
-  aisle_two_cooks: 1.22     # NKBA: two cooks (48")
+  aisle_two_cooks: 1.22     # NKBA: two cooks (48"); not checked
   walkway: 0.915            # NKBA: a walkway beside a counter (36")
   triangle_leg: [1.22, 2.74]   # NKBA: each leg of sink–hob–fridge, 4 to 9 ft
   triangle_total: 7.92         # NKBA: the three legs together at most (26 ft)
@@ -108,3 +136,6 @@ rules:
   door_clearance: 0.10         # nothing of the kitchen this close to a door's opening
   seating: 0.80                # NKBA: from a table's edge to a wall or a counter behind the chairs (32")
   window_sill_over_worktop: 0.05  # a base run passes under a window whose sill is this much above the worktop
+  # A gas boiler. These are planning distances: the boiler's manual and the local gas rules decide.
+  boiler_to_hob: 0.10          # sideways from a hob or a cooker (SP 402.1325800.2018 gives 10 cm from a gas cooker)
+  boiler_front: 0.70           # free in front of it to service it (Viessmann's sheets ask for about this)

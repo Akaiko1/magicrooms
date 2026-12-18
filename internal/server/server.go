@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,8 +24,10 @@ import (
 
 	"github.com/Akaiko1/magicrooms/internal/catalog"
 	"github.com/Akaiko1/magicrooms/internal/export"
+	"github.com/Akaiko1/magicrooms/internal/geom"
 	"github.com/Akaiko1/magicrooms/internal/plan"
 	"github.com/Akaiko1/magicrooms/internal/scene"
+	"github.com/Akaiko1/magicrooms/internal/texture"
 )
 
 //go:embed web
@@ -48,11 +51,13 @@ func (s *Server) Handler() http.Handler {
 	page, _ := fs.Sub(web, "web")
 	mux.Handle("GET /", http.FileServer(http.FS(page)))
 	mux.Handle("GET /textures/", http.StripPrefix("/textures/", http.FileServer(http.Dir(filepath.Join(s.cat.Dir, "textures")))))
-	mux.Handle("GET /files/", http.StripPrefix("/files/", http.FileServer(http.Dir(s.out))))
+	mux.HandleFunc("GET /tinted/{colour}/{texture}", s.tinted)
+	mux.Handle("GET "+filesPath, http.StripPrefix(filesPath, http.FileServer(http.Dir(s.out))))
 	mux.HandleFunc("GET /api/catalog", s.catalog)
 	mux.HandleFunc("POST /api/new", s.newPlan)
 	mux.HandleFunc("POST /api/arrange", s.arrange)
 	mux.HandleFunc("POST /api/build", s.build)
+	mux.HandleFunc("POST /api/open", s.open)
 	mux.HandleFunc("POST /api/model", s.model)
 	mux.HandleFunc("POST /api/cloud", s.cloud)
 	mux.HandleFunc("POST /api/save", s.save)
@@ -86,11 +91,12 @@ func (s *Server) reply(w http.ResponseWriter, value any) {
 // maxBody is the largest request the API reads: a plan is a few kilobytes.
 const maxBody = 4 << 20
 
+// filesPath is where the saved files are served.
+const filesPath = "/files/"
+
 // readSpec reads the plan of a request into into and checks it.
 func (s *Server) readSpec(r *http.Request, into any, spec func() *plan.Spec) error {
-	decoder := json.NewDecoder(io.LimitReader(r.Body, maxBody))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(into); err != nil {
+	if err := plan.Decode(io.LimitReader(r.Body, maxBody), into); err != nil {
 		return fmt.Errorf("the request: %w", err)
 	}
 	if spec() == nil {
@@ -100,7 +106,39 @@ func (s *Server) readSpec(r *http.Request, into any, spec func() *plan.Spec) err
 }
 
 func (s *Server) catalog(w http.ResponseWriter, _ *http.Request) {
-	s.reply(w, map[string]any{"catalog": s.cat, "layouts": plan.Layouts})
+	seats := map[string][]plan.Seat{} // the chairs each table comes with
+	for _, table := range s.cat.Appliances.Values[catalog.KindDining].Options {
+		seats[table.ID] = plan.DefaultSeats(s.cat, table)
+	}
+	type table struct {
+		Shape string `json:"shape"`
+		Model string `json:"model"` // the one a new table of the shape is
+	}
+	tables := make([]table, 0, len(catalog.TableShapes))
+	for _, shape := range catalog.TableShapes {
+		tables = append(tables, table{shape, s.cat.Table(shape).ID})
+	}
+	s.reply(w, map[string]any{"catalog": s.cat, "name": plan.DefaultName, "layouts": plan.Layouts, "openings": catalog.OpeningKeys, "tables": tables, "doors": export.DoorWays(), "seats": seats,
+		"inside": map[string]float64{"unit": plan.InsideUnit, "furniture": plan.InsideFurniture}, "ellipse": geom.EllipseCorners, "overhang": plan.IslandBack(s.cat),
+		"cooktop": map[string]float64{"forward": plan.BehindTap, "edge": plan.HobEdge, "aside": plan.Aside}, "proud": plan.Proud})
+}
+
+// tinted is a texture of the catalog, by its id, recoloured to a colour (rrggbb): the image the 3D view
+// draws and the GLB holds; the cloud takes its colours from it before it is a JPEG.
+func (s *Server) tinted(w http.ResponseWriter, r *http.Request) {
+	colour := "#" + r.PathValue("colour")
+	found, ok := s.cat.Texture(r.PathValue("texture"))
+	if !ok || !catalog.IsColour(colour) {
+		s.fail(w, http.StatusNotFound, fmt.Errorf("no texture %q in colour %q", r.PathValue("texture"), colour))
+		return
+	}
+	data, err := texture.File(s.cat.Dir, found.File, colour)
+	if err != nil {
+		s.fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	_, _ = w.Write(data)
 }
 
 // result is what the page shows of a plan.
@@ -111,6 +149,7 @@ type result struct {
 	Plan       string         `json:"plan"`
 	PlanTop    float64        `json:"plan_top"`
 	Elevations []elevation    `json:"elevations"`
+	Openings   []plan.Opening `json:"openings"` // what can be added to its walls, one of each kind
 }
 
 type elevation struct {
@@ -121,9 +160,10 @@ type elevation struct {
 }
 
 func (s *Server) result(spec *plan.Spec, notes []string) result {
+	spec.Lists()
 	a := plan.Analyse(s.cat, spec)
 	sc := scene.Build(s.cat, spec, a)
-	out := result{Spec: spec, Notes: notes, Analysis: a, Plan: export.Plan(s.cat, spec, a), PlanTop: export.PlanTop(s.cat, a)}
+	out := result{Spec: spec, Notes: notes, Analysis: a, Plan: export.Plan(s.cat, spec, a), PlanTop: export.PlanTop(s.cat, a), Openings: plan.DefaultOpenings(s.cat, spec.Room.Height)}
 	if out.Notes == nil {
 		out.Notes = []string{}
 	}
@@ -142,7 +182,7 @@ func (s *Server) newPlan(w http.ResponseWriter, r *http.Request) {
 		Shape  string `json:"shape"`
 		Layout string `json:"layout"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, maxBody)).Decode(&request); err != nil {
+	if err := plan.Decode(io.LimitReader(r.Body, maxBody), &request); err != nil {
 		s.fail(w, http.StatusBadRequest, err)
 		return
 	}
@@ -170,6 +210,20 @@ func (s *Server) arrange(w http.ResponseWriter, r *http.Request) {
 	}
 	notes := plan.Arrange(s.cat, spec)
 	s.reply(w, s.result(spec, notes))
+}
+
+// open builds the plan of a file, of this planner or an earlier one.
+func (s *Server) open(w http.ResponseWriter, r *http.Request) {
+	var spec *plan.Spec
+	data, err := io.ReadAll(io.LimitReader(r.Body, maxBody))
+	if err == nil {
+		spec, err = plan.Read(s.cat, data)
+	}
+	if err != nil {
+		s.fail(w, http.StatusBadRequest, err)
+		return
+	}
+	s.reply(w, s.result(spec, nil))
 }
 
 func (s *Server) build(w http.ResponseWriter, r *http.Request) {
@@ -295,7 +349,9 @@ func (s *Server) save(w http.ResponseWriter, r *http.Request) {
 		if info != nil {
 			size = info.Size()
 		}
-		out = append(out, saved{Name: filepath.Base(file), URL: "/files/" + filepath.ToSlash(rel), Size: size})
+		// A plan's name may have what means something in a URL.
+		link := url.URL{Path: filesPath + filepath.ToSlash(rel)}
+		out = append(out, saved{Name: filepath.Base(file), URL: link.EscapedPath(), Size: size})
 	}
 	s.log.Info("saved", "name", request.Spec.Name, "formats", strings.Join(request.Formats, ","), "files", len(out))
 	folder, err := filepath.Abs(filepath.Join(s.out, request.Spec.Name))

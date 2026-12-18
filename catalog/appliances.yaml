@@ -6,26 +6,38 @@
 #   https://www.mediamarkt.nl/en/content/kitchen/refrigerators/niche-sizes-built-in-appliances
 #   https://www.bosch-home.com/za/experience-bosch/kitchen-planning-tips/appliances
 #   https://www.coolblue.nl/en/advice/everything-on-niche-dimensions.html
+#   wall-hung gas boilers 40 to 45 cm wide:
+#   https://res.cloudinary.com/wholesale-plumbing/image/upload/Documents2/Viessmann_B1KA_Specification_Sheet.pdf
+#
+# zones are the kitchen's work zones the planner's tray groups the appliances by, each with the name it shows,
+# in its order; zone (per kind) says which one a kind belongs to.
 #
 #   id, name     what the plan file calls the option, and what the form shows
 #   width, depth, height   the appliance, metres
-#   module       the unit width it takes in a run (modules.yaml)
-#   zone         (per kind) the kitchen's work zone it belongs to: cooking | washing | cooling; the planner's
-#                tray groups the appliances by it
+#   module       the width of the unit it takes (modules.yaml); none for one standing or hanging on its own:
+#                a freestanding fridge, a cooker, a boiler
 # and per kind:
 #   hob          fuel: electric | gas; zones: 2 to 5; freestanding: true for a cooker (hob and oven in one)
 #   oven         place: under_hob (in the hob's base cabinet) | column (in a tall oven column)
 #   fridge       built_in: true for one inside a tall cabinet; doors: 1 (fridge over freezer) or 2 (side by side)
 #   sink         bowls: 1 or 2
 #   microwave    place: column (above the oven in a tall column) | wall (in a wall cabinet)
-#   dining       seats: chairs around the table; round: true for a round table
+#   dining       shape: rectangle | oval | round, one table of each at least; seats: the chairs it comes with, 0 to 8,
+#                as many as fit round it; a round one is as deep as it is wide
+#   bench        a corner bench: width along one wall, depth along the other, height to the top of its back; the
+#                seat is kitchen.yaml's
+zones:
+  cooking: Cooking
+  washing: Washing
+  cooling: Cooling
+  heating: Heating
 appliances:
   fridge:
     zone: cooling
     options:
-      - {id: free_60, name: "Freestanding, 60 cm", width: 0.60, depth: 0.65, height: 1.85, module: 0.60, doors: 1}
-      - {id: free_70, name: "Freestanding, 70 cm", width: 0.70, depth: 0.68, height: 2.00, module: 0.70, doors: 1}
-      - {id: side_by_side, name: "Side by side, 91 cm", width: 0.91, depth: 0.72, height: 1.78, module: 0.91, doors: 2}
+      - {id: free_60, name: "Freestanding, 60 cm", width: 0.60, depth: 0.65, height: 1.85, doors: 1}
+      - {id: free_70, name: "Freestanding, 70 cm", width: 0.70, depth: 0.68, height: 2.00, doors: 1}
+      - {id: side_by_side, name: "Side by side, 91 cm", width: 0.91, depth: 0.72, height: 1.78, doors: 2}
       - {id: built_in, name: "Built-in, in a tall unit", width: 0.56, depth: 0.55, height: 1.78, module: 0.60, built_in: true, doors: 1}
   hob:
     zone: cooking
@@ -35,7 +47,7 @@ appliances:
       - {id: gas_60, name: "Gas, 60 cm", width: 0.58, depth: 0.51, height: 0.08, module: 0.60, fuel: gas, zones: 4}
       - {id: gas_75, name: "Gas, 75 cm", width: 0.75, depth: 0.52, height: 0.08, module: 0.80, fuel: gas, zones: 5}
       - {id: domino_30, name: "Domino, 30 cm", width: 0.29, depth: 0.52, height: 0.05, module: 0.30, fuel: electric, zones: 2}
-      - {id: cooker_60, name: "Freestanding cooker, 60 cm", width: 0.60, depth: 0.60, height: 0.85, module: 0.60, fuel: electric, zones: 4, freestanding: true}
+      - {id: cooker_60, name: "Freestanding cooker, 60 cm", width: 0.60, depth: 0.60, height: 0.85, fuel: electric, zones: 4, freestanding: true}
   oven:
     zone: cooking
     options:
@@ -66,8 +78,19 @@ appliances:
     zone: washing
     options:
       - {id: front_60, name: "Front-loading, under the worktop", width: 0.60, depth: 0.55, height: 0.82, module: 0.60}
+  boiler:
+    zone: heating
+    options:
+      - {id: wall_40, name: "Heating, 40 cm", width: 0.40, depth: 0.36, height: 0.72}
+      - {id: combi_45, name: "Heating and hot water, 45 cm", width: 0.45, depth: 0.36, height: 0.86}
   dining:
     options:
-      - {id: table_80, name: "Table 80 x 60, 2 chairs", width: 0.80, depth: 0.60, height: 0.75, seats: 2}
-      - {id: table_120, name: "Table 120 x 80, 4 chairs", width: 1.20, depth: 0.80, height: 0.75, seats: 4}
-      - {id: round_100, name: "Round table, 100 cm, 4 chairs", width: 1.00, depth: 1.00, height: 0.75, seats: 4, round: true}
+      - {id: table_80, name: "Table 80 x 60, 2 chairs", shape: rectangle, width: 0.80, depth: 0.60, height: 0.75, seats: 2}
+      - {id: table_120, name: "Table 120 x 80, 4 chairs", shape: rectangle, width: 1.20, depth: 0.80, height: 0.75, seats: 4}
+      - {id: round_100, name: "Round table, 100 cm, 4 chairs", shape: round, width: 1.00, depth: 1.00, height: 0.75, seats: 4}
+      - {id: oval_140, name: "Oval table 140 x 90, 4 chairs", shape: oval, width: 1.40, depth: 0.90, height: 0.75, seats: 4}
+      - {id: nook_90, name: "Small table 90 x 60, for a bench", shape: rectangle, width: 0.90, depth: 0.60, height: 0.75, seats: 0}
+  bench:
+    options:
+      - {id: nook_150, name: "Corner bench 150 x 110", width: 1.50, depth: 1.10, height: 0.85}
+      - {id: nook_180, name: "Corner bench 180 x 140", width: 1.80, depth: 1.40, height: 0.85}

@@ -3,8 +3,10 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -56,7 +58,7 @@ func TestAPI(t *testing.T) {
 		t.Fatalf("new: %v, %d elevations", err, len(result.Elevations))
 	}
 	spec := result.Spec
-	spec["name"] = "test kitchen"
+	spec["name"] = "kitchen #1, 50% done"
 	for _, path := range []string{"/api/build", "/api/model", "/api/arrange"} {
 		if status, reply := post(t, server, path, spec); status != http.StatusOK {
 			t.Errorf("%s: %d %s", path, status, reply)
@@ -76,11 +78,11 @@ func TestAPI(t *testing.T) {
 	if len(saved.Files) != 2+4+1 {
 		t.Errorf("saved %d files: %+v", len(saved.Files), saved.Files)
 	}
-	if _, err := os.Stat(filepath.Join(out, "test kitchen", "test kitchen.glb")); err != nil {
+	if _, err := os.Stat(filepath.Join(out, "kitchen #1, 50% done", "kitchen #1, 50% done.glb")); err != nil {
 		t.Error(err)
 	}
 	for _, file := range saved.Files {
-		response, err := http.Get(server.URL + strings.ReplaceAll(file.URL, " ", "%20"))
+		response, err := http.Get(server.URL + file.URL)
 		if err != nil || response.StatusCode != http.StatusOK {
 			t.Errorf("%s is not served: %v", file.URL, err)
 		}
@@ -105,6 +107,25 @@ func TestAPI(t *testing.T) {
 			t.Errorf("%s: %d %s, want %q", example.name, status, reply, example.want)
 		}
 	}
+	// A texture is served recoloured by its id and a colour, nothing else is.
+	plain, err := os.ReadFile("../../catalog/textures/floor/floor_oak_planks.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]int{"/tinted/3a5a8c/floor_oak_planks": 200, "/tinted/3a5a8/floor_oak_planks": 404, "/tinted/3a5a8c/floor_lava": 404, "/tinted/3a5a8c/..%2fkitchen.yaml": 404} {
+		response, err := http.Get(server.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(response.Body)
+		response.Body.Close()
+		if response.StatusCode != want || want == http.StatusOK && response.Header.Get("Content-Type") != "image/jpeg" {
+			t.Errorf("%s: %d %s, want %d", path, response.StatusCode, response.Header.Get("Content-Type"), want)
+		}
+		if want == http.StatusOK && bytes.Equal(body, plain) {
+			t.Errorf("%s: the texture as it was", path)
+		}
+	}
 	// Files outside the output and the textures' folders are not served.
 	for _, path := range []string{"/files/../go.mod", "/textures/../kitchen.yaml", "/textures/%2e%2e/kitchen.yaml"} {
 		response, err := http.Get(server.URL + path)
@@ -113,10 +134,125 @@ func TestAPI(t *testing.T) {
 		}
 		body, _ := io.ReadAll(response.Body)
 		response.Body.Close()
-		if response.StatusCode == http.StatusOK && (strings.Contains(string(body), "module kitchenplanner") || strings.Contains(string(body), "rules:")) {
+		if response.StatusCode == http.StatusOK && (strings.Contains(string(body), "module github.com/") || strings.Contains(string(body), "rules:")) {
 			t.Errorf("%s served a file outside its folder", path)
 		}
 	}
+}
+
+// TestOldPlans: a plan file of an earlier version opens as it was saved, with what is wrong in it as issues of the plan
+// and what its version did not write filled in, and one that says something wrong is refused; session.test.mjs works on
+// them.
+func TestOldPlans(t *testing.T) {
+	server, _ := start(t)
+	saved := func(file string) map[string]any {
+		data, err := os.ReadFile(filepath.Join("testdata", "saves", file+".kitchen.json"))
+		var spec map[string]any
+		if err == nil {
+			err = json.Unmarshal(data, &spec)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return spec
+	}
+	var fresh struct {
+		Spec struct{ Finishes map[string]any }
+	}
+	if status, reply := post(t, server, "/api/new", map[string]string{"shape": "rectangle"}); status != http.StatusOK || json.Unmarshal(reply, &fresh) != nil {
+		t.Fatalf("new: %d %s", status, reply)
+	}
+	for file, want := range map[string]struct {
+		issues []string
+		now    string // what of the plan its version wrote another way
+	}{
+		"0.1.0-tangled":  {issues: []string{"The cut-out does not fit the room", "The table stands outside the room"}},
+		"0.1.0-openings": {issues: []string{"Door 429 mm along wall F has no height"}},
+		"before-0.1.0": {now: `{"space": "kitchen", "appliances": null,
+			"runs": [{"wall": 0, "modules": [{"kind": "fridge", "width": 0.7, "at": 0.1, "model": "free_70"}, {"kind": "drawers", "width": 0.6, "at": 0.8},
+				{"kind": "sink", "width": 0.6, "at": 1.4, "model": "single_60"}, {"kind": "dishwasher", "width": 0.6, "at": 2, "model": "built_in_60"},
+				{"kind": "cooking_oven", "width": 0.6, "at": 2.6, "model": "gas_60"}]}],
+			"items": [{"kind": "dining", "x": 1.4, "y": 2, "angle": 0, "model": "table_80"}]}`},
+	} {
+		was := saved(file)
+		status, reply := post(t, server, "/api/open", was)
+		var opened struct {
+			Spec map[string]any `json:"spec"`
+		}
+		if err := json.Unmarshal(reply, &opened); err != nil || status != http.StatusOK {
+			t.Errorf("%s: %d %.200s", file, status, reply)
+			continue
+		}
+		if want.now != "" {
+			if err := json.Unmarshal([]byte(want.now), &was); err != nil {
+				t.Fatal(err)
+			}
+			for surface, finish := range fresh.Spec.Finishes {
+				if finishes := was["finishes"].(map[string]any); finishes[surface] == nil {
+					finishes[surface] = finish
+				}
+			}
+		}
+		for what, missing := range map[string]string{"without its": lacks(opened.Spec, was, ""), "with another": lacks(was, opened.Spec, "")} {
+			if missing != "" {
+				t.Errorf("%s: opened %s %s", file, what, missing)
+			}
+		}
+		for _, issue := range want.issues {
+			if !strings.Contains(string(reply), issue) {
+				t.Errorf("%s: no issue %q", file, issue)
+			}
+		}
+		if status, reply := post(t, server, "/api/model", opened.Spec); status != http.StatusOK {
+			t.Errorf("%s: model: %d %s", file, status, reply)
+		}
+	}
+	for want, change := range map[string]func(map[string]any){
+		"finishes":             func(s map[string]any) { s["finishes"] = "oak" },
+		"model":                func(s map[string]any) { s["items"].([]any)[0].(map[string]any)["model"] = 7 },
+		`unknown field \"from`: func(s map[string]any) { s["runs"].([]any)[0].(map[string]any)["from"] = "0.1" },
+		`unknown field \"appl`: func(s map[string]any) { s["appliances"].(map[string]any)["hob"] = 60 },
+		`unknown field \"deph`: func(s map[string]any) {
+			s["runs"].([]any)[0].(map[string]any)["modules"].([]any)[0].(map[string]any)["deph"] = 0.73
+		},
+	} {
+		status, reply := post(t, server, "/api/open", with(saved("before-0.1.0"), change))
+		if status != http.StatusBadRequest || !strings.Contains(string(reply), want) {
+			t.Errorf("opened with a wrong %s: %d %.200s", want, status, reply)
+		}
+	}
+}
+
+// lacks is the first place where a JSON value does not have all another has, a null being nothing, "" for none.
+func lacks(is, was any, at string) string {
+	switch was := was.(type) {
+	case map[string]any:
+		object, _ := is.(map[string]any)
+		for key, value := range was {
+			if found := lacks(object[key], value, at+"."+key); found != "" {
+				return found
+			}
+		}
+	case []any:
+		list, _ := is.([]any)
+		if len(list) != len(was) {
+			return at
+		}
+		for i, value := range was {
+			if found := lacks(list[i], value, fmt.Sprintf("%s[%d]", at, i)); found != "" {
+				return found
+			}
+		}
+	case float64:
+		if number, ok := is.(float64); !ok || math.Abs(number-was) > 1e-9 {
+			return at
+		}
+	default:
+		if is != was {
+			return at
+		}
+	}
+	return ""
 }
 
 func with(spec map[string]any, change func(map[string]any)) map[string]any {

@@ -10,6 +10,7 @@ import (
 // Wall is a wall of the room: from A to B along the outline, Normal pointing into the room.
 type Wall struct {
 	Index        int       `json:"index"`
+	Name         string    `json:"name"`
 	A, B         geom.Vec2 `json:"-"`
 	Dir, Normal  geom.Vec2 `json:"-"`
 	Length       float64   `json:"length"`
@@ -39,8 +40,8 @@ func Outline(room Room) geom.Polygon {
 
 func pt(x, y float64) geom.Vec2 { return geom.Vec2{X: x, Y: y} }
 
-// checkShape says whether the sizes make a room: every wall at least minWall long.
-func checkShape(room Room) error {
+// checkWalls says whether the sizes make walls: every one at least minWall long.
+func checkWalls(room Room) error {
 	outline := Outline(room)
 	for i := range outline {
 		if length := outline[i].Dist(outline[(i+1)%len(outline)]); length < minWall-1e-9 {
@@ -50,6 +51,18 @@ func checkShape(room Room) error {
 	return nil
 }
 
+// closed says whether the walls go round a room: none meets another but at the corner they share.
+func closed(walls []Wall) bool {
+	for i, one := range walls {
+		for j, other := range walls[:i] {
+			if near := i-j == 1 || i-j == len(walls)-1; !near && geom.SegmentsMeet(one.A, one.B, other.A, other.B) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // Walls are the room's walls in order.
 func Walls(room Room) []Wall {
 	outline := Outline(room)
@@ -57,7 +70,7 @@ func Walls(room Room) []Wall {
 	for i := range outline {
 		a, b := outline[i], outline[(i+1)%len(outline)]
 		dir := b.Sub(a).Unit()
-		walls[i] = Wall{Index: i, A: a, B: b, Dir: dir, Normal: dir.Left(), Length: a.Dist(b)}
+		walls[i] = Wall{Index: i, Name: WallName(i), A: a, B: b, Dir: dir, Normal: dir.Left(), Length: a.Dist(b)}
 	}
 	for i := range walls {
 		next := walls[(i+1)%len(walls)]
@@ -69,4 +82,4 @@ func Walls(room Room) []Wall {
 }
 
 // At is the point of a wall at s along it and t into the room.
-func (w Wall) At(s, t float64) geom.Vec2 { return w.A.Add(w.Dir.Scale(s)).Add(w.Normal.Scale(t)) }
+func (w Wall) At(s, t float64) geom.Vec2 { return wallLine(w).At(s, t) }

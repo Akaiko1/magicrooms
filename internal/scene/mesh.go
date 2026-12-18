@@ -60,11 +60,16 @@ func (m *Mesh) quad(p0, p1, p2, p3, n Vec3, u0, v0 float64) {
 	if uLen < 1e-9 || vLen < 1e-9 {
 		return
 	}
-	a := m.vertex(p0, n, u0, v0)
-	b := m.vertex(p1, n, u0+uLen, v0)
-	c := m.vertex(p2, n, u0+uLen, v0+vLen)
-	d := m.vertex(p3, n, u0, v0+vLen)
-	m.Indices = append(m.Indices, a, b, c, a, c, d)
+	m.face([4]Vec3{p0, p1, p2, p3}, n, [4][2]float64{{u0, v0}, {u0 + uLen, v0}, {u0 + uLen, v0 + vLen}, {u0, v0 + vLen}})
+}
+
+// face adds a flat quad of any four corners (counter-clockwise seen from where n points) with the UVs given.
+func (m *Mesh) face(corners [4]Vec3, n Vec3, uv [4][2]float64) {
+	var at [4]uint32
+	for i, p := range corners {
+		at[i] = m.vertex(p, n, uv[i][0], uv[i][1])
+	}
+	m.Indices = append(m.Indices, at[0], at[1], at[2], at[0], at[2], at[3])
 }
 
 // Frame places a module: from Origin, U along the run and V = U.Left() away from the wall (into the
@@ -98,8 +103,12 @@ const (
 )
 
 // Box adds the box [s0,s1] x [t0,t1] x [z0,z1] of a frame, without the faces in skip. UVs run in metres
-// so that neighbouring boxes continue each other's texture.
+// so that neighbouring boxes continue each other's texture. One with no room between its sides is none: a part of
+// something smaller than it is made for.
 func (m *Mesh) Box(f Frame, s0, s1, t0, t1, z0, z1 float64, skip int) {
+	if min(s1-s0, t1-t0, z1-z0) < 1e-6 {
+		return
+	}
 	p := func(s, t, z float64) Vec3 { return f.At(s, t, z) }
 	u, v, up := f.u(), f.v(), Vec3{0, 0, 1}
 	face := func(bit int, a, b, c, d, n Vec3, u0, v0 float64) {
@@ -118,12 +127,17 @@ func (m *Mesh) Box(f Frame, s0, s1, t0, t1, z0, z1 float64, skip int) {
 // Cylinder adds an upright cylinder of radius r from z0 to z1 at a point, with its caps (skip FaceTop,
 // FaceBottom to leave them out).
 func (m *Mesh) Cylinder(centre geom.Vec2, r, z0, z1 float64, segments int, skip int) {
+	m.Column(Frame{Origin: centre, U: geom.Vec2{X: 1}}, r, r, z0, z1, segments, skip)
+}
+
+// Column adds an upright column of an oval section, ru along the frame and rv across it, as Cylinder does.
+func (m *Mesh) Column(f Frame, ru, rv, z0, z1 float64, segments int, skip int) {
 	ring := func(i int) (Vec3, Vec3) {
 		angle := 2 * math.Pi * float64(i) / float64(segments)
-		n := Vec3{math.Cos(angle), math.Sin(angle), 0}
-		return flat(centre, 0).Add(n.Scale(r)), n
+		c, s := math.Cos(angle), math.Sin(angle)
+		return f.At(ru*c, rv*s, 0), f.u().Scale(c / ru).Add(f.v().Scale(s / rv)).Unit()
 	}
-	circumference := 2 * math.Pi * r
+	circumference := math.Pi * (ru + rv)
 	for i := range segments {
 		a, na := ring(i)
 		b, nb := ring(i + 1)
@@ -135,25 +149,28 @@ func (m *Mesh) Cylinder(centre geom.Vec2, r, z0, z1 float64, segments int, skip 
 		m.Indices = append(m.Indices, i0, i1, i2, i0, i2, i3)
 	}
 	if skip&FaceTop == 0 {
-		m.Disc(centre, 0, r, z1, segments, true)
+		m.ring(f, 0, 0, ru, rv, z1, segments, true)
 	}
 	if skip&FaceBottom == 0 {
-		m.Disc(centre, 0, r, z0, segments, false)
+		m.ring(f, 0, 0, ru, rv, z0, segments, false)
 	}
 }
 
 // Disc adds a flat ring from r0 to r1 (r0 0: a disc) at height z, facing up or down.
 func (m *Mesh) Disc(centre geom.Vec2, r0, r1, z float64, segments int, up bool) {
+	m.ring(Frame{Origin: centre, U: geom.Vec2{X: 1}}, r0, r0, r1, r1, z, segments, up)
+}
+
+// ring adds a flat oval ring from the radii u0, v0 to u1, v1 of a frame.
+func (m *Mesh) ring(f Frame, u0, v0, u1, v1, z float64, segments int, up bool) {
 	n := Vec3{0, 0, 1}
 	if !up {
 		n = Vec3{0, 0, -1}
 	}
 	for i := range segments {
 		a0, a1 := 2*math.Pi*float64(i)/float64(segments), 2*math.Pi*float64(i+1)/float64(segments)
-		at := func(r, angle float64) Vec3 {
-			return Vec3{centre.X + r*math.Cos(angle), centre.Y + r*math.Sin(angle), z}
-		}
-		p0, p1, p2, p3 := at(r0, a0), at(r1, a0), at(r1, a1), at(r0, a1)
+		at := func(ru, rv, angle float64) Vec3 { return f.At(ru*math.Cos(angle), rv*math.Sin(angle), z) }
+		p0, p1, p2, p3 := at(u0, v0, a0), at(u1, v1, a0), at(u1, v1, a1), at(u0, v0, a1)
 		i0 := m.vertex(p0, n, p0.X, p0.Y)
 		i1 := m.vertex(p1, n, p1.X, p1.Y)
 		i2 := m.vertex(p2, n, p2.X, p2.Y)

@@ -9,12 +9,11 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"os"
-	"path/filepath"
 	"sort"
 
 	"github.com/Akaiko1/magicrooms/internal/catalog"
 	"github.com/Akaiko1/magicrooms/internal/scene"
+	"github.com/Akaiko1/magicrooms/internal/texture"
 )
 
 // glTF's own constants: chunk types, component types, targets, sampler modes.
@@ -93,27 +92,19 @@ func (w *glbWriter) indices(values []uint32) int {
 	return len(w.doc.Accessors) - 1
 }
 
-// linear is an sRGB channel in linear light, as glTF's colour factors are.
-func linear(c float64) float64 {
-	if c <= 0.04045 {
-		return c / 12.92
-	}
-	return math.Pow((c+0.055)/1.055, 2.4)
-}
-
 func (w *glbWriter) material(cat *catalog.Catalog, m *scene.Material) (int, error) {
 	if index, ok := w.materials[m.ID]; ok {
 		return index, nil
 	}
 	rgb := catalog.RGB(m.Colour)
-	pbr := map[string]any{"baseColorFactor": []float64{linear(rgb[0]), linear(rgb[1]), linear(rgb[2]), m.Opacity},
+	pbr := map[string]any{"baseColorFactor": []float64{texture.Linear(rgb[0]), texture.Linear(rgb[1]), texture.Linear(rgb[2]), m.Opacity},
 		"metallicFactor": m.Metallic, "roughnessFactor": m.Roughness}
 	material := map[string]any{"name": m.Name, "pbrMetallicRoughness": pbr}
 	if m.Opacity < 1 {
 		material["alphaMode"] = "BLEND"
 	}
 	if m.File != "" {
-		data, err := os.ReadFile(filepath.Join(cat.Dir, m.File))
+		data, err := texture.File(cat.Dir, m.File, m.Tint)
 		if err != nil {
 			return 0, err
 		}

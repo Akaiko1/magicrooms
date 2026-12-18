@@ -28,3 +28,6 @@ classes:
   - {id: 19, key: washer, name: Washing machine, colour: "#7a68c8"}
   - {id: 20, key: table, name: Table, colour: "#a0703f"}
   - {id: 21, key: chair, name: Chair, colour: "#c79a64"}
+  - {id: 22, key: arch, name: Arch, colour: "#b79f86"}
+  - {id: 23, key: boiler, name: Gas boiler, colour: "#d9b23c"}
+  - {id: 24, key: bench, name: Corner bench, colour: "#86693f"}

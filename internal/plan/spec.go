@@ -34,7 +34,7 @@ type Room struct {
 	Openings []Opening          `json:"openings"`
 }
 
-// Opening is a door, a window, a radiator or a water riser in a wall.
+// Opening is a door, an arch, a window, a radiator or a water riser in a wall.
 type Opening struct {
 	Kind   string  `json:"kind"`
 	Wall   int     `json:"wall"`
@@ -42,7 +42,22 @@ type Opening struct {
 	Width  float64 `json:"width"`
 	Height float64 `json:"height"`
 	Sill   float64 `json:"sill"`
+	Rise   float64 `json:"rise,omitempty"`  // an arch's: how high its curve rises over its straight sides
+	Hinge  string  `json:"hinge,omitempty"` // a door's: HingeEnd at the end of its opening along the wall, else at its start
+	Swing  string  `json:"swing,omitempty"` // a door's: SwingOut out of the room, else into it
 }
+
+// How a door opens when not as a plain one does.
+const (
+	HingeEnd = "end"
+	SwingOut = "out"
+)
+
+// Hinges and Swings are what the two may be, the plain door's first.
+var (
+	Hinges = []string{"", HingeEnd}
+	Swings = []string{"", SwingOut}
+)
 
 // Run is the modules along a wall, or an island standing free.
 type Run struct {
@@ -69,17 +84,26 @@ type Module struct {
 	Width float64 `json:"width"`
 	At    float64 `json:"at"`
 	Model string  `json:"model,omitempty"` // the model of the appliance it holds; empty: the one it comes with
+	// From its back to its front and from its bottom to its top, when not as it comes; Gap is how far its
+	// back stands off the wall.
+	Depth  float64 `json:"depth,omitempty"`
+	Height float64 `json:"height,omitempty"`
+	Gap    float64 `json:"gap,omitempty"`
 }
 
-// Item is furniture standing free: the dining table with its chairs.
+// Item is furniture standing free: a dining table with its chairs, or a corner bench.
 type Item struct {
-	Kind  string  `json:"kind"`
-	Model string  `json:"model"` // of the dining table (appliances.yaml, dining)
-	X     float64 `json:"x"`     // centre
+	Kind  string  `json:"kind"`  // ItemDining or ItemBench, a kind of appliances.yaml
+	Model string  `json:"model"` // one of its options
+	X     float64 `json:"x"`     // the middle of the floor it stands on
 	Y     float64 `json:"y"`
-	Angle float64 `json:"angle"` // degrees; 0: the table's width along x
-	// Chairs stand where these say, in the table's own frame, so that they move and turn with it; null:
-	// the chairs its model comes with.
+	Angle float64 `json:"angle"` // degrees; 0: its width along x, a bench's corner at the bottom left
+	// Its own shape (a table's) and sizes, when not its model's.
+	Shape string  `json:"shape,omitempty"`
+	Width float64 `json:"width,omitempty"`
+	Depth float64 `json:"depth,omitempty"`
+	// Chairs of a table stand where these say, in the table's own frame, so that they move and turn with
+	// it; null: the chairs its model comes with.
 	Chairs []Seat `json:"chairs"`
 }
 
@@ -91,8 +115,11 @@ type Seat struct {
 	Facing float64 `json:"facing"`
 }
 
-// ItemDining is the Kind of the dining table.
-const ItemDining = "dining"
+// Kinds of an Item.
+const (
+	ItemDining = catalog.KindDining
+	ItemBench  = catalog.KindBench
+)
 
 // Layouts are the arrangements the planner makes.
 const (
@@ -106,30 +133,73 @@ const (
 // Layouts, in the order of the form.
 var Layouts = []string{LayoutStraight, LayoutL, LayoutU, LayoutGalley, LayoutIsland}
 
+// DefaultName is what a plan is called when nobody names it, defaultSpace the kind of room it is of when it does not say.
+const (
+	DefaultName  = "kitchen"
+	defaultSpace = "kitchen"
+)
+
 // NewSpec is a new plan of a room shape with the catalog's defaults, not yet arranged.
 func NewSpec(cat *catalog.Catalog, shapeID string) (*Spec, error) {
 	shape, ok := cat.Shape(shapeID)
 	if !ok {
 		return nil, fmt.Errorf("no room shape %q", shapeID)
 	}
-	spec := &Spec{Name: "kitchen", Space: "kitchen", Layout: LayoutL, Finishes: map[string]catalog.Finish{},
+	spec := &Spec{Name: DefaultName, Space: defaultSpace, Layout: LayoutL,
 		Room: Room{Shape: shape.ID, Sizes: map[string]float64{}, Height: cat.Height.Default}}
 	for _, key := range shape.Params.Keys {
 		spec.Room.Sizes[key] = shape.Params.Values[key].Default
 	}
-	for _, opening := range shape.Openings {
-		spec.Room.Openings = append(spec.Room.Openings, DefaultOpening(cat, opening.Kind, opening.Wall, opening.Offset))
+	for _, o := range shape.Openings {
+		spec.Room.Openings = append(spec.Room.Openings, DefaultOpening(cat, o.Kind, o.Wall, o.Offset, spec.Room.Height))
 	}
-	for _, key := range catalog.SurfaceKeys {
-		spec.Finishes[key] = cat.Finishes.Values[key].Default
-	}
+	spec.fillFinishes(cat)
 	return spec, nil
 }
 
-// DefaultOpening is an opening of a kind with the catalog's sizes.
-func DefaultOpening(cat *catalog.Catalog, kind string, wall int, offset float64) Opening {
+// fillFinishes gives each surface the plan has no finish for the catalog's default.
+func (s *Spec) fillFinishes(cat *catalog.Catalog) {
+	if s.Finishes == nil {
+		s.Finishes = map[string]catalog.Finish{}
+	}
+	for _, key := range catalog.SurfaceKeys {
+		if _, ok := s.Finishes[key]; !ok {
+			s.Finishes[key] = cat.Finishes.Values[key].Default
+		}
+	}
+}
+
+// DefaultOpening is an opening of a kind with the catalog's sizes, no higher than the ceiling; DefaultOpenings are one
+// of each kind.
+func DefaultOpening(cat *catalog.Catalog, kind string, wall int, offset, ceiling float64) Opening {
 	sizes := cat.Openings[kind]
-	return Opening{Kind: kind, Wall: wall, Offset: offset, Width: sizes.Width, Height: sizes.Height, Sill: sizes.Sill}
+	return Opening{Kind: kind, Wall: wall, Offset: offset, Width: sizes.Width, Height: sizes.Under(ceiling), Sill: sizes.Sill, Rise: sizes.Rise}
+}
+func DefaultOpenings(cat *catalog.Catalog, ceiling float64) []Opening {
+	openings := make([]Opening, len(catalog.OpeningKeys))
+	for i, kind := range catalog.OpeningKeys {
+		openings[i] = DefaultOpening(cat, kind, 0, 0, ceiling)
+	}
+	return openings
+}
+
+// Lists gives the plan its lists where it has none: whoever reads it as JSON takes them for lists. A table's
+// chairs stay as they are: none listed says something else than a list of none.
+func (s *Spec) Lists() {
+	if s.Runs == nil {
+		s.Runs = []Run{}
+	}
+	if s.Items == nil {
+		s.Items = []Item{}
+	}
+	if s.Room.Openings == nil {
+		s.Room.Openings = []Opening{}
+	}
+	for i := range s.Runs {
+		if s.Runs[i].Modules == nil {
+			s.Runs[i].Modules = []Module{}
+		}
+	}
 }
 
 // Clone is a deep copy of the plan.
@@ -140,8 +210,9 @@ func (s *Spec) Clone() *Spec {
 	return &copied
 }
 
-// Check says whether the plan is one the planner can build, naming the field that is wrong. It does not
-// judge the layout: the planning rules are Analyse's.
+// Check says whether the plan is one the planner can build, naming the field that is wrong. What is wrong with the
+// room or the layout it leaves to Analyse: a plan saved once has to open, whatever the planner has learnt to find
+// in it since.
 func (s *Spec) Check(cat *catalog.Catalog) error {
 	if strings.TrimSpace(s.Name) == "" || strings.ContainsAny(s.Name, `/\:*?"<>|`) || strings.HasPrefix(s.Name, ".") {
 		return fmt.Errorf("name %q: a name for the files, without / \\ : * ? \" < > | and not starting with a dot", s.Name)
@@ -164,7 +235,7 @@ func (s *Spec) Check(cat *catalog.Catalog) error {
 			return fmt.Errorf("room.sizes.%s: the shape %s takes %s", key, shape.ID, strings.Join(shape.Params.Keys, ", "))
 		}
 	}
-	if err := checkShape(s.Room); err != nil {
+	if err := checkWalls(s.Room); err != nil {
 		return err
 	}
 	if h := s.Room.Height; !(h >= cat.Height.Min-1e-9 && h <= cat.Height.Max+1e-9) {
@@ -184,6 +255,12 @@ func (s *Spec) Check(cat *catalog.Catalog) error {
 		}
 		if opening.Sill < 0 || opening.Height < 0 || opening.Sill+opening.Height > s.Room.Height+1e-6 {
 			return fmt.Errorf("%s: sill %g and height %g go above the ceiling at %g", key, opening.Sill, opening.Height, s.Room.Height)
+		}
+		if err := catalog.CheckRise(opening.Kind, opening.Rise, opening.Height); err != nil {
+			return fmt.Errorf("%s.%w", key, err)
+		}
+		if h, w := opening.Hinge, opening.Swing; !slices.Contains(Hinges, h) || !slices.Contains(Swings, w) || h+w != "" && opening.Kind != "door" {
+			return fmt.Errorf("%s: hinge %q, swing %q: a door's, %q and %q or left out", key, h, w, HingeEnd, SwingOut)
 		}
 	}
 	if !slices.Contains(Layouts, s.Layout) {
@@ -205,20 +282,48 @@ func (s *Spec) Check(cat *catalog.Catalog) error {
 		}
 	}
 	for i, item := range s.Items {
-		if item.Kind != ItemDining || math.IsNaN(item.X+item.Y+item.Angle) {
-			return fmt.Errorf("items[%d]: a %s with a position", i, ItemDining)
-		}
-		if _, ok := cat.Appliance("dining", item.Model); !ok {
-			return fmt.Errorf("items[%d].model %q is not a dining table of %s", i, item.Model, catalog.AppliancesFile)
-		}
-		for c, seat := range item.Chairs {
-			if v := seat.X + seat.Y + seat.Facing; math.IsNaN(v) || math.IsInf(v, 0) {
-				return fmt.Errorf("items[%d].chairs[%d]: a chair with a position and a facing", i, c)
-			}
+		if err := checkItem(cat, item); err != nil {
+			return fmt.Errorf("items[%d]%w", i, err)
 		}
 	}
 	return nil
 }
+
+func checkItem(cat *catalog.Catalog, item Item) error {
+	if !catalog.Furniture(item.Kind) || !finite(item.X+item.Y+item.Angle) {
+		return fmt.Errorf(": a %s or a %s with a position", ItemDining, ItemBench)
+	}
+	if _, ok := cat.Appliance(item.Kind, item.Model); !ok {
+		return fmt.Errorf(".model %q is not a model of %s in %s", item.Model, item.Kind, catalog.AppliancesFile)
+	}
+	limits := cat.Kitchen.Sizes.Table
+	if item.Kind == ItemBench {
+		limits = cat.Kitchen.Sizes.Bench
+		if item.Shape != "" || len(item.Chairs) > 0 {
+			return fmt.Errorf(": a bench has no shape and no chairs")
+		}
+	}
+	if item.Shape != "" && !slices.Contains(catalog.TableShapes, item.Shape) {
+		return fmt.Errorf(".shape %q is not one of %s", item.Shape, strings.Join(catalog.TableShapes, ", "))
+	}
+	for _, size := range []struct {
+		name  string
+		value float64
+		limit catalog.Range
+	}{{"width", item.Width, limits.Width}, {"depth", item.Depth, limits.Depth}} {
+		if size.value != 0 && !size.limit.Holds(size.value) {
+			return fmt.Errorf(".%s is %g: from %g to %g", size.name, size.value, size.limit[0], size.limit[1])
+		}
+	}
+	for c, seat := range item.Chairs {
+		if !finite(seat.X + seat.Y + seat.Facing) {
+			return fmt.Errorf(".chairs[%d]: a chair with a position and a facing", c)
+		}
+	}
+	return nil
+}
+
+func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
 func (s *Spec) checkRun(cat *catalog.Catalog, walls []Wall, i int, run Run) error {
 	key := fmt.Sprintf("runs[%d]", i)
@@ -236,10 +341,10 @@ func (s *Spec) checkRun(cat *catalog.Catalog, walls []Wall, i int, run Run) erro
 		if !ok {
 			return fmt.Errorf("%s.kind %q is not a module of %s", mkey, module.Kind, catalog.ModulesFile)
 		}
-		if err := checkWidth(cat, kind, module.Width); err != nil {
-			return fmt.Errorf("%s.width: %w", mkey, err)
+		if err := checkSizes(cat, kind, module, run.Wall); err != nil {
+			return fmt.Errorf("%s.%w", mkey, err)
 		}
-		if math.IsNaN(module.At) || math.IsInf(module.At, 0) {
+		if !finite(module.At) {
 			return fmt.Errorf("%s.at: a position along the run", mkey)
 		}
 		if module.Model != "" && !slices.Contains(kind.Models, module.Model) {
@@ -249,19 +354,28 @@ func (s *Spec) checkRun(cat *catalog.Catalog, walls []Wall, i int, run Run) erro
 	return nil
 }
 
-// checkWidth says whether a module of a kind may be that wide.
-func checkWidth(cat *catalog.Catalog, kind catalog.Module, width float64) error {
-	switch {
-	case kind.Filler:
-		if width < cat.Kitchen.Filler.Min-1e-6 || width > cat.Kitchen.Filler.Max+1e-6 {
-			return fmt.Errorf("%g: a filler is from %g to %g", width, cat.Kitchen.Filler.Min, cat.Kitchen.Filler.Max)
+// checkSizes says whether a module of a kind may have the sizes it has, on a wall or on an island.
+func checkSizes(cat *catalog.Catalog, kind catalog.Module, module Module, wall int) error {
+	limits := cat.Kitchen.Sizes.Of(kind.Row)
+	if kind.Filler {
+		limits.Width = catalog.Range{cat.Kitchen.Filler.Min, cat.Kitchen.Filler.Max}
+	}
+	for _, size := range []struct {
+		name  string
+		value float64
+		limit catalog.Range
+		given bool // else 0 says: as it comes
+	}{{"width", module.Width, limits.Width, true}, {"depth", module.Depth, limits.Depth, module.Depth != 0},
+		{"height", module.Height, limits.Height, module.Height != 0}, {"gap", module.Gap, catalog.Range{0, cat.Kitchen.Sizes.WallGap}, true}} {
+		switch {
+		case size.given && size.name == "height" && kind.HeightBy != "":
+			return fmt.Errorf("height is %g: %s sets the height of %s", size.value, kind.HeightBy, kind.ID)
+		case size.given && !size.limit.Holds(size.value):
+			return fmt.Errorf("%s is %g: from %g to %g", size.name, size.value, size.limit[0], size.limit[1])
 		}
-	case kind.Row == catalog.RowFree:
-		if !(width > 0.2 && width < 1.5) {
-			return fmt.Errorf("%g: from 0.2 to 1.5", width)
-		}
-	case !slices.ContainsFunc(kind.Widths, func(allowed float64) bool { return math.Abs(allowed-width) < 1e-6 }):
-		return fmt.Errorf("%g is not one of the widths of %s, %v", width, kind.ID, kind.Widths)
+	}
+	if module.Gap > 0 && wall == Island {
+		return fmt.Errorf("gap is %g: there is no wall behind an island", module.Gap)
 	}
 	return nil
 }
@@ -273,11 +387,7 @@ func Model(cat *catalog.Catalog, module Module) catalog.Appliance {
 	if kind.Holds == "" {
 		return catalog.Appliance{}
 	}
-	id := module.Model
-	if id == "" {
-		id = kind.Models[0]
-	}
-	model, _ := cat.Appliance(kind.Holds, id)
+	model, _ := cat.Appliance(kind.Holds, kind.ModelID(module.Model))
 	return model
 }
 
@@ -292,10 +402,24 @@ func Also(cat *catalog.Catalog, module Module, kind string) (catalog.Appliance, 
 	return cat.Appliance(kind, id)
 }
 
-// Table is the dining table an item is.
-func Table(cat *catalog.Catalog, item Item) catalog.Appliance {
-	table, _ := cat.Appliance("dining", item.Model)
-	return table
+// Furniture is the table or the bench an item is: its model with the item's own shape and sizes. A round
+// table is as wide as the lesser of them: the other stays for when it is given another shape.
+func Furniture(cat *catalog.Catalog, item Item) catalog.Appliance {
+	piece, _ := cat.Appliance(item.Kind, item.Model)
+	if item.Shape != "" {
+		piece.Shape = item.Shape
+	}
+	if item.Width > 0 {
+		piece.Width = item.Width
+	}
+	if item.Depth > 0 {
+		piece.Depth = item.Depth
+	}
+	if piece.Shape == catalog.ShapeRound {
+		piece.Width = math.Min(piece.Width, piece.Depth)
+		piece.Depth = piece.Width
+	}
+	return piece
 }
 
 // WallName is a wall's letter: A, B, C...

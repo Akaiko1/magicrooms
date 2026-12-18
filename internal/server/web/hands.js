@@ -1,0 +1,286 @@
+// Moving things by hand, the same in the 3D view and on the plan: a press on a thing selects it, a drag moves it by
+// the placing rules (edit.js) and shows where it would stand, a thing taken from the tray is put down where it is
+// dropped. A view (viewer.js, plan.js) turns the pointer into a point of the room and draws the preview.
+import { NO_ROOM, at, carry, dragged, local, stand, track } from "./edit.js";
+import { el, mm } from "./dom.js";
+import { NO_TABLE, fits, furnish } from "./edits.js";
+
+const LABEL_OVER = 0.05; // m the measures stand over the worktop, or under what hangs on the wall
+
+// carriedPreview is what a view draws of a thing of the plan moved from where it stands to a frame (Layout.frameAt).
+function carriedPreview(lay, ref, to, ok) {
+  const from = lay.frameAt(ref), move = carry(from, to);
+  return { ok, moves: [{ ref, from, to }], shapes: lay.shapesOf(ref).map((shape) => ({ ...shape, corners: shape.corners.map(move) })), labels: [] };
+}
+
+// measured are the free stretches either side of something at a line, so far into the room.
+const measured = (line, labels, t) => labels.map(({ s, length }) => ({ at: at(line, s, t), out: line.normal, text: String(mm(length)) }));
+
+export class Hands {
+  // app is the page (app.js): its session, its edits, what is selected, the views.
+  constructor(app) { this.app = app; }
+
+  get lay() { return this.app.session.layout; }
+
+  // begin starts what a press (e) does by hand (go) and says whether it is taken: one at a time, and on the plan as
+  // the page shows it. With a change not answered yet (a drop shown where the plan does not have it yet) it waits for
+  // the answer, then goes when wait (a promise of why not: Session.run, settled) says it may; let go meanwhile it is a
+  // click (follow, over), and nothing once Escape is pressed or what it is about is gone.
+  begin(e, wait, go) {
+    if (this.following) return false;
+    this.following = true;
+    if (!this.app.session.unanswered) {
+      go();
+      return true;
+    }
+    let ended = null;
+    const own = (ev) => { if (!ended && (ev.pointerId === e.pointerId || ev.key === "Escape")) ended = ev; };
+    const types = ["pointerup", "pointercancel", "keydown"];
+    for (const type of types) window.addEventListener(type, own);
+    wait().then((why) => {
+      for (const type of types) window.removeEventListener(type, own);
+      if (why) return void (this.following = false);
+      this.over = ended;
+      go();
+    });
+    return true;
+  }
+
+  // press follows a press on a thing of the plan in a view and says whether it takes it: not where nothing is moved
+  // (app.js, still), nor while something else is followed (begin). The thing is taken where the plan has it once
+  // what is asked is answered (its reference followed, Session.run), by the point it was pressed at.
+  press(e, view, ref, point) {
+    if (this.app.still(view)) return false;
+    const width = ref.type === "width"; // the grip of a unit's width goes where its unit goes
+    const wait = () => this.app.session.run({ refs: [width ? { ...ref, type: "module" } : ref], change: (spec, lay, now) => { ref = width ? { ...now, type: "width" } : now; } });
+    return this.begin(e, wait, () => {
+      if (ref.type === "module") this.unit(e, view, ref, point);
+      else if (ref.type === "width") this.width(e, view, ref, point);
+      else if (ref.type === "opening") this.opening(e, view, ref, point);
+      else this.piece(e, view, ref, point);
+    });
+  }
+
+  // follow follows a press that begin took to its end, the plan kept as it is meanwhile (Session.hold): click when it
+  // was no drag, start once it is one, then move; drop asks for the change and is given nothing to wait for, clear
+  // takes back what was shown. A press that ended while it waited (over) is a click when it was no drag, else nothing.
+  follow(e, { click, start, move, drop, clear }) {
+    const { over } = this;
+    this.over = null;
+    if (over) {
+      this.following = false;
+      return over.type === "pointerup" && !dragged(e, over) ? click() : clear();
+    }
+    const release = this.app.session.hold();
+    let moving = false;
+    const ended = (act) => { try { act(); } finally { this.following = false; release(); } };
+    track(e, {
+      move: (ev) => {
+        if (!moving) { moving = true; start?.(); }
+        move(ev);
+      },
+      end: (ev, moved) => ended(() => (moved ? drop(ev) : click())),
+      cancel: () => ended(clear),
+    });
+  }
+
+  // land ends a drag over a view: what is put down stays where it was shown until the change (put) is answered,
+  // through the plans and models that come meanwhile (the view's kept), or goes back with a word why.
+  async land(view, placed, put) {
+    if (this.app.still(view)) {
+      view.clearPreview();
+      return this.app.refuse(view);
+    }
+    if (!placed?.ok) {
+      view.clearPreview();
+      if (placed) this.app.toast(placed.why || NO_ROOM);
+      return;
+    }
+    const kept = view.kept.add(view.shown?.moves || []);
+    view.preview(null);
+    await this.app.tell(put());
+    view.kept.delete(kept);
+    view.preview(view.shown);
+  }
+
+  // ---- Units ---------------------------------------------------------------------------------------------------
+
+  unit(e, view, ref, point) {
+    const { lay } = this, module = lay.moduleAt(ref), line = lay.lineOf(ref.run), own = lay.placedAt(ref), { s, t } = local(line, point);
+    // Held at the point taken, whose height, depth and place along it the moves are read by (aim).
+    const drag = { module, from: ref, grab: s - own.s0, behind: own.unit.front - t, height: point.z ?? 0, line: lay.alone(ref.run) ? null : line };
+    let placed = null;
+    this.follow(e, {
+      click: () => this.app.select(ref),
+      start: () => this.app.select(ref),
+      move: (ev) => { placed = this.aim(view, lay, drag, ev) || placed; },
+      drop: () => this.land(view, placed, () => this.app.edits.drop(placed, ref)),
+      clear: () => view.clearPreview(),
+    });
+  }
+
+  // aim is where a unit goes for the pointer over a view, shown there, the pointer read where the unit is held (drag:
+  // height, behind its front, grab along it). One reading, at the height it is held at, says where it goes: far over
+  // the open floor it stands free, read there; else to a line. On the plan that is the line nearest the pointer. In
+  // 3D, where a pointer moving across the screen also moves towards the camera or away from it, it slides along the
+  // line it is on (drag.line), or another when the pointer is over that one's units, the pointer read on that line's
+  // plane (View.linePoint) from the very move that takes it, as far behind the front the unit has there as it is
+  // held behind its own. Where that height cannot be read (the pointer's ray points away from it or runs along it, or
+  // meets it far past the room: View.onPlane) it keeps to its line.
+  aim(view, lay, drag, ev) {
+    const unit = lay.unit(drag.module), { clientX: x, clientY: y } = ev, over = view.planPoint(x, y, drag.height);
+    const other = over && lay.target(over, unit, drag.from);
+    let point = over, line = over ? other?.line ?? null : drag.line;
+    if (!view.flat && line) {
+      const gone = other && drag.line && other.away === 0 && other.line.key !== drag.line.key && lay.reached(drag.line, over, unit).away > 0;
+      if (drag.line && !gone) line = drag.line;
+      point = view.linePoint(x, y, line, lay.unitOn(drag.module, line.wall < 0).front - drag.behind, drag.height);
+    }
+    if (!point) return null;
+    const placed = lay.drag({ ...drag, point, line, free: !line, metresPerPixel: view.metresPerPixel(point, drag.height), fine: ev.altKey });
+    drag.line = placed.line.wall < 0 && placed.line.run == null ? null : placed.line;
+    view.preview(this.placedPreview(lay, placed, drag.from));
+    return placed;
+  }
+
+  // placedPreview is what a view draws of a placement (Layout.place and its like): the unit at its new place, what
+  // steps aside for it, the free stretches either side.
+  placedPreview(lay, { line, at: s, unit, ok, moves, labels }, from) {
+    const moved = (ref, l, s0, { gap }) => ({ ref: { type: "module", run: ref.run, index: ref.index }, from: lay.frameAt({ ...ref, type: "module" }), to: lay.frameOn(l, s0, gap) });
+    return {
+      ok, ghost: !from, shapes: lay.unitShapes(line, s, unit), labels: measured(line, labels, unit.front),
+      labelZ: unit.floor ? Math.min(unit.z1, lay.worktop) + LABEL_OVER : unit.z0 - LABEL_OVER,
+      moves: [...moves.map((m) => moved(m, m.line, m.at, m.unit)), ...(from ? [moved(from, line, s, unit)] : [])],
+    };
+  }
+
+  // width follows the grip at a unit's end by the point it was taken at: the nearest width it comes in, with Alt any on
+  // the fine grid, the others stepping aside.
+  width(e, view, { run, index }, point) {
+    const { lay } = this, ref = { type: "module", run, index }, module = lay.moduleAt(ref), line = lay.lineOf(run), own = lay.placedAt(ref);
+    const grab = local(line, point).s - own.s1;
+    let placed = null;
+    this.follow(e, {
+      click: () => {},
+      move: (ev) => {
+        const width = lay.widthAt(module, local(line, view.planPoint(ev.clientX, ev.clientY, 0)).s - grab - own.s0, ev.altKey);
+        placed = lay.change(ref, { ...module, width });
+        const preview = this.placedPreview(lay, placed, ref);
+        view.preview({ ...preview, moves: preview.moves.slice(0, -1), labels: measured(line, [{ s: placed.at + width / 2, length: width }], placed.unit.front) });
+      },
+      drop: () => this.land(view, placed, () => { const { width } = placed; return this.app.edits.unit(ref, (m) => ({ ...m, width })); }),
+      clear: () => view.clearPreview(),
+    });
+  }
+
+  // ---- What stands on the floor on its own, and what stands in the walls -----------------------------------------
+
+  // piece follows a press on a table (its chairs go with it), a bench, a chair or an island's handle, by the point it
+  // was taken at, in cells of the room's grid (Alt: the fine one). A chair beside its table turns to face it.
+  piece(e, view, ref, point) {
+    const { lay } = this, height = point.z ?? 0, start = view.planPoint(e.clientX, e.clientY, height), own = lay.frameAt(ref);
+    const pick = () => { if (ref.type !== "run") this.app.select(ref); };
+    let delta = null, ok = true;
+    this.follow(e, {
+      click: pick,
+      start: pick,
+      move: (ev) => {
+        const now = view.planPoint(ev.clientX, ev.clientY, height);
+        if (!now || !start) return;
+        delta = lay.stepped(start, now, ev.altKey);
+        const still = !delta.x && !delta.y;
+        ok = still || fits(lay, ref, delta);
+        const to = !still && ref.type === "chair" ? lay.seatFrame(ref.item, lay.chairMove(ref.item, ref.chair, delta).seat) : { ...own, x: own.x + delta.x, y: own.y + delta.y };
+        view.preview(carriedPreview(lay, ref, to, ok));
+      },
+      drop: () => (delta?.x || delta?.y ? this.land(view, { ok }, () => this.app.edits.shift(ref, delta)) : view.clearPreview()),
+      clear: () => view.clearPreview(),
+    });
+  }
+
+  // opening follows a press on a door, an arch, a window, a radiator or the riser: it slides along its wall, the
+  // pointer read where it was taken (View.linePoint).
+  opening(e, view, ref, point) {
+    const { lay } = this, opening = lay.spec.room.openings[ref.index], line = lay.walls[opening.wall], { s, t } = local(line, point);
+    const read = (ev) => view.linePoint(ev.clientX, ev.clientY, line, t, point.z ?? 0), grab = s - opening.offset;
+    let offset = opening.offset;
+    this.follow(e, {
+      click: () => this.app.select(ref),
+      start: () => this.app.select(ref),
+      move: (ev) => {
+        const over = read(ev);
+        if (!over) return;
+        const slid = lay.slideOpening(ref.index, local(line, over).s - grab, view.metresPerPixel(over, point.z ?? 0), ev.altKey);
+        offset = slid.at;
+        const preview = carriedPreview(lay, ref, lay.frameOn(line, offset), true), [{ z0, z1 }] = preview.shapes;
+        view.preview({ ...preview, labels: measured(line, slid.labels, 0), labelZ: (z0 + z1) / 2 });
+      },
+      drop: () => this.land(view, { ok: true }, () => this.app.edits.opening(ref, (o) => { o.offset = offset; })),
+      clear: () => view.clearPreview(),
+    });
+  }
+
+  // ---- The tray ------------------------------------------------------------------------------------------------
+
+  // take follows something new from the tray: what is {name, module} for a unit, {name, kind, model, table} for
+  // furniture (edits.js, furnish), {name, chair: true} for a chair. Dropped on a wall or the floor in 3D or on the
+  // plan it goes there; a click (add) puts it where there is room. Like a press on a thing, one at a time, on the
+  // plan as the page shows it (begin).
+  take(e, what, add) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    document.activeElement?.blur(); // a size being typed is taken first
+    this.begin(e, () => this.app.session.settled(), () => {
+      const { lay } = this, chip = el("div", { className: "drag-chip", textContent: what.name }), offer = this.offer(lay, what);
+      let view = null, placed = null;
+      const leave = (next = null) => {
+        if (view !== next) { view?.clearPreview(); offer.drag.line = null; placed = null; }
+        view = next;
+      };
+      this.follow(e, {
+        click: add,
+        start: () => document.body.append(chip),
+        move: (ev) => {
+          Object.assign(chip.style, { left: `${ev.clientX}px`, top: `${ev.clientY}px` });
+          leave(this.app.viewAt(ev.clientX, ev.clientY));
+          const open = view && !this.app.still(view);
+          chip.classList.toggle("over", !!open);
+          if (view?.flat && what.module) this.app.setLevel(lay.levelOf(what.module));
+          if (open) placed = offer.aim(view, ev) || placed;
+        },
+        drop: () => { chip.remove(); if (view) this.land(view, placed, () => offer.put(placed)); },
+        clear: () => { chip.remove(); leave(); },
+      });
+    });
+  }
+
+  // offer is how something from the tray is put down: aim is where it goes for the pointer over a view, shown there,
+  // put asks for it.
+  offer(lay, { module, chair, ...what }) {
+    const { edits } = this.app;
+    if (module) {
+      const { width, front, z0, z1 } = lay.unit(module), drag = { module, from: null, grab: width / 2, behind: front / 2, height: (z0 + z1) / 2, line: null };
+      return { drag, aim: (view, ev) => this.aim(view, lay, drag, ev), put: (placed) => edits.drop(placed, null) };
+    }
+    // Furniture is put down by the pieces it is of, all of them.
+    const show = (view, placed, pieces) => {
+      view.preview({ ok: placed.ok, ghost: true, moves: [], shapes: pieces.map((p) => lay.pieceShape(p)), labels: [] });
+      return placed;
+    };
+    const floor = (view, ev) => view.planPoint(ev.clientX, ev.clientY, 0);
+    if (chair) {
+      return { drag: {}, put: ({ item, seat }) => edits.addChair(item, seat), aim: (view, ev) => {
+        const point = floor(view, ev);
+        if (!point) return null;
+        const placed = lay.chairAt(point);
+        if (placed) return show(view, placed, placed.pieces);
+        view.preview(null);
+        return { ok: false, why: NO_TABLE };
+      } };
+    }
+    return { drag: {}, put: ({ point, fine }) => edits.addItems(what, point, fine), aim: (view, ev) => {
+      const point = floor(view, ev), all = point && furnish(lay, what, point, ev.altKey);
+      return all && show(view, { ok: stand(all), point, fine: ev.altKey }, all.flatMap((p) => p.pieces));
+    } };
+  }
+}

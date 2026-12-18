@@ -1,67 +1,105 @@
-// The plan as a working surface: modules pressed are the app's to drag (the plan turns the pointer into a
-// point of the floor and shows where a placement puts things), widths dragged to the sizes a module comes
-// in, the table and the openings moved, the sheet panned and zoomed. One level of modules takes the
-// pointer at a time: the floor units, or the wall units above them. The drawing itself is the server's,
+// The plan as a working surface: the sheet panned and zoomed, the pointer turned into a point of the floor, what is
+// being moved shown where it would go. A press on a thing of the plan is the app's (hands.js). One level of units
+// takes the pointer at a time: the floor units, or the wall units above them. The drawing itself is the server's,
 // redrawn after each change.
-import { track } from "./edit.js";
+import { Kept, MAJOR, angleOf, keyOf, middle, partOf, refOf, track, turnOf, turned } from "./edit.js";
+import { MOVE_GLYPH, MOVE_TITLE } from "./glyphs.js";
 
 const NS = "http://www.w3.org/2000/svg";
+const THINGS = "[data-run], [data-chair], [data-item], [data-opening]"; // the groups of a drawing that are things of the plan
+const LABEL_OFF = 0.16; // m a measure stands off what it measures
+const WIDTH_HIT = 20, ISLAND_HIT = 22; // px, how far from their middles a unit's width grip and an island's take the pointer
+const GRIP_RING = 12; // the width grip's ring, on the sheet (mm)
+const RESIZE = ["ew-resize", "nwse-resize", "ns-resize", "nesw-resize"]; // the cursor for a way on the sheet, every 45° round from across
+
+// drawn are the groups of a drawing (the plan, the elevations) that show a thing: an island's are its units'.
+export function drawn(root, ref) {
+  if (!ref) return [];
+  const own = ref.type === "run" ? (of) => partOf(of, ref) : (of) => keyOf(of) === keyOf(ref);
+  return [...root.querySelectorAll(THINGS)].filter((node) => own(refOf(node.dataset)));
+}
+
+// thingAt is the thing of the plan an element of a drawing belongs to, null for none.
+export function thingAt(node) { return refOf(node.closest(THINGS)?.dataset); }
+
+// markDrawn marks the selected thing in a drawing.
+export function markDrawn(root, ref) {
+  for (const node of root.querySelectorAll(".selected")) node.classList.remove("selected");
+  for (const node of drawn(root, ref)) node.classList.add("selected");
+}
+
+// clearOf is a point moved along a way (a unit vector) as little as takes it so far from another, away from that.
+function clearOf(point, other, way, far) {
+  const rel = { x: point.x - other.x, y: point.y - other.y }, along = rel.x * way.x + rel.y * way.y, across = rel.x * way.y - rel.y * way.x;
+  if (Math.hypot(rel.x, rel.y) >= far) return point;
+  const by = Math.sign(along || 1) * Math.sqrt(far * far - across * across) - along;
+  return { x: point.x + way.x * by, y: point.y + way.y * by };
+}
+
+function shape(tag, className, attributes) {
+  const node = document.createElementNS(NS, tag);
+  node.setAttribute("class", className);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  return node;
+}
 
 export class PlanView {
-  constructor(wrap, callbacks) {
-    this.wrap = wrap;
-    this.on = callbacks;
-    this.selection = null;
-    this.view = null;
-    this.level = "floor";
+  // onPress(e, ref, point) is told of a press on a thing of the plan, {type: "width"} for the grip of a unit's width,
+  // onCheck(i) of one on the mark of an issue, onClear of a click on the bare sheet. grips(ref, level) are the handles
+  // the thing selected has on the level shown: {width: a point, edge: the way along the unit's end, island: a point},
+  // none of them when it has none.
+  constructor(wrap, { onPress, onCheck, onClear, grips }) {
+    Object.assign(this, { wrap, onPress, onCheck, onClear, grips, flat: true, selected: null, shown: null, view: null, level: "floor" });
+    this.kept = new Kept(); // what drops not answered yet move (Hands.land)
     wrap.classList.add("level-floor");
+    new ResizeObserver(() => this.rescaled()).observe(wrap);
     wrap.addEventListener("wheel", (e) => this.zoom(e), { passive: false });
     wrap.addEventListener("pointerdown", (e) => this.press(e));
   }
 
-  // setResult draws a plan the server made; the zoom stays unless the room changed size.
-  setResult(result, catalog) {
-    this.result = result;
-    this.catalog = catalog;
-    const old = this.svg?.getAttribute("viewBox");
-    this.wrap.innerHTML = result.plan;
+  // setResult draws a plan the server made, nothing of it selected. A zoom or a pan stays while the room keeps its
+  // shape and sizes, which the drawing's coordinates follow, whatever else makes the sheet bigger or smaller (a door
+  // opening out moves its wall's measures off); else, or with none, the whole sheet is shown.
+  setResult({ plan, plan_top: top, spec: { room: { shape: form, sizes } } }, { grid }) {
+    Object.assign(this, { top, grid });
+    this.wrap.innerHTML = plan;
     this.svg = this.wrap.querySelector("svg");
     this.svg.removeAttribute("width");
     this.svg.removeAttribute("height");
-    this.sheetBox = this.svg.getAttribute("viewBox");
-    if (this.view && old === this.lastSheet) this.svg.setAttribute("viewBox", this.view);
-    else this.view = this.sheetBox;
-    this.lastSheet = this.sheetBox;
+    const sheet = this.svg.getAttribute("viewBox"), room = JSON.stringify([form, sizes]);
+    if (this.view && this.view !== this.sheet && room === this.room) this.svg.setAttribute("viewBox", this.view);
+    else this.view = sheet;
+    Object.assign(this, { sheet, room });
     this.addGrid();
-    this.overlay = document.createElementNS(NS, "g");
-    this.svg.appendChild(this.overlay);
-    this.svg.classList.toggle("hide-triangle", !this.triangle);
-    this.markSelection();
+    this.overlay = this.svg.appendChild(shape("g", "overlay", {}));
+    this.showTriangle(this.triangle);
+    this.selected = null;
+    this.preview(this.shown);
   }
+
+  // follow gives what drops not answered yet move the references and frames their things have in a new plan (Kept).
+  follow(moved, frameAt) { this.kept.follow(moved, frameAt); }
 
   // addGrid lays the room's grid of cells under the drawing, shown while something is dragged.
   addGrid() {
-    const edit = this.catalog.kitchen.edit;
-    const cell = edit.grid * 1000, major = cell * 10;
-    const top = this.result.plan_top * 1000;
-    const pattern = (id, size, stroke, width, inner) => `<pattern id="${id}" width="${size}" height="${size}" patternUnits="userSpaceOnUse" x="0" y="${top % size}">${inner || ""}<path d="M${size} 0H0V${size}" fill="none" stroke="${stroke}" stroke-width="${width}"/></pattern>`;
-    const defs = document.createElementNS(NS, "defs");
-    defs.innerHTML = pattern("cells", cell, "rgba(181,98,54,0.16)", 2) + pattern("cells-major", major, "rgba(181,98,54,0.32)", 4, `<rect width="${major}" height="${major}" fill="url(#cells)"/>`) +
-      pattern("cells-coarse", major, "rgba(181,98,54,0.32)", 4);
-    const floor = this.svg.querySelector(".floor");
-    const grid = document.createElementNS(NS, "polygon");
-    grid.setAttribute("class", "grid");
-    grid.setAttribute("points", floor.getAttribute("points"));
-    grid.setAttribute("fill", "url(#cells-major)");
+    const cell = this.grid * 1000, major = cell * MAJOR, top = this.top * 1000;
+    const pattern = (id, size, opacity, width, inner = "") => `<pattern id="${id}" width="${size}" height="${size}" patternUnits="userSpaceOnUse" x="0" y="${top % size}">${inner}<path d="M${size} 0H0V${size}" fill="none" style="stroke:var(--copper)" stroke-opacity="${opacity}" stroke-width="${width}"/></pattern>`;
+    const defs = document.createElementNS(NS, "defs"), floor = this.svg.querySelector(".floor");
+    defs.innerHTML = pattern("cells", cell, 0.16, 2) + pattern("cells-major", major, 0.32, 4, `<rect width="${major}" height="${major}" fill="url(#cells)"/>`) +
+      pattern("cells-coarse", major, 0.32, 4);
     this.svg.prepend(defs);
-    floor.after(grid);
+    floor.after(shape("polygon", "grid", { points: floor.getAttribute("points"), fill: "url(#cells-major)" }));
   }
 
   fit() {
     if (!this.svg) return;
-    this.view = this.sheetBox;
-    this.svg.setAttribute("viewBox", this.view);
-    this.markSelection();
+    this.look(this.sheet);
+    this.mark();
+  }
+
+  look(view) {
+    this.view = view;
+    this.svg.setAttribute("viewBox", view);
   }
 
   showTriangle(on) {
@@ -74,312 +112,148 @@ export class PlanView {
     this.level = level;
     this.wrap.classList.toggle("level-floor", level === "floor");
     this.wrap.classList.toggle("level-wall", level === "wall");
-    this.markSelection();
+    this.mark();
   }
 
-  setSelection(selection) {
-    this.selection = selection;
-    this.markSelection();
+  select(ref) {
+    this.selected = ref;
+    this.mark();
   }
 
-  // markSelection highlights the selected module, item or opening, and gives a module its width grip.
-  markSelection() {
+  // mark highlights what is selected and gives it its handles, sized in pixels: only on a plan on screen.
+  mark() {
     if (!this.svg) return;
-    for (const el of this.svg.querySelectorAll(".selected")) el.classList.remove("selected");
+    markDrawn(this.svg, this.selected);
     this.overlay.replaceChildren();
-    const s = this.selection;
-    if (!s) return;
-    if (s.type === "module") {
-      const group = this.svg.querySelector(`.module-group[data-run="${s.run}"][data-index="${s.index}"]`);
-      group?.classList.add("selected");
-      const placed = this.placed(s.run, s.index);
-      // The grips are sized in pixels: only on a plan on screen.
-      const onScreen = this.svg.getBoundingClientRect().width > 0;
-      if (placed && group?.dataset.level === this.level && !this.kind(placed.module.kind)?.filler && onScreen) this.grip(placed);
-      const island = onScreen && this.on.island(s.run);
-      if (island) this.islandGrip(s.run, island);
-    } else if (s.type === "item") {
-      this.svg.querySelector(`.item[data-item="${s.item}"]`)?.classList.add("selected");
-    } else if (s.type === "chair") {
-      this.svg.querySelector(`.item[data-item="${s.item}"] .chair-group[data-chair="${s.chair}"]`)?.classList.add("selected");
-    } else if (s.type === "opening") {
-      this.svg.querySelector(`.opening[data-opening="${s.index}"]`)?.classList.add("selected");
+    if (!this.selected || !this.svg.getBoundingClientRect().width) return;
+    const { width, edge, island } = this.grips(this.selected, this.level), middle = island && this.paper(island);
+    if (width) {
+      // Along the unit's end, as far as takes it, drawn or taking the pointer, clear of the island's grip at this zoom.
+      const pp = this.perPixel(), r = Math.max(9 * pp, 40), hit = WIDTH_HIT * pp, own = this.paper(width);
+      const { x, y } = middle ? clearOf(own, middle, { x: edge.x, y: -edge.y }, Math.max(hit, r + GRIP_RING / 2) + ISLAND_HIT * pp) : own;
+      const across = turned(90 - angleOf(edge)) % 180, grip = shape("g", "grip", { "data-grip": "width", style: `cursor: ${RESIZE[Math.round(across / 45) % 4]}` });
+      grip.append(shape("circle", "hit", { cx: x, cy: y, r: hit }), shape("circle", "", { cx: x, cy: y, r, "stroke-width": GRIP_RING }));
+      this.overlay.append(grip);
     }
+    if (island) this.overlay.append(this.islandGrip(middle));
   }
 
-  // Plan geometry, as the analysis has it.
-  placed(run, index) {
-    const a = this.result.analysis;
-    return [...a.placed, ...(a.uppers || [])].find((p) => p.run === run && p.index === index);
+  // islandGrip is the handle that moves a whole island: a disc of 32 px with four arrows at its middle.
+  islandGrip({ x, y }) {
+    const group = shape("g", "island-grip", { "data-grip": "run", transform: `translate(${x} ${y}) scale(${this.perPixel()})` });
+    group.innerHTML = `<title>${MOVE_TITLE}</title><circle class="hit" r="${ISLAND_HIT}"/><circle class="disc" r="16"/><g transform="translate(-10 -10)">${MOVE_GLYPH}</g>`;
+    return group;
   }
-  line(run) { return this.result.analysis.lines[run]; }
-  kind(id) { return this.catalog.modules.find((m) => m.id === id); }
-  at(line, s, t) { return { x: line.origin.x + line.dir.x * s + line.normal.x * t, y: line.origin.y + line.dir.y * s + line.normal.y * t }; }
-  sheet(p) { return { x: p.x * 1000, y: (this.result.plan_top - p.y) * 1000 }; }
 
-  // planPoint is where on the plan (metres) a pointer is.
+  // ---- Between the screen, the sheet and the room --------------------------------------------------------------
+
+  // paper is a point of the room on the sheet, perPixel how much of the sheet a pixel covers.
+  paper({ x, y }) { return { x: x * 1000, y: (this.top - y) * 1000 }; }
+  perPixel() {
+    const box = this.svg.viewBox.baseVal, rect = this.svg.getBoundingClientRect();
+    return 1 / Math.min(rect.width / box.width, rect.height / box.height);
+  }
+
+  metresPerPixel() { return this.perPixel() / 1000; }
+
+  // planPoint is where on the plan a pointer is, at any height, and linePoint the same for what slides along a line:
+  // seen from above, there is no other way to read it here.
   planPoint(clientX, clientY) {
-    if (!this.svg) return null;
-    const point = this.svg.createSVGPoint();
-    point.x = clientX;
-    point.y = clientY;
-    const local = point.matrixTransform(this.svg.getScreenCTM().inverse());
-    return { x: local.x / 1000, y: this.result.plan_top - local.y / 1000 };
+    const { x, y } = this.paperPoint(clientX, clientY);
+    return { x: x / 1000, y: this.top - y / 1000 };
   }
+  linePoint(clientX, clientY) { return this.planPoint(clientX, clientY); }
+  paperPoint(clientX, clientY) { return new DOMPoint(clientX, clientY).matrixTransform(this.svg.getScreenCTM().inverse()); }
 
-  metresPerPixel() { return 1 / this.pxPerMetre(); }
+  // ---- What is being moved --------------------------------------------------------------------------------------
 
-  pxPerMetre() {
-    const box = this.svg.viewBox.baseVal;
-    const rect = this.svg.getBoundingClientRect();
-    return Math.min(rect.width / box.width, rect.height / box.height) * 1000;
-  }
-
-  polygon(line, s0, s1, t0, t1, className) {
-    const corners = [this.at(line, s0, t0), this.at(line, s1, t0), this.at(line, s1, t1), this.at(line, s0, t1)].map((p) => this.sheet(p));
-    const shape = document.createElementNS(NS, "polygon");
-    shape.setAttribute("class", className);
-    shape.setAttribute("points", corners.map((p) => `${p.x},${p.y}`).join(" "));
-    return shape;
-  }
-
-  text(point, content, className) {
-    const at = this.sheet(point);
-    const node = document.createElementNS(NS, "text");
-    node.setAttribute("class", className);
-    node.setAttribute("x", at.x);
-    node.setAttribute("y", at.y);
-    node.textContent = content;
-    return node;
-  }
-
-  grip(placed) {
-    const line = this.line(placed.run);
-    const centre = this.sheet(this.at(line, placed.s1, placed.depth * 0.5));
-    const circle = document.createElementNS(NS, "circle");
-    circle.setAttribute("class", "grip");
-    circle.setAttribute("cx", centre.x);
-    circle.setAttribute("cy", centre.y);
-    circle.setAttribute("r", Math.max(9 / this.pxPerMetre() * 1000, 40));
-    circle.dataset.grip = "1";
-    this.overlay.appendChild(circle);
-  }
-
-  // islandGrip is the handle that moves a whole island: a disc with four arrows at its middle.
-  islandGrip(run, centre) {
-    const at = this.sheet(centre);
-    const r = 16 / this.pxPerMetre() * 1000, a = r * 0.55, h = r * 0.22;
-    const group = document.createElementNS(NS, "g");
-    group.setAttribute("class", "island-grip");
-    group.dataset.islandGrip = String(run);
-    group.innerHTML = `<title>Drag to move the island</title><circle cx="${at.x}" cy="${at.y}" r="${r}"/>` +
-      `<path d="M${at.x - a} ${at.y}H${at.x + a}M${at.x} ${at.y - a}V${at.y + a}M${at.x - a + h} ${at.y - h}L${at.x - a} ${at.y}L${at.x - a + h} ${at.y + h}M${at.x + a - h} ${at.y - h}L${at.x + a} ${at.y}L${at.x + a - h} ${at.y + h}M${at.x - h} ${at.y - a + h}L${at.x} ${at.y - a}L${at.x + h} ${at.y - a + h}M${at.x - h} ${at.y + a - h}L${at.x} ${at.y + a}L${at.x + h} ${at.y + a - h}"/>`;
-    this.overlay.appendChild(group);
-  }
-
-  // shiftRun shows a whole island moved by delta on the floor (null: back where it stands), chili when it
-  // would not fit there.
-  shiftRun(run, delta, ok = true) {
-    if (!this.svg) return;
-    if (delta) this.showGrid();
-    else this.svg.classList.remove("show-grid");
-    for (const el of this.svg.querySelectorAll(`.module-group[data-run="${run}"], .island-grip`)) {
-      if (delta) el.setAttribute("transform", `translate(${delta.x * 1000} ${-delta.y * 1000})`);
-      else el.removeAttribute("transform");
-      el.classList.toggle("refused", !!delta && !ok);
-    }
-  }
-
-  // preview draws a placement: an outline where the module lands (chili when it does not fit), the
-  // modules it moves where they would go, the free stretches either side, the grid; null for none.
+  // preview shows something being moved or put down, as the 3D view does (viewer.js, preview): what it moves where it
+  // would stand, the outline of what is moved itself, the measures beside it, the grid; null to show nothing. What
+  // drops not answered yet move is shown moved either way (Hands.land).
   preview(p) {
-    this.clearPreview();
-    if (!p) return;
-    this.showGrid();
-    for (const move of p.moves) {
-      this.svg.querySelector(`.module-group[data-run="${move.run}"][data-index="${move.index}"]`)?.classList.add("dragging");
-      if (move.self) continue;
-      this.overlay.appendChild(this.polygon(move.to, move.to.s, move.to.s + move.width, 0, move.depth, "ghost pushed"));
-    }
-    this.overlay.appendChild(this.polygon(p.line, p.at, p.at + p.width, 0, p.depth, p.ok ? "ghost" : "ghost refused"));
-    for (const label of p.labels) {
-      this.overlay.appendChild(this.text(this.at(p.line, label.s, p.depth + 0.16), Math.round(label.length * 1000), "measure-label"));
-    }
-  }
-
-  // showGrid shows the room's grid; cells under 6 pixels would be a smear to paint, so then only every
-  // tenth line.
-  showGrid() {
-    const fine = this.catalog.kitchen.edit.grid * this.pxPerMetre() >= 6;
-    this.svg.querySelector(".grid")?.setAttribute("fill", fine ? "url(#cells-major)" : "url(#cells-coarse)");
-    this.svg.classList.add("show-grid");
-  }
-
-  clearPreview() {
+    this.shown = p;
     if (!this.svg) return;
-    this.svg.classList.remove("show-grid");
-    for (const el of this.svg.querySelectorAll(".dragging")) el.classList.remove("dragging");
-    for (const el of this.overlay.querySelectorAll(".ghost, .measure-label")) el.remove();
+    for (const node of this.svg.querySelectorAll(".moved")) { node.classList.remove("moved", "refused"); node.removeAttribute("transform"); }
+    for (const node of this.overlay.querySelectorAll(".ghost, .measure-label")) node.remove();
+    this.svg.classList.toggle("show-grid", !!p);
+    this.overlay.classList.toggle("busy", !!p);
+    const move = ({ ref, from, to }, refused) => {
+      const a = this.paper(from), b = this.paper(to);
+      for (const node of drawn(this.svg, ref)) {
+        node.setAttribute("transform", `translate(${b.x} ${b.y}) rotate(${-turnOf(from, to)}) translate(${-a.x} ${-a.y})`);
+        node.classList.add("moved");
+        node.classList.toggle("refused", refused);
+      }
+    };
+    for (const kept of this.kept.moves) move(kept, false);
+    if (!p) return;
+    // Cells under 6 pixels would be a smear to paint, so then only the darker lines.
+    this.svg.querySelector(".grid").setAttribute("fill", this.grid * 1000 / this.perPixel() >= 6 ? "url(#cells-major)" : "url(#cells-coarse)");
+    for (const moved of p.moves) move(moved, !p.ok);
+    for (const { corners, oval } of p.shapes) this.overlay.append(this.outline(corners, oval, p.ok ? "ghost" : "ghost refused"));
+    for (const { at, out, text } of p.labels) {
+      const { x, y } = this.paper({ x: at.x + out.x * LABEL_OFF, y: at.y + out.y * LABEL_OFF }), node = shape("text", "measure-label", { x, y });
+      node.textContent = text;
+      this.overlay.append(node);
+    }
   }
 
-  // settle keeps a preview whose placement is being applied until the new plan is drawn.
-  settle() {}
+  // outline is the box of something on the floor given by its corners, with oval the ellipse in it.
+  outline(corners, oval, className) {
+    const points = corners.map((p) => this.paper(p)), [a, b, , d] = points;
+    if (!oval) return shape("polygon", className, { points: points.map(({ x, y }) => `${x},${y}`).join(" ") });
+    const { x, y } = middle(points), angle = angleOf({ x: b.x - a.x, y: b.y - a.y });
+    return shape("ellipse", className, { cx: x, cy: y, rx: Math.hypot(b.x - a.x, b.y - a.y) / 2, ry: Math.hypot(d.x - a.x, d.y - a.y) / 2, transform: `rotate(${angle} ${x} ${y})` });
+  }
+
+  clearPreview() { this.preview(null); }
+
+
+  // ---- The pointer ---------------------------------------------------------------------------------------------
 
   zoom(e) {
     if (!this.svg) return;
     e.preventDefault();
-    const box = this.svg.viewBox.baseVal;
-    const factor = Math.exp(e.deltaY * 0.0015);
-    const point = this.svg.createSVGPoint();
-    point.x = e.clientX;
-    point.y = e.clientY;
-    const at = point.matrixTransform(this.svg.getScreenCTM().inverse());
-    const w = box.width * factor, h = box.height * factor;
-    this.view = `${at.x - (at.x - box.x) * factor} ${at.y - (at.y - box.y) * factor} ${w} ${h}`;
-    this.svg.setAttribute("viewBox", this.view);
-    this.markSelection();
+    const box = this.svg.viewBox.baseVal, factor = Math.exp(e.deltaY * 0.0015), at = this.paperPoint(e.clientX, e.clientY);
+    this.look(`${at.x - (at.x - box.x) * factor} ${at.y - (at.y - box.y) * factor} ${box.width * factor} ${box.height * factor}`);
+    this.rescaled();
+  }
+
+  // rescaled draws again what is sized in pixels when a pixel covers another part of the sheet: the handles, and what
+  // is being moved with them.
+  rescaled() {
+    this.mark();
+    if (this.shown) this.preview(this.shown);
   }
 
   press(e) {
     if (!this.svg || e.button !== 0) return;
     this.wrap.focus({ preventScroll: true });
-    const el = e.target;
-    const start = { x: e.clientX, y: e.clientY, point: this.planPoint(e.clientX, e.clientY) };
-    const group = el.closest(".module-group"), item = el.closest(".item"), chair = el.closest(".chair-group"), opening = el.closest(".opening[data-opening]"), check = el.closest(".issue");
-    const islandGrip = el.closest("[data-island-grip]");
-    if (islandGrip) return this.on.moveIsland(e, Number(islandGrip.dataset.islandGrip), this);
-    if (el.dataset.grip) return this.dragWidth(start);
-    if (check) return this.on.check(Number(check.dataset.check));
-    if (group && group.dataset.level === this.level) return this.on.press(e, { run: Number(group.dataset.run), index: Number(group.dataset.index) }, start.point);
-    if (chair && item) return this.dragChair(start, Number(item.dataset.item), Number(chair.dataset.chair), chair);
-    if (item) return this.dragItem(start, Number(item.dataset.item), item);
-    if (opening) return this.dragOpening(start, Number(opening.dataset.opening), opening);
-    return this.pan(start);
+    const point = this.planPoint(e.clientX, e.clientY), grip = e.target.closest("[data-grip]"), check = e.target.closest("[data-check]");
+    if (grip) {
+      const { run, index } = this.selected;
+      return this.onPress(e, grip.dataset.grip === "run" ? { type: "run", run } : { type: "width", run, index }, point);
+    }
+    if (check) return this.onCheck(Number(check.dataset.check));
+    const ref = thingAt(e.target);
+    if (ref) return this.onPress(e, ref, point);
+    return this.pan(e);
   }
 
-  pan(start) {
-    const box = this.svg.viewBox.baseVal;
-    const origin = { x: box.x, y: box.y };
-    const scale = 1000 / this.pxPerMetre();
-    track(start, {
+  pan(e) {
+    const { x, y, width, height } = this.svg.viewBox.baseVal, scale = this.perPixel();
+    const rest = () => this.wrap.classList.remove("panning");
+    track(e, {
       move: (ev) => {
         this.wrap.classList.add("panning");
-        this.view = `${origin.x - (ev.clientX - start.x) * scale} ${origin.y - (ev.clientY - start.y) * scale} ${box.width} ${box.height}`;
-        this.svg.setAttribute("viewBox", this.view);
+        this.look(`${x - (ev.clientX - e.clientX) * scale} ${y - (ev.clientY - e.clientY) * scale} ${width} ${height}`);
       },
       end: (_, moved) => {
-        this.wrap.classList.remove("panning");
-        if (!moved) this.on.select(null);
-        else this.markSelection();
+        rest();
+        if (moved) this.mark();
+        else this.onClear();
       },
-      cancel: () => this.wrap.classList.remove("panning"),
-    });
-  }
-
-  dragWidth(start) {
-    const s = this.selection;
-    const placed = this.placed(s.run, s.index);
-    const kind = this.kind(placed.module.kind);
-    const widths = this.on.widths(kind) || [placed.s1 - placed.s0];
-    const line = this.line(s.run);
-    let width = placed.s1 - placed.s0;
-    const label = this.text({ x: 0, y: 0 }, "", "grip-label");
-    let outline = null;
-    track(start, {
-      move: (ev) => {
-        const point = this.planPoint(ev.clientX, ev.clientY);
-        const rel = { x: point.x - line.origin.x, y: point.y - line.origin.y };
-        const want = rel.x * line.dir.x + rel.y * line.dir.y - placed.s0;
-        width = widths.reduce((a, b) => (Math.abs(b - want) < Math.abs(a - want) ? b : a));
-        outline?.remove();
-        outline = this.polygon(line, placed.s0, placed.s0 + width, 0, placed.depth, "ghost");
-        const at = this.sheet(this.at(line, placed.s0 + width / 2, placed.depth + 0.22));
-        label.setAttribute("x", at.x);
-        label.setAttribute("y", at.y);
-        label.textContent = Math.round(width * 1000);
-        this.overlay.append(outline, label);
-      },
-      end: (_, moved) => {
-        outline?.remove();
-        label.remove();
-        if (moved && Math.abs(width - (placed.s1 - placed.s0)) > 1e-6) this.on.resize(s, width);
-      },
-      cancel: () => { outline?.remove(); label.remove(); },
-    });
-  }
-
-  dragItem(start, item, group) {
-    const spec = this.result.spec.items[item];
-    const cell = this.catalog.kitchen.edit.grid;
-    let delta = { x: 0, y: 0 }, dragging = false;
-    track(start, {
-      move: (ev) => {
-        const point = this.planPoint(ev.clientX, ev.clientY);
-        const step = ev.altKey ? this.catalog.kitchen.edit.fine : cell;
-        if (!dragging) { dragging = true; this.on.select({ type: "item", item }); }
-        delta = { x: Math.round((point.x - start.point.x) / step) * step, y: Math.round((point.y - start.point.y) / step) * step };
-        this.showGrid();
-        group.setAttribute("transform", `translate(${delta.x * 1000} ${-delta.y * 1000})`);
-        group.classList.toggle("refused", !this.on.tableFits(item, delta));
-      },
-      end: (_, moved) => {
-        this.svg.classList.remove("show-grid");
-        group.classList.remove("refused");
-        if (!moved) return this.on.select({ type: "item", item });
-        if ((delta.x || delta.y) && this.on.tableFits(item, delta)) return this.on.moveItem(item, { x: spec.x + delta.x, y: spec.y + delta.y });
-        group.removeAttribute("transform");
-        if (delta.x || delta.y) this.on.refused("table");
-      },
-      cancel: () => { this.svg.classList.remove("show-grid"); group.classList.remove("refused"); group.removeAttribute("transform"); },
-    });
-  }
-
-  // dragChair moves one chair of a table over the floor in cells of the room's grid (Alt: the fine grid).
-  dragChair(start, item, chair, group) {
-    const cell = this.catalog.kitchen.edit.grid;
-    let delta = { x: 0, y: 0 }, placed = null;
-    track(start, {
-      move: (ev) => {
-        const point = this.planPoint(ev.clientX, ev.clientY);
-        const step = ev.altKey ? this.catalog.kitchen.edit.fine : cell;
-        if (!placed) this.on.select({ type: "chair", item, chair });
-        delta = { x: Math.round((point.x - start.point.x) / step) * step, y: Math.round((point.y - start.point.y) / step) * step };
-        placed = this.on.chairMove(item, chair, delta);
-        this.showGrid();
-        group.setAttribute("transform", `translate(${delta.x * 1000} ${-delta.y * 1000})`);
-        group.classList.toggle("refused", !placed.ok);
-      },
-      end: (_, moved) => {
-        this.svg.classList.remove("show-grid");
-        group.classList.remove("refused");
-        if (!moved) return this.on.select({ type: "chair", item, chair });
-        if ((delta.x || delta.y) && placed?.ok) return this.on.moveChair(item, chair, placed.seat);
-        group.removeAttribute("transform");
-        if (delta.x || delta.y) this.on.refused("chair");
-      },
-      cancel: () => { this.svg.classList.remove("show-grid"); group.classList.remove("refused"); group.removeAttribute("transform"); },
-    });
-  }
-
-  // dragOpening slides a door, a window, a radiator or the riser along its wall by the placing rule.
-  dragOpening(start, index, group) {
-    const opening = this.result.spec.room.openings[index];
-    const dir = this.on.wallLine(opening.wall).dir;
-    let offset = opening.offset;
-    track(start, {
-      move: (ev) => {
-        const point = this.planPoint(ev.clientX, ev.clientY);
-        const along = (point.x - start.point.x) * dir.x + (point.y - start.point.y) * dir.y;
-        offset = this.on.slideOpening(index, opening.offset + along, this.metresPerPixel(), ev.altKey).at;
-        const shift = offset - opening.offset;
-        group.setAttribute("transform", `translate(${dir.x * shift * 1000} ${-dir.y * shift * 1000})`);
-      },
-      end: (_, moved) => {
-        if (!moved) return this.on.select({ type: "opening", index });
-        if (Math.abs(offset - opening.offset) > 1e-6) this.on.moveOpening(index, offset);
-        else group.removeAttribute("transform");
-      },
-      cancel: () => group.removeAttribute("transform"),
+      cancel: rest,
     });
   }
 }

@@ -1,0 +1,537 @@
+package plan
+
+import (
+	"maps"
+	"math"
+	"slices"
+
+	"github.com/Akaiko1/magicrooms/internal/catalog"
+	"github.com/Akaiko1/magicrooms/internal/geom"
+)
+
+// Line is a run's back line: modules stand from it towards Normal, along Dir from Origin.
+type Line struct {
+	Origin geom.Vec2 `json:"origin"`
+	Dir    geom.Vec2 `json:"dir"`
+	Normal geom.Vec2 `json:"normal"`
+	Wall   int       `json:"wall"`
+}
+
+// At is the point at s along the line and t in front of it.
+func (l Line) At(s, t float64) geom.Vec2 { return l.Origin.Add(l.Dir.Scale(s)).Add(l.Normal.Scale(t)) }
+
+// across is the stretch of the line, t in front of it, that a rectangle lies on; false for none.
+func (l Line) across(r geom.Rect, t float64) (geom.Interval, bool) {
+	corners := r.Corners()
+	on := geom.Clip(geom.Clip(corners[:], l.At(0, t), l.Normal), l.At(0, t), l.Normal.Scale(-1))
+	if len(on) == 0 {
+		return geom.Interval{}, false
+	}
+	low, high := geom.Extent(on, l.Dir)
+	start := l.Origin.Dot(l.Dir)
+	return geom.Interval{Lo: low - start, Hi: high - start}, true
+}
+
+// Rect is the floor along a stretch of the line between two distances from it.
+func (l Line) Rect(s0, s1, back, front float64) geom.Rect {
+	return geom.Rect{Origin: l.At(s0, back), Dir: l.Dir, Length: s1 - s0, Depth: front - back}
+}
+
+// Placed is a module where it stands, or a wall module where it hangs, with all its sizes settled: its own
+// where the plan gives them, else those its kind comes with.
+type Placed struct {
+	Run    int            `json:"run"`
+	Index  int            `json:"index"`
+	Kind   catalog.Module `json:"-"`
+	Module Module         `json:"module"`
+	S0     float64        `json:"s0"` // along the run's line
+	S1     float64        `json:"s1"`
+	// From the run's line: where the floor it takes starts (its worktop goes back to the wall, and on an
+	// island past the line over the seats), where its body does, and its front.
+	Back  float64 `json:"back"`
+	Gap   float64 `json:"gap"`
+	Depth float64 `json:"depth"`
+	Z0    float64 `json:"z0"`
+	Z1    float64 `json:"z1"`
+	Line  Line    `json:"-"`
+	Name  string  `json:"name"`
+	slab  Volume  // a base unit's worktop
+}
+
+// place settles a module's sizes on its line, under a ceiling.
+func place(cat *catalog.Catalog, line Line, run, index int, module Module, ceiling float64) Placed {
+	kind, _ := cat.Module(module.Kind)
+	size := kind.Size(module.Model)
+	if module.Depth > 0 {
+		size.Depth = module.Depth
+	}
+	if module.Height > 0 && kind.HeightBy == "" {
+		size.Height = module.Height
+	}
+	p := Placed{Run: run, Index: index, Kind: kind, Module: module, S0: module.At, S1: module.At + module.Width,
+		Back: module.Gap, Gap: module.Gap, Depth: module.Gap + size.Depth, Z0: size.Bottom, Z1: size.Bottom + size.Height, Line: line, Name: kind.Name}
+	switch {
+	case kind.Chimney():
+		p.Z1 = ceiling
+	case kind.Row == catalog.RowBase:
+		p.slab = Volume{cat.Kitchen.Worktop.WallGap, p.Depth, p.Z1 - cat.Kitchen.Worktop.Thickness, p.Z1}
+		if line.Wall == Island {
+			p.slab.Back = -IslandBack(cat)
+		}
+		p.Back = math.Min(p.Gap, p.slab.Back)
+	}
+	return p
+}
+
+// IslandBack is how far an island's worktop reaches behind its back line: the seating overhang.
+func IslandBack(cat *catalog.Catalog) float64 {
+	return cat.Kitchen.Worktop.IslandDepth - cat.Kitchen.Worktop.Depth
+}
+
+// Footprint is the floor the module takes, its worktop's overhang included.
+func (p Placed) Footprint() geom.Rect { return p.Rect(p.Back, p.Depth) }
+
+// Rect is the module's stretch between two distances from its line.
+func (p Placed) Rect(back, front float64) geom.Rect { return p.Line.Rect(p.S0, p.S1, back, front) }
+
+// FrontCentre is the middle of the module's front, where the planning rules measure from.
+func (p Placed) FrontCentre() geom.Vec2 { return p.Line.At((p.S0+p.S1)/2, p.Depth) }
+
+// Holds is the appliance kind the module takes ("" for storage).
+func (p Placed) Holds() string { return p.Kind.Holds }
+
+// Seats says whether one can sit behind the module: an island's worktop reaches over there.
+func (p Placed) Seats() bool { return p.Back < 0 }
+
+// Volume is a part of the room a module takes: from back to front of its line, from bottom to top.
+type Volume struct{ Back, Front, Z0, Z1 float64 }
+
+// Slab is a base unit's worktop: it reaches back to the wall over the space a unit standing off it leaves.
+func (p Placed) Slab() Volume { return p.slab }
+
+// volumes are what a module takes: its body, and a base unit's worktop; a boiler's pipes and flue go to the
+// wall behind it. An open shelf takes the room of a cabinet, for what stands on it.
+func (p Placed) volumes() []Volume {
+	switch {
+	case p.Kind.Row == catalog.RowBase:
+		return []Volume{{p.Gap, p.Depth, p.Z0, p.slab.Z0}, p.slab}
+	case p.Kind.Below+p.Kind.Above > 0:
+		return []Volume{{0, p.Depth, p.Z0 - p.Kind.Below, p.Z1 + p.Kind.Above}}
+	}
+	return []Volume{{p.Gap, p.Depth, p.Z0, p.Z1}}
+}
+
+// body is a part of the room something takes: a convex outline on the floor between two heights.
+type body struct {
+	outline []geom.Vec2
+	z0, z1  float64
+}
+
+func rectBody(r geom.Rect, z0, z1 float64) body {
+	corners := r.Corners()
+	return body{corners[:], z0, z1}
+}
+
+// bodies are a module's volumes where they stand.
+func (p Placed) bodies() []body {
+	var out []body
+	for _, v := range p.volumes() {
+		out = append(out, rectBody(p.Rect(v.Back, v.Front), v.Z0, v.Z1))
+	}
+	return out
+}
+
+// collide says whether two things take the same room somewhere.
+func collide(one, other []body) bool {
+	for _, b := range one {
+		for _, c := range other {
+			if geom.Shares(b.z0, b.z1, c.z0, c.z1) && geom.Overlap(b.outline, c.outline) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// shared is how much of the same stretch two modules of a run take, 0 when they do not.
+func shared(one, other *Placed) float64 {
+	return math.Max(0, math.Min(one.S1, other.S1)-math.Max(one.S0, other.S0)-1e-6)
+}
+
+// hangHood puts a chimney hood where it hangs: over the hobs it covers among the units on the floor, as high as
+// each of them wants, with room for the hood itself under the ceiling. Any other unit stays as it is.
+func hangHood(cat *catalog.Catalog, hood *Placed, floor []Placed) {
+	if !hood.Kind.Chimney() {
+		return
+	}
+	over := 0.0
+	for i := range floor {
+		if hob := &floor[i]; hob.Holds() == "hob" && covers(cat, hood, hob) {
+			over = math.Max(over, hob.Z1+aboveHob(cat, hob))
+		}
+	}
+	if over > 0 {
+		hood.Z0 = math.Min(over, hood.Z1-cat.Kitchen.Hood.Height)
+	}
+}
+
+// aboveHob is how high over a hob a chimney hood hangs.
+func aboveHob(cat *catalog.Catalog, hob *Placed) float64 {
+	if Model(cat, hob.Module).Fuel == "gas" {
+		return cat.Kitchen.Hood.AboveGas
+	}
+	return cat.Kitchen.Hood.AboveElectric
+}
+
+// covers says whether a hood hangs over a hob: over its top, along half the narrower of the two or more.
+func covers(cat *catalog.Catalog, hood, hob *Placed) bool {
+	over, top := hood.Footprint().Corners(), Cooktop(cat, *hob)
+	corners := top.Corners()
+	common := geom.Common(over[:], corners[:])
+	if len(common) < 3 {
+		return false
+	}
+	low, high := geom.Extent(common, top.Dir)
+	return high-low >= math.Min(top.Length, hood.S1-hood.S0)/2-1e-6
+}
+
+// Cut is a rectangle on a module: along its line and out from it.
+type Cut struct{ S0, S1, T0, T1 float64 }
+
+// BehindTap is how far in front of the middle of its worktop a sink or a hob sits: the tap stands behind it.
+const BehindTap = 0.02
+
+// Aside is how far a freestanding appliance's body keeps from its neighbours.
+const Aside = 0.005
+
+// SinkRim is how wide the rim round a sink's cut-out is.
+const SinkRim = 0.02
+
+// HobEdge is how much of a worktop stays round a hob, both sides together.
+const HobEdge = 0.01
+
+// around is how much of a worktop stays round what is set in it, both sides together.
+func around(p Placed) float64 {
+	if p.Holds() == "sink" {
+		return 2 * SinkRim
+	}
+	return HobEdge
+}
+
+// OnTop is where a module's sink or hob sits on it: in the middle of a worktop, as large as the unit has
+// room for, or the whole top of a cooker.
+func OnTop(cat *catalog.Catalog, p Placed) Cut {
+	model := Model(cat, p.Module)
+	if p.Kind.AsModel() {
+		return Cut{p.S0 + Aside, p.S1 - Aside, p.Gap, p.Depth}
+	}
+	centre, middle := (p.S0+p.S1)/2, (p.Gap+p.Depth)/2+BehindTap
+	width := math.Min(model.Width, p.S1-p.S0-around(p))
+	depth := math.Min(model.Depth, 2*(p.Depth-middle)-around(p))
+	return Cut{centre - width/2, centre + width/2, middle - depth/2, middle + depth/2}
+}
+
+// Cooktop is the floor under a hob's top.
+func Cooktop(cat *catalog.Catalog, p Placed) geom.Rect {
+	at := OnTop(cat, p)
+	return p.Line.Rect(at.S0, at.S1, at.T0, at.T1)
+}
+
+// TapRadius is how thick a sink's tap is, from its middle.
+const TapRadius = 0.018
+
+// Tap is where a sink's tap stands: behind the middle of its cut-out, before the sill of a window over it.
+func (c Cut) Tap() (s, t float64) {
+	return (c.S0 + c.S1) / 2, math.Max(c.T0-0.035, Proud+TapRadius)
+}
+
+// divider is the width between two bowls of a sink.
+const divider = 0.04
+
+// Bowls are a sink's bowls in its cut-out, side by side.
+func (c Cut) Bowls(n int) []Cut {
+	width := (c.S1 - c.S0 - divider*float64(n-1)) / float64(n)
+	out := make([]Cut, n)
+	for i := range out {
+		out[i] = c
+		out[i].S0 = c.S0 + float64(i)*(width+divider)
+		out[i].S1 = out[i].S0 + width
+	}
+	return out
+}
+
+// held is how high the appliances in a unit are, one on the other: an oven, and over it a microwave.
+func held(cat *catalog.Catalog, p Placed) float64 {
+	height := Model(cat, p.Module).Height
+	if micro, ok := Also(cat, p.Module, "microwave"); ok {
+		height += micro.Height
+	}
+	return height
+}
+
+// OvenAt is how high a tall unit's oven stands: at the worktop's height, lower in a unit with no room for that.
+func OvenAt(cat *catalog.Catalog, p Placed) float64 {
+	k := cat.Kitchen
+	return math.Max(k.Base.Plinth, math.Min(math.Max(k.Base.Plinth+0.6, k.WorktopTop()-0.1), p.Z1-held(cat, p)))
+}
+
+// CarcassFront is where a unit's fronts hang on its carcass: a base unit's worktop reaches a little over them.
+func CarcassFront(cat *catalog.Catalog, p Placed) float64 {
+	k := cat.Kitchen
+	if p.Kind.Row == catalog.RowBase {
+		return p.Depth - (k.Worktop.Depth - k.Base.Depth)
+	}
+	return p.Depth - k.Base.Front
+}
+
+// Covers says whether a module's side hides all of another's beside it.
+func (p Placed) Covers(other Placed) bool {
+	return p.Gap <= other.Gap+Touching && p.Depth >= other.Depth-Touching && p.Z0 <= other.Z0+Touching && p.Z1 >= other.Z1-Touching
+}
+
+// Leaf is how a door's leaf turns, along its wall (X) and off it into the room (Y): about its hinges, from
+// where it stands open to where it is shut. One opening out of the room hangs on the wall's far side.
+func (o Opening) Leaf(thick float64) (hinges, open, shut geom.Vec2) {
+	hinges, shut = geom.Vec2{X: o.Offset}, geom.Vec2{X: o.Offset + o.Width}
+	if o.Hinge == HingeEnd {
+		hinges, shut = shut, hinges
+	}
+	if o.SwingsOut() {
+		hinges.Y, shut.Y = -thick, -thick
+		return hinges, hinges.Add(geom.Vec2{Y: -o.Width}), shut
+	}
+	return hinges, hinges.Add(geom.Vec2{Y: o.Width}), shut
+}
+
+// SwingsOut says whether a door's leaf opens out of the room (a swing is a door's alone: Spec.Check), SwingsIn
+// whether an opening is a door whose leaf opens into it.
+func (o Opening) SwingsOut() bool { return o.Swing == SwingOut }
+func (o Opening) SwingsIn() bool  { return o.Kind == "door" && !o.SwingsOut() }
+
+// Sweep is the floor a door's leaf sweeps opening into the room, in its wall: its hinges, then the arc between where it
+// is shut and where it stands open, counter-clockwise (from shut for hinges at its start, from open for hinges at its
+// end), as finely as an ellipse is drawn. None for any other opening: one opening out of the room sweeps what is beyond
+// its wall, which is not the plan's.
+func (o Opening) Sweep(wall Wall) []geom.Vec2 {
+	if !o.SwingsIn() {
+		return nil
+	}
+	hinges, open, shut := o.Leaf(0)
+	from, to := shut.Sub(hinges), open.Sub(hinges)
+	if from.Cross(to) < 0 {
+		from, to = to, from
+	}
+	steps := geom.EllipseCorners / 4
+	out := []geom.Vec2{wall.At(hinges.X, hinges.Y)}
+	for i := 0; i <= steps; i++ {
+		turn := geom.FromAngle(90 * float64(i) / float64(steps))
+		p := hinges.Add(from.Scale(turn.X)).Add(to.Scale(turn.Y))
+		out = append(out, wall.At(p.X, p.Y))
+	}
+	return out
+}
+
+// ArchProfile is an arch's edge from the start of its opening to the end: along the wall and up. Its sides
+// go up to the first point and down from the last.
+func ArchProfile(o Opening) [][2]float64 {
+	top, half := o.Sill+o.Height, o.Width/2
+	if o.Rise <= 0 {
+		return [][2]float64{{o.Offset, top}, {o.Offset + o.Width, top}}
+	}
+	const steps = 32
+	out := make([][2]float64, steps+1)
+	for i := range out {
+		angle := math.Pi * float64(i) / steps
+		out[i] = [2]float64{o.Offset + half - half*math.Cos(angle), top - o.Rise + o.Rise*math.Sin(angle)}
+	}
+	return out
+}
+
+// need is how big a unit must be for an appliance in it, 0 where any is enough.
+type need struct {
+	of   catalog.Appliance
+	size float64
+}
+
+// needs are how wide, how deep and how high a unit must be for what it holds, each with the appliance that
+// asks for the most.
+func needs(cat *catalog.Catalog, p Placed) (wide, deep, high need) {
+	own := Model(cat, p.Module)
+	widest := cat.Widest(p.Kind, own)
+	wide, deep, high = need{widest, widest.Module}, need{own, own.Depth}, need{of: own}
+	if p.Kind.Row == catalog.RowBase && (p.Holds() == "sink" || p.Holds() == "hob") {
+		deep.size += 2*BehindTap + around(p)
+	}
+	for _, kind := range slices.Sorted(maps.Keys(p.Kind.Also)) {
+		also, _ := Also(cat, p.Module, kind)
+		if also.Depth > deep.size {
+			deep = need{also, also.Depth}
+		}
+	}
+	switch p.Kind.Row {
+	case catalog.RowTall:
+		high.size = cat.Kitchen.Base.Plinth + held(cat, p)
+	case catalog.RowWall:
+		high.size = held(cat, p)
+	}
+	return wide, deep, high
+}
+
+// Corner is a corner unit's front: the part behind the run round the corner, as far from the wall's end as the
+// unit standing there is deep, and the part left for a door. With no unit there, or no square corner a run can
+// turn at, the part is at its end nearer the corner, as wide as a worktop is deep.
+func (a *Analysis) Corner(cat *catalog.Catalog, p Placed) (blind, door geom.Interval) {
+	deep, atStart, end := cat.Kitchen.Worktop.Depth, false, 0.0 // end is how far the unit stands from the corner
+	if p.Line.Wall != Island {
+		wall := a.Walls[p.Line.Wall]
+		atStart, end = p.S0 < wall.Length-p.S1, wall.Length-p.S1
+		round, square := (p.Line.Wall+1)%len(a.Walls), wall.NextConvex90
+		if atStart {
+			round, square, end = (p.Line.Wall+len(a.Walls)-1)%len(a.Walls), wall.PrevConvex90, p.S0
+		}
+		nearest := p.Depth // it stands before the front only when it starts before it
+		for _, other := range a.Placed {
+			away := other.S0
+			if atStart {
+				away = a.Walls[round].Length - other.S1
+			}
+			if square && other.Line.Wall == round && away <= nearest+Touching {
+				nearest, deep = away, math.Max(0, other.Depth-end)
+			}
+		}
+	}
+	deep = math.Min(deep, p.S1-p.S0)
+	if atStart {
+		return geom.Interval{Lo: p.S0, Hi: p.S0 + deep}, geom.Interval{Lo: p.S0 + deep, Hi: p.S1}
+	}
+	return geom.Interval{Lo: p.S1 - deep, Hi: p.S1}, geom.Interval{Lo: p.S0, Hi: p.S1 - deep}
+}
+
+// Keepout is a part of the room an opening keeps clear of the kitchen: over a zone of the floor, between two
+// heights. Before a door or an arch it is the floor one walks through it on, as deep as a leaf opening into
+// the room sweeps, else as a walkway or as the opening is wide. A radiator keeps its own room. A window keeps
+// its glass, a zone of no depth: in its way are the units of its own wall, however far they stand off it.
+type Keepout struct {
+	Zone geom.Rect `json:"zone"`
+	Wall int       `json:"wall"`
+	From float64   `json:"from"`
+	To   float64   `json:"to"`
+	What string    `json:"what"`
+	// Clear is what its opening keeps clear (catalog.ClearPassage, ClearLight or ClearBody), Opening the opening's
+	// place in the plan.
+	Clear   string `json:"clear"`
+	Opening int    `json:"opening"`
+}
+
+// body is the room a keepout takes.
+func (k Keepout) body() body { return rectBody(k.Zone, k.From, k.To) }
+
+// solid says whether a keepout is a thing standing there, not room kept for walking or for light.
+func (k Keepout) solid() bool { return k.Clear == catalog.ClearBody }
+
+func keepouts(cat *catalog.Catalog, spec *Spec, walls []Wall) []Keepout {
+	out := []Keepout{}
+	for i, opening := range spec.Room.Openings {
+		kind := cat.Openings[opening.Kind]
+		line := wallLine(walls[opening.Wall])
+		before := func(back, front float64) geom.Rect {
+			return line.Rect(opening.Offset, opening.Offset+opening.Width, back, front)
+		}
+		keep := Keepout{Wall: opening.Wall, What: kind.Name, From: opening.Sill, To: opening.Sill + opening.Height, Clear: kind.Clear, Opening: i}
+		switch kind.Clear {
+		case catalog.ClearPassage:
+			deep := opening.Width
+			if !opening.SwingsIn() {
+				deep = math.Min(deep, cat.Kitchen.Rules.Walkway)
+			}
+			keep.Zone, keep.From, keep.To = before(0, deep), 0, spec.Room.Height
+		case catalog.ClearLight:
+			// All the wall along it, however far a unit stands off; from round the corner, the glass and its sill.
+			keep.Zone, keep.From = before(0, 0), opening.Sill-cat.Kitchen.Rules.WindowSillOverWorktop
+			out = append(out, keep)
+			keep.Zone = before(0, Proud)
+		case catalog.ClearBody:
+			keep.Zone = Radiator(cat, walls[opening.Wall], opening)
+		default:
+			continue
+		}
+		out = append(out, keep)
+	}
+	return out
+}
+
+// Proud is how far a window's sill and the boards round a door or an arch stand out from the wall: the tap of a
+// sink under a window stands before its sill.
+const Proud = 0.015
+
+// Riser is the middle of a water riser on the floor and its radius.
+func Riser(cat *catalog.Catalog, wall Wall, opening Opening) (geom.Vec2, float64) {
+	radius := opening.Width / 2
+	return wall.At(opening.Offset+radius, cat.Openings[opening.Kind].Standoff+radius), radius
+}
+
+// Radiator is the floor a radiator takes before its wall.
+func Radiator(cat *catalog.Catalog, wall Wall, opening Opening) geom.Rect {
+	kind := cat.Openings[opening.Kind]
+	return wallLine(wall).Rect(opening.Offset, opening.Offset+opening.Width, kind.Standoff, kind.Standoff+kind.Depth)
+}
+
+// takes is the stretch of a wall a keepout takes from a module as high and as deep as this one, with the
+// clearance round it; false when the two are nowhere in each other's way.
+func (a *Analysis) takes(k Keepout, p Placed) (geom.Interval, bool) {
+	low, high := math.Inf(1), math.Inf(-1)
+	for _, v := range p.volumes() {
+		if !geom.Shares(v.Z0, v.Z1, k.From, k.To) {
+			continue
+		}
+		corners := k.Zone.Corners()
+		part := corners[:]
+		if k.Zone.Depth > 0 {
+			part = geom.Clip(part, p.Line.At(0, v.Back+1e-6), p.Line.Normal)
+			part = geom.Clip(part, p.Line.At(0, v.Front+a.clearance-1e-6), p.Line.Normal.Scale(-1))
+		} else if k.Wall != p.Line.Wall {
+			continue
+		}
+		if len(part) > 0 {
+			from, to := geom.Extent(part, p.Line.Dir)
+			low, high = math.Min(low, from), math.Max(high, to)
+		}
+	}
+	start := p.Line.Origin.Dot(p.Line.Dir)
+	return geom.Interval{Lo: low - start - a.clearance, Hi: high - start + a.clearance}, low <= high
+}
+
+// Free is what of its wall a module as high and as deep as this one may use, in order.
+func (a *Analysis) Free(p Placed) []geom.Interval {
+	var cuts []geom.Interval
+	for _, keep := range a.Keepouts {
+		if cut, ok := a.takes(keep, p); ok {
+			cuts = append(cuts, cut)
+		}
+	}
+	return geom.Subtract(geom.Interval{Lo: 0, Hi: a.Walls[p.Line.Wall].Length}, cuts)
+}
+
+// inWayOf is the keepout a module is in the way of, nil when none: one at a wall with the clearance along it, one
+// standing free where it stands.
+func (a *Analysis) inWayOf(p Placed) *Keepout {
+	if p.Line.Wall == Island {
+		return a.blocks(p.bodies())
+	}
+	for i, keep := range a.Keepouts {
+		if cut, ok := a.takes(keep, p); ok && geom.Shares(p.S0, p.S1, cut.Lo, cut.Hi) {
+			return &a.Keepouts[i]
+		}
+	}
+	return nil
+}
+
+// blocks is the keepout something stands in, nil when none.
+func (a *Analysis) blocks(bodies []body) *Keepout {
+	for i, keep := range a.Keepouts {
+		if collide(bodies, []body{keep.body()}) {
+			return &a.Keepouts[i]
+		}
+	}
+	return nil
+}

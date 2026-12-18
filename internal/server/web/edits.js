@@ -1,0 +1,247 @@
+// What a person does to a plan by hand, each as a change the session makes in its turn (session.js, run): worked
+// out on the plan as it is by then, by the placing rules (edit.js), or refused with the reason. Every one answers
+// with a promise of null, or of why it was not made.
+import { NO_ROOM, SHOWN, apply, clamp, className, stand, tidy } from "./edit.js";
+import { mm } from "./dom.js";
+import { Refusal } from "./session.js";
+
+const NO_TURN = "There is no room to turn it there";
+export const HANGS = "It hangs on the wall: it faces the room"; // why it cannot be turned
+export const NO_TABLE = "A chair goes with a table: add a table first";
+
+// put makes a placement (Layout.place and its like), or says why it cannot be: none is the reason when there is
+// no placement at all.
+function put(spec, placed, from, none = NO_ROOM) {
+  if (!placed?.ok) throw new Refusal(placed?.why || none);
+  return apply(spec, placed, from);
+}
+
+// islandMoved is where an island stands moved over the floor by delta.
+function islandMoved({ origin, angle }, delta) { return { origin: { x: origin.x + delta.x, y: origin.y + delta.y }, angle }; }
+
+// fits says whether what stands on the floor may move by delta: a table with its chairs, a bench, a chair, an
+// island.
+export function fits(lay, ref, delta) {
+  if (ref.type === "item") return lay.itemFits(ref.item, delta);
+  if (ref.type === "chair") return lay.chairMove(ref.item, ref.chair, delta).ok;
+  return lay.islandFits(ref.run, islandMoved(lay.spec.runs[ref.run], delta));
+}
+
+// furnish is where new furniture stands, each piece of it as Layout.newItem has it: for a point of the floor
+// (fine: on the fine grid), with none where there is room; null when there is nowhere. A bench may bring a table.
+export function furnish(lay, { kind, model, table }, point = null, fine = false) {
+  const set = (placed) => [placed, ...(table ? [lay.atBench(placed.item, table)] : [])];
+  return point ? lay.itemAt(kind, model, point, fine, set) : lay.itemSpot(kind, model, set);
+}
+
+export class Edits {
+  constructor(session, catalog) {
+    this.session = session;
+    this.catalog = catalog;
+  }
+
+  // run puts a change of the units or the furniture in line; done is what is said once it is made. One that the server
+  // finds a new error in is not made: the rules here are its own, but it has the last word.
+  run(refs, change, more) { return this.session.run({ refs, change, edited: true, strict: true, ...more }); }
+
+  // name is what a thing of the plan is called.
+  name(ref) {
+    const { spec, layout } = this.session, named = (key) => className(this.catalog, key);
+    if (ref.type === "module") return layout.kind(layout.moduleAt(ref).kind).name;
+    if (ref.type === "item") return spec.items[ref.item].kind === "bench" ? named("bench") : named("table");
+    if (ref.type === "opening") return this.catalog.openings[spec.room.openings[ref.index].kind].name;
+    return ref.type === "run" ? "Island" : named("chair");
+  }
+
+  // ---- Units ---------------------------------------------------------------------------------------------------
+
+  // unit gives a unit other sizes, a model or a kind where it stands: how(module, layout) is what it becomes, null when
+  // that is not for the unit it is by then. Too wide
+  // for the room the others leave, it says how wide it could be.
+  unit(ref, how) {
+    return this.run([ref], (spec, lay, from) => {
+      const next = how(lay.moduleAt(from), lay);
+      if (!next) throw new Refusal("It is another kind of unit by now: choose again");
+      const placed = lay.change(from, next), widest = placed.why === NO_ROOM && lay.widest(from, next);
+      if (widest) throw new Refusal(`There is room for ${mm(widest)} mm: make a unit beside it narrower, or take one away`);
+      put(spec, placed, from);
+    });
+  }
+
+  // unitAt puts a unit so far from the start of its wall, and nowhere else: where others leave no room there it
+  // says how near it could stand.
+  unitAt(ref, at) {
+    return this.run([ref], (spec, lay, from) => {
+      const placed = lay.place(lay.lineOf(from.run), lay.moduleAt(from), at, from, true);
+      if (placed.ok && Math.abs(placed.at - at) > SHOWN) throw new Refusal(`The nearest place with room for it is ${mm(placed.at)} mm`);
+      put(spec, placed, from);
+    });
+  }
+
+  // step moves a thing by a key: delta is its step over the floor, along(line) that along a line (0: not at all). A unit
+  // at a wall or of an island goes along it, an opening along its wall, all else over the floor.
+  step(ref, delta, along) {
+    if (ref.type === "opening") return this.opening(ref, (opening, spec, at, lay) => { opening.offset = clamp(opening.offset + along(lay.walls[opening.wall]), lay.offsets(opening)); });
+    return this.run([ref], (spec, lay, from) => {
+      const { type, run } = from;
+      if (type !== "module") return this.moved(spec, lay, from, delta);
+      if (lay.alone(run)) return this.moved(spec, lay, { type: "run", run }, delta);
+      const by = along(lay.lineOf(run)), placed = by && lay.nudge(from, by);
+      if (!by) return null;
+      if (placed.ok && Math.abs(placed.at - lay.moduleAt(from).at) < SHOWN) throw new Refusal(NO_ROOM);
+      return put(spec, placed, from);
+    });
+  }
+
+  // drop puts a unit where a drag left it (from: the unit dragged, none for a new one), the plan having changed
+  // since it may be.
+  drop(placed, from) {
+    const { run } = placed.line;
+    return this.run([from || undefined], (spec, lay, unit, line) => put(spec, lay.again(placed, unit, line), unit), { near: [run == null ? undefined : { type: "run", run }] });
+  }
+
+  // add puts a new unit where there is room: where Layout.spot says, for the unit selected.
+  add(module, near) { return this.run([], (spec, lay, beside) => put(spec, lay.spot(module, beside), null, "There is no free wall long enough for it"), { near: [near] }); }
+
+  duplicate(ref) { return this.run([ref], (spec, lay, from) => put(spec, lay.spot(lay.moduleAt(from), from), null, "There is no free wall for another")); }
+
+  // ---- Anything ------------------------------------------------------------------------------------------------
+
+  // turn turns what stands on the floor a quarter round its middle: a unit (with the whole island it is of), a
+  // table with its chairs, a bench, a chair.
+  turn(ref) {
+    return this.run([ref], (spec, lay, from) => {
+      if (from.type === "module") {
+        const placed = lay.quarter(from);
+        if (!placed) throw new Refusal(HANGS);
+        if (placed.module) put(spec, placed, from);
+        else if (!placed.ok) throw new Refusal(NO_TURN);
+        else Object.assign(spec.runs[placed.run], { origin: placed.origin, angle: placed.angle });
+        return;
+      }
+      const placed = from.type === "item" ? lay.quarterItem(from.item) : lay.quarterChair(from.item, from.chair);
+      if (!placed.ok) throw new Refusal(NO_TURN);
+      if (from.type === "item") Object.assign(spec.items[from.item], placed.item);
+      else this.seat(spec, lay, from, placed.seat);
+    });
+  }
+
+  // shift moves what stands on the floor by delta: a table with its chairs, a bench, a chair, an island.
+  shift(ref, delta) { return this.run([ref], (spec, lay, from) => this.moved(spec, lay, from, delta)); }
+  moved(spec, lay, from, delta) {
+    if (!fits(lay, from, delta)) throw new Refusal(NO_ROOM);
+    if (from.type === "run") Object.assign(spec.runs[from.run], islandMoved(spec.runs[from.run], delta));
+    else if (from.type === "chair") this.seat(spec, lay, from, lay.chairMove(from.item, from.chair, delta).seat);
+    else { const item = spec.items[from.item]; item.x += delta.x; item.y += delta.y; }
+  }
+
+  // remove takes a thing away, whatever that leaves: a hood whose hob is gone may hang lower, in front of a window.
+  remove(ref) {
+    const done = `${this.name(ref)} deleted`;
+    if (ref.type === "opening") return this.opening(ref, (_, spec, { index }) => { spec.room.openings.splice(index, 1); }, done);
+    return this.run([ref], (spec, lay, { type, run, index, item, chair }) => {
+      if (type === "item") spec.items.splice(item, 1);
+      else if (type === "chair") spec.items[item].chairs = lay.seats(item).filter((_, c) => c !== chair);
+      else spec.runs[run].modules.splice(...(type === "run" ? [0] : [index, 1]));
+      tidy(spec);
+    }, { done, strict: false });
+  }
+
+  // ---- Furniture -----------------------------------------------------------------------------------------------
+
+  // addItems puts new furniture in the plan: what is as furnish has it, point and fine where it was dropped.
+  addItems(what, point, fine) {
+    return this.run([], (spec, lay) => {
+      const all = furnish(lay, what, point, fine);
+      if (!all || !stand(all)) throw new Refusal(point ? NO_ROOM : "There is no room for it on the floor");
+      spec.items.push(...all.map((placed) => placed.item));
+      return all[0].item;
+    });
+  }
+
+  // tableTo gives a bench a table of a model in its corner.
+  tableTo(ref, model) {
+    return this.run([ref], (spec, lay, { item }) => {
+      const placed = lay.atBench(spec.items[item], model);
+      if (!placed.ok) throw new Refusal("There is no room for a table at the bench");
+      spec.items.push(placed.item);
+      return placed.item;
+    });
+  }
+
+  // item gives a table or a bench another shape or sizes: change has what is new (or works it out, of the layout
+  // and the item's place), null for the model's own. What the planner then finds wrong with it, a chair in the way
+  // of a wall, is why it is not made.
+  item(ref, change) {
+    return this.run([ref], (spec, lay, { item }) => {
+      const why = lay.resize(item, typeof change === "function" ? change(lay, item) : change);
+      if (why) throw new Refusal(why);
+    });
+  }
+
+  // itemModel gives a table or a bench another model in its sizes, a table with the chairs of that model.
+  itemModel(ref, model) {
+    return this.run([ref], (spec, lay, { item }) => {
+      const why = lay.remodel(item, model);
+      if (why) throw new Refusal(why);
+    });
+  }
+
+  // seat puts a chair of a table where a seat says: from then on the plan lists the table's chairs.
+  seat(spec, lay, { item, chair }, seat) {
+    const seats = lay.seats(item);
+    Object.assign(seats[chair], seat);
+    spec.items[item].chairs = seats;
+  }
+
+  // tableNear is the table a new chair goes to: the one selected or of the chair selected, else the first; -1 for none.
+  tableNear(ref) {
+    const { items } = this.session.spec, table = (item) => item?.kind === "dining";
+    return table(items[ref?.item]) ? ref.item : items.findIndex(table);
+  }
+
+  // addChair puts one more chair at a table: where a seat of its frame says, with none where there is room.
+  addChair(item, seat = null) {
+    if (item < 0) return Promise.resolve(NO_TABLE);
+    return this.run([{ type: "item", item }], (spec, lay, at) => {
+      const there = seat || lay.chairSpot(at.item);
+      if (!there) throw new Refusal("There is no room for another chair at the table");
+      if (seat && !lay.chairFits(at.item, -1, seat)) throw new Refusal(NO_ROOM);
+      spec.items[at.item].chairs = [...lay.seats(at.item), there];
+      return there;
+    });
+  }
+
+  // ---- The room ------------------------------------------------------------------------------------------------
+
+  // room changes the room, the layout or the name: change(spec); an arranged kitchen is laid out anew for it.
+  room(change, more) { return this.session.run({ arrange: true, change: (spec) => { change(spec); }, ...more }); }
+
+  // opening changes a door, an arch, a window, a radiator or the riser: change(opening, spec, ref, layout).
+  opening(ref, change, done) {
+    return this.session.run({ refs: [ref], arrange: true, done, change: (spec, lay, at) => { change(spec.room.openings[at.index], spec, at, lay); } });
+  }
+
+  openingTo(ref, wall) {
+    return this.opening(ref, (opening, spec, { index }, lay) => {
+      const at = lay.openingSpot(opening, [wall], index);
+      if (!at) throw new Refusal(`The wall has no free stretch of ${mm(opening.width)} mm`);
+      Object.assign(opening, at);
+    });
+  }
+
+  addOpening(kind) {
+    return this.session.run({ arrange: true, change: (spec, lay) => {
+      const opening = this.openingOf(kind), at = lay.openingSpot(opening);
+      if (!at) throw new Refusal(`No wall has a free stretch of ${mm(opening.width)} mm`);
+      spec.room.openings.push(Object.assign(opening, at));
+      return opening;
+    } });
+  }
+
+  // openingOf is a new opening of a kind for the room as it is.
+  openingOf(kind) { return { ...this.session.result.openings.find((o) => o.kind === kind) }; }
+
+  // finish gives a surface another finish: how(finish) is what it becomes, of the one it has by then.
+  finish(surface, how) { return this.session.run({ change: (spec) => { spec.finishes[surface] = how(spec.finishes[surface]); } }); }
+}

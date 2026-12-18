@@ -1,0 +1,146 @@
+{
+  "name": "kitchen",
+  "space": "kitchen",
+  "room": {
+    "shape": "l_shape",
+    "sizes": {
+      "cut_depth": 3.375,
+      "cut_width": 3.285,
+      "depth": 7.98,
+      "width": 10.822
+    },
+    "height": 3.22,
+    "openings": [
+      {
+        "kind": "door",
+        "wall": 5,
+        "offset": 0.429,
+        "width": 3.48,
+        "height": 0,
+        "sill": 0
+      }
+    ]
+  },
+  "layout": "l",
+  "finishes": {
+    "backsplash": {
+      "texture": "backsplash_subway_white"
+    },
+    "floor": {
+      "texture": "floor_oak_planks"
+    },
+    "fronts": {
+      "colour": "#a3b096"
+    },
+    "table": {
+      "texture": "front_oak_light"
+    },
+    "wall_fronts": {
+      "colour": "#336699"
+    },
+    "walls": {
+      "colour": "#e8e2d6"
+    },
+    "worktop": {
+      "texture": "worktop_butcher_block_birch"
+    }
+  },
+  "runs": [
+    {
+      "wall": 3,
+      "modules": [
+        {
+          "kind": "fridge",
+          "width": 0.91,
+          "at": 0,
+          "model": "side_by_side"
+        },
+        {
+          "kind": "doors",
+          "width": 0.15,
+          "at": 0.6
+        },
+        {
+          "kind": "cooking_oven",
+          "width": 0.6,
+          "at": 0.996,
+          "model": "induction_80"
+        },
+        {
+          "kind": "drawers",
+          "width": 0.5,
+          "at": 1.582
+        },
+        {
+          "kind": "filler",
+          "width": 0.075,
+          "at": 2.3
+        },
+        {
+          "kind": "corner",
+          "width": 1,
+          "at": 2.375
+        },
+        {
+          "kind": "wall_cabinet",
+          "width": 1.2,
+          "at": 0.6
+        },
+        {
+          "kind": "chimney_hood",
+          "width": 0.6,
+          "at": 1.437
+        },
+        {
+          "kind": "wall_cabinet",
+          "width": 0.5,
+          "at": 1.532
+        },
+        {
+          "kind": "wall_cabinet",
+          "width": 1,
+          "at": 2.375
+        },
+        {
+          "kind": "washer",
+          "width": 0.6,
+          "at": 2.687
+        }
+      ]
+    },
+    {
+      "wall": -1,
+      "origin": {
+        "x": 2.291,
+        "y": 0.797
+      },
+      "angle": 90,
+      "modules": [
+        {
+          "kind": "sink",
+          "width": 0.45,
+          "at": 0
+        }
+      ]
+    }
+  ],
+  "items": [
+    {
+      "kind": "dining",
+      "model": "table_120",
+      "x": 1.900000000000001,
+      "y": 2.1000000000000005,
+      "angle": 90,
+      "chairs": null
+    },
+    {
+      "kind": "dining",
+      "model": "round_100",
+      "x": 0.709,
+      "y": 0.888,
+      "angle": 45,
+      "chairs": []
+    }
+  ],
+  "edited": true
+}

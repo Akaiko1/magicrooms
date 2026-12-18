@@ -1,189 +1,566 @@
-// Placing modules by hand: where a module may go, what steps aside for it, and the plan edit that puts it
-// there. The plan and the 3D view share it: they turn the pointer into a point of the floor plan and draw
-// what comes back. Plan metres; a line's s runs along it from its start, t into the room.
+// Placing units and furniture by hand: where a thing may go, what steps aside for it, and the plan edit that
+// puts it there. The plan and the 3D view share it: they turn the pointer into a point of the floor plan and
+// draw what comes back. Plan metres; a line's s runs along it from its start, t into the room.
 
 const EPS = 1e-6;
+const MM = 0.001; // sizes are shown and typed in whole millimetres
+export const SHOWN = MM / 2; // less is no distance to show, and no other size than the one shown
+const NONE = new Set();
+export const NO_ROOM = "There is no room for it there";
+const NO_SEATS = "There is no room for all its chairs: take one away";
+export const MAJOR = 10; // every so many lines of the floor grid is a darker one, in both views
 
-// levels are the heights a module of a row takes the wall at: the floor row, the wall above the worktop,
-// or both for a tall unit.
-export function levels(row) {
-  if (row === "wall") return ["wall"];
-  if (row === "tall") return ["floor", "wall"];
-  return ["floor"];
+// ---- What a thing of the plan is called ------------------------------------------------------------------
+
+// refOf is the thing of the plan a part of the scene, a check or a group of a drawing belongs to, by the
+// numbers they carry (-1 or none: not that): a unit, a chair, a table or a bench, an opening; null for the
+// room itself.
+export function refOf(of) {
+  const at = (key) => (of?.[key] === undefined ? -1 : Number(of[key]));
+  if (at("run") >= 0) return { type: "module", run: at("run"), index: at("index") };
+  if (at("chair") >= 0) return { type: "chair", item: at("item"), chair: at("chair") };
+  if (at("item") >= 0) return { type: "item", item: at("item") };
+  if (at("opening") >= 0) return { type: "opening", index: at("opening") };
+  return null;
 }
 
-// Layout answers placing questions about a plan (spec) in its room as the server analysed it: its
-// outline, and the stretches of each wall its doors, windows and radiators keep clear, row by row.
+// refsOf are the things of the plan a check is about: two for one of two in one place.
+export function refsOf(check) { return [refOf(check), refOf(check.with)].filter(Boolean); }
+
+// keyOf is a reference as text, "" for none.
+export function keyOf(ref) {
+  if (!ref) return "";
+  return [ref.type, ref.run, ref.item, ref.index, ref.chair].filter((v) => v !== undefined).join(":");
+}
+
+// partOf says whether a reference is (or, for a table, has) the other: a table's chairs move with it.
+export function partOf(ref, whole) {
+  if (!ref || !whole) return false;
+  if (whole.type === "run") return ref.type === "module" && ref.run === whole.run;
+  if (whole.type === "item") return ref.item === whole.item;
+  return keyOf(ref) === keyOf(whole);
+}
+
+// things lists everything of a plan that can be referred to, each with its reference: runs, units,
+// furniture, the chairs a table lists, openings.
+function things(spec) {
+  const out = [];
+  spec.runs.forEach((run, r) => {
+    out.push([run, { type: "run", run: r }]);
+    run.modules.forEach((module, index) => out.push([module, { type: "module", run: r, index }]));
+  });
+  spec.items.forEach((item, i) => {
+    out.push([item, { type: "item", item: i }]);
+    item.chairs?.forEach((seat, chair) => out.push([seat, { type: "chair", item: i, chair }]));
+  });
+  spec.room.openings.forEach((opening, index) => out.push([opening, { type: "opening", index }]));
+  return out;
+}
+
+// find is a thing's reference in a plan, null when the plan has no such object.
+export function find(spec, thing) { return things(spec).find(([object]) => object === thing)?.[1] || null; }
+
+// ---- What the catalog offers -------------------------------------------------------------------------------
+
+// optionsOf are the models of a kind of appliance or furniture, optionOf one of them.
+export function optionsOf(catalog, kind) { return catalog.appliances.find((a) => a.key === kind).value.options; }
+export function optionOf(catalog, kind, id) { return optionsOf(catalog, kind).find((o) => o.id === id); }
+
+// className is what the things of a class are called.
+export function className(catalog, key) { return catalog.classes.find((c) => c.key === key).name; }
+
+// ---- Placing -----------------------------------------------------------------------------------------------
+
+// Layout answers placing questions about a plan (spec) in its room as the server analysed it: its outline,
+// what its doors, arches, windows and radiators keep clear, the furniture. The rules are the server's
+// (internal/plan, place.go and furniture.go), which has the last word on every change; here they run while
+// a thing is still under the pointer. served is what the server says once (/api/catalog): the catalog, the
+// chairs each model of a table comes with (seats), the model a new table of each shape is (tables), how far a floor
+// may reach out of the room and still be in it (inside), how many corners stand for an ellipse, how far an island's
+// worktop reaches behind its units (overhang), how a hob sits on its unit (cooktop: forward of the worktop's middle,
+// the edge left round it, what a cooker keeps off its neighbours), how far a window's sill stands out of its wall (proud).
 export class Layout {
-  constructor(spec, analysis, catalog) {
+  constructor(spec, analysis, { catalog, seats, tables, inside: tolerance, ellipse: corners, overhang, cooktop, proud }) {
     this.spec = spec;
-    this.outline = analysis.outline;
-    this.blocked = analysis.blocked || [];
-    // The dining tables' tops and their chairs, as corners, by their item (and chair): furniture on the
-    // floor a unit may not stand over.
-    const dining = analysis.dining || [];
-    this.tables = dining.map(({ table, item, round }) => ({ item, round, rect: table, corners: rectCorners(table) }));
-    this.chairs = dining.flatMap(({ item, chairs }) => (chairs || []).map((rect, chair) => ({ item, chair, rect, corners: rectCorners(rect) })));
+    this.names = new Map(things(spec));
     this.catalog = catalog;
+    this.settings = new Map(spec.items.map((item) => [item, this.setting(item)]));
+    this.comesWith = seats;
+    this.tables = tables;
+    this.sits = cooktop;
+    this.overhang = overhang;
+    this.tolerance = tolerance;
+    this.proud = proud;
+    this.oval = (rect) => ellipse(rect, corners);
+    this.ellipseCorners = corners;
     this.kinds = new Map(catalog.modules.map((m) => [m.id, m]));
-    const k = catalog.kitchen;
-    this.edit = k.edit;
-    this.walls = this.wallLines();
+    this.sizes = catalog.kitchen.sizes;
+    this.edit = catalog.kitchen.edit;
+    this.outline = analysis.outline;
+    this.walls = this.wallLines(analysis.walls);
+    this.keepouts = analysis.keepouts.map((keep, i) => this.keepout(keep, `keepout:${i}`));
+    this.pieces = [
+      ...analysis.dining.flatMap(({ table, item, chairs }) => [this.piece("table", item, rectCorners(table)),
+        ...chairs.map((rect, chair) => {
+          const of = this.frameOf(spec.items[item]), corners = rectCorners(rect);
+          return this.piece("chair", item, corners, { rect, chair, under: onTop(of, inFrame(of, middle(corners))) }); // under: its middle is under the top
+        })]),
+      ...analysis.benches.flatMap(({ item, seats }) => seats.map((rect, part) => this.piece("bench", item, rectCorners(rect), { part }))),
+    ].map((piece) => ({ ...piece, bodies: this.pieceBodies(piece) }));
+    this.known = new Map(); // what had found of the things asked about
+    this.worktop = Math.max(...catalog.modules.filter((m) => m.row === "base").flatMap((m) => Object.values(m.sizes).map((s) => s.height))); // its top
+    this.units = this.standing(spec.runs.flatMap((run, r) => run.modules.map((module, index) =>
+      ({ run: r, index, line: this.lineOf(r), at: module.at, unit: this.unit(module, run.wall < 0) }))));
   }
+
+  // setting is what decides the chairs a table comes with.
+  setting(item) {
+    const { shape, width, depth } = this.furniture(item);
+    return JSON.stringify([item.model, shape, width, depth, item.chairs]);
+  }
+
+  // follow says, after the plan was changed in place, where each of its things went: the same object somewhere
+  // else, or null when it is gone.
+  follow() {
+    const now = new Map(), kept = new Map();
+    for (const [object, ref] of things(this.spec)) {
+      const was = this.names.get(object);
+      if (!was) continue;
+      now.set(keyOf(was), ref);
+      if (ref.type === "item" && this.settings.get(object) === this.setting(object)) kept.set(was.item, ref.item);
+    }
+    return (ref) => {
+      const found = now.get(keyOf(ref));
+      if (found || ref?.type !== "chair" || !kept.has(ref.item)) return found || null;
+      return { ...ref, item: kept.get(ref.item) }; // one the table comes with: they are not listed
+    };
+  }
+
+  // refs are everything there is in the plan, the chairs a table comes with too.
+  refs() {
+    const chairs = this.spec.items.flatMap((item, i) => (item.kind === "bench" || item.chairs ? [] : this.seats(i).map((_, chair) => ({ type: "chair", item: i, chair }))));
+    return [...things(this.spec).map(([, ref]) => ref), ...chairs];
+  }
+
+  // moduleAt is the module at a place of the plan ({run, index}), placedAt it as it stands there, alone whether a run
+  // is one unit standing free.
+  moduleAt({ run, index }) { return this.spec.runs[run].modules[index]; }
+  placedAt(ref) { return this.units.find((o) => same(o, ref)); }
+  alone(run) { const { wall, modules } = this.spec.runs[run]; return wall < 0 && modules.length === 1; }
+  island(run) { const { wall, modules } = this.spec.runs[run]; return wall < 0 && modules.length > 1; }
+
+  // cellSize is the step a thing moves by, by hand or by the arrow keys: the room's grid, or the fine one (Alt).
+  cellSize(fine = false) { return fine ? this.edit.fine : this.edit.grid; }
+  // cell is a length on the room's grid (fine: the fine one).
+  cell(v, fine = false) { const step = this.cellSize(fine); return Math.round(v / step) * step; }
 
   kind(id) { return this.kinds.get(id); }
 
-  // wallLines are the room's walls as lines a module can stand along, with the run standing there.
-  wallLines() {
-    const outline = this.outline;
-    return outline.map((a, i) => {
-      const b = outline[(i + 1) % outline.length];
-      const length = Math.hypot(b.x - a.x, b.y - a.y);
-      const dir = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
-      const run = this.spec.runs.findIndex((r) => r.wall === i);
-      return { key: `wall:${i}`, wall: i, run: run >= 0 ? run : null, origin: a, dir, normal: { x: -dir.y, y: dir.x }, length };
+  // modelOf is the model of what a module holds, "" for a unit that holds nothing; comes are the sizes it comes
+  // in with it.
+  modelOf(module) { return module.model || this.kind(module.kind).model; }
+  // levelOf is the level of the plan a module is drawn and handled on: the floor for what stands on it, else the wall.
+  levelOf(module) { return this.kind(module.kind).floor ? "floor" : "wall"; }
+  comes(module) { return this.kind(module.kind).sizes[this.modelOf(module)]; }
+
+  // unit settles a module's sizes as the server does (plan.place): its own where the plan gives them, else
+  // those it comes in. From its line: back is where the floor it takes starts, gap where its body does, front
+  // its front; volumes are what it takes of the room: its body and, on a base unit, its worktop, which reaches
+  // back to the wall, and on an island past the line over the seats; a boiler's pipes and flue go to the wall.
+  unit(module, free = false) {
+    const kind = this.kind(module.kind), comes = this.comes(module), { worktop } = this.catalog.kitchen;
+    const gap = module.gap || 0, front = gap + (module.depth || comes.depth);
+    const z0 = comes.bottom, z1 = kind.chimney ? this.spec.room.height : z0 + (!kind.height_by && module.height || comes.height);
+    const { below = 0, above = 0, floor } = kind, unit = { module, kind, width: module.width, back: gap, gap, front, z0, z1, floor };
+    unit.volumes = [{ back: below + above ? 0 : gap, front, z0: z0 - below, z1: z1 + above }];
+    if (kind.row === "base") {
+      const top = z1 - worktop.thickness, slab = { back: free ? -this.overhang : worktop.wall_gap, front, z0: top, z1 };
+      unit.back = Math.min(gap, slab.back);
+      unit.volumes = [{ back: gap, front, z0, z1: top }, slab];
+    }
+    return unit;
+  }
+
+  // unitOn is a module's unit as it stands on a wall's line or, free, on no wall's (onLine).
+  unitOn(module, free) { return this.unit(this.onLine(module, free), free); }
+
+  // onLine is a module as it stands on a wall or, free, on no wall: with no distance to one then, nor one of 0.
+  onLine(module, free) {
+    if (!("gap" in module) || module.gap && !free) return module;
+    const { gap, ...rest } = module;
+    return rest;
+  }
+
+  // higher is why a unit is refused for the room's height, "" when it is not: one too high already (where it stands now,
+  // from) may still be moved, as it is no worse off.
+  higher(unit, from) {
+    const over = unit.z1 > this.spec.room.height + EPS && !(from && this.placedAt(from).unit.z1 > unit.z1 - EPS);
+    return over ? "It is higher than the room" : "";
+  }
+
+  // bodies are a unit's volumes where it stands.
+  bodies(line, at, unit) {
+    return unit.volumes.map((v) => ({ outline: footprint(line, at, unit.width, v.back, v.front), z0: v.z0, z1: v.z1 }));
+  }
+
+  // standing are units ({run, index, line, at, unit}) where they stand or hang in the room together: each with
+  // its name (id), its stretch of the line and its bodies, a chimney hood at the height the hobs under it ask for
+  // (plan.hangHood).
+  standing(units) {
+    const all = units.map(({ at, ...o }) => ({ ...o, id: unitId(o), s0: at, s1: at + o.unit.width, width: o.unit.width }));
+    const { above_gas, above_electric, height } = this.catalog.kitchen.hood;
+    return all.map((o) => {
+      let { unit } = o;
+      if (unit.kind.chimney) {
+        unit = this.unit(unit.module); // from where it hangs with no hob: the one it hung over may be gone
+        const wants = all.filter((hob) => this.covers(o, hob)).map((hob) => hob.unit.z1 + (this.model(hob.unit.module).fuel === "gas" ? above_gas : above_electric));
+        if (wants.length) {
+          const z0 = Math.min(Math.max(...wants), unit.z1 - height);
+          unit = { ...unit, z0, volumes: [{ ...unit.volumes[0], z0 }] };
+        }
+      }
+      return { ...o, unit, bodies: this.bodies(o.line, o.s0, unit) };
     });
   }
 
-  // lines are the lines a module of a level can go on: the walls, and for the floor the islands.
-  lines(level) {
-    const out = [...this.walls];
-    if (level === "floor") {
-      this.spec.runs.forEach((run, i) => {
-        if (run.wall !== -1) return;
-        const angle = (run.angle * Math.PI) / 180;
-        const dir = { x: Math.cos(angle), y: Math.sin(angle) };
-        out.push({ key: `run:${i}`, wall: -1, run: i, origin: run.origin, dir, normal: { x: -dir.y, y: dir.x }, length: Infinity });
-      });
+  // covers says whether a hood hangs over a hob (plan.covers), each on its own line: over its top, along half the
+  // narrower of the two or more. Both are units as standing has them.
+  covers(hood, hob) {
+    if (hob.unit.kind.holds !== "hob") return false;
+    const top = this.cooktop(hob), over = this.strip(bodyOf(hood), hob.line, ...top.t);
+    return Math.min(top.s[1], Math.max(...over)) - Math.max(top.s[0], Math.min(...over)) >= Math.min(top.s[1] - top.s[0], hood.width) / 2 - EPS;
+  }
+
+  // cooktop is where a hob sits on its unit (plan.OnTop): along the line (s) and out from it (t), in the middle of the
+  // worktop as large as there is room for, or the whole top of a cooker.
+  cooktop({ s0, s1, width, unit: { kind, module, gap, front } }) {
+    const { forward, edge, aside } = this.sits;
+    if (kind.own) return { s: [s0 + aside, s1 - aside], t: [gap, front] };
+    const model = this.model(module), s = (s0 + s1) / 2, t = (gap + front) / 2 + forward;
+    const wide = Math.min(model.width, width - edge) / 2, deep = Math.min(model.depth / 2, front - t - edge / 2);
+    return { s: [s - wide, s + wide], t: [t - deep, t + deep] };
+  }
+
+
+  // model is the appliance a unit holds, null for one that holds none.
+  model(module) {
+    const { holds } = this.kind(module.kind);
+    return holds ? this.option(holds, this.modelOf(module)) : null;
+  }
+
+  options(kind) { return optionsOf(this.catalog, kind); }
+  option(kind, id) { return optionOf(this.catalog, kind, id); }
+
+  // limits are the sizes a module may be given, [least, most] each, on a wall or standing free: null for the
+  // height when something else sets it, and for the distance to a wall when there is none.
+  limits(module, free = false) {
+    const kind = this.kind(module.kind), of = this.sizes[kind.row], filler = this.catalog.kitchen.filler;
+    return { width: kind.filler ? [filler.min, filler.max] : of.width, depth: of.depth, height: kind.height_by ? null : of.height, gap: free ? null : [0, this.sizes.wall_gap] };
+  }
+
+  // widths are the quick picks of a module's width: those its kind comes in that have room for its model,
+  // in order; none for a filler and for an appliance standing on its own, which comes as its model is.
+  widths(module) {
+    const { least } = this.comes(module);
+    return (this.kind(module.kind).widths || []).filter((w) => w >= least - EPS);
+  }
+
+  // withModel is a module holding another model: as wide as it is if that fits the model, else as the
+  // narrowest pick that does; an appliance on its own comes in its new model's sizes. It is null for a model that
+  // its kind does not take.
+  withModel(module, model) {
+    if (!this.kind(module.kind).models?.includes(model)) return null;
+    const { depth, height, ...rest } = module, next = { ...module, model };
+    if (this.kind(module.kind).own) return { ...rest, model, width: this.comes(next).width };
+    return { ...next, width: module.width >= this.comes(next).least - EPS ? module.width : this.widths(next)[0] };
+  }
+
+  // ofKind is a module turned into another kind of its row: as wide as it is where that kind comes so, else
+  // as the nearest it comes in, with its model where the kind takes it.
+  ofKind(module, id) {
+    const kind = this.kind(id), next = { kind: id, at: module.at, width: module.width, ...(module.gap ? { gap: module.gap } : {}) };
+    if (kind.models?.includes(module.model)) next.model = module.model;
+    return { ...next, width: kind.own ? this.comes(next).width : this.widthAt(next, module.width) };
+  }
+
+  // widthAt is the width a unit dragged to want becomes: the nearest quick pick; with none, or fine, any on
+  // the grid within its limits.
+  widthAt(module, want, fine = false) {
+    const widths = this.widths(module);
+    if (widths.length && !fine) return widths.reduce((a, b) => (Math.abs(b - want) < Math.abs(a - want) ? b : a));
+    return clamp(this.cell(want, fine), this.limits(module).width);
+  }
+
+  // nextWidth is a width a step up or down: the next quick pick that way, past the last of them a cell of the
+  // grid on, within the module's limits.
+  nextWidth(module, step) {
+    const widths = this.widths(module).filter((w) => (w - module.width) * step > EPS);
+    if (widths.length) return step > 0 ? widths[0] : widths.at(-1);
+    return clamp(this.cell(module.width + step * this.edit.grid), this.limits(module).width);
+  }
+
+  // ---- Lines: what a unit stands along -----------------------------------------------------------------------
+
+  // wallLines are the room's walls (named: their names and lengths) as lines a unit can stand along, with the run
+  // standing there.
+  wallLines(named) {
+    return edges(this.outline).map(([a, b], i) => {
+      const { name, length } = named[i];
+      const run = this.spec.runs.findIndex((r) => r.wall === i);
+      return { key: `wall:${i}`, wall: i, name, run: run >= 0 ? run : null, length, ...frame(a, { x: (b.x - a.x) / length, y: (b.y - a.y) / length }) };
+    });
+  }
+
+  // freeLine is the line of an island from its origin at an angle (none in the plan: 0).
+  freeLine(origin, angle = 0, run = null) {
+    return { key: run == null ? "island:new" : `run:${run}`, wall: -1, run, length: Infinity, angle, ...frame(origin, direction(angle)) };
+  }
+
+  // lineOf is the line a run stands along.
+  lineOf(run) {
+    const { wall, origin, angle } = this.spec.runs[run];
+    return wall < 0 ? this.freeLine(origin, angle, run) : { ...this.walls[wall], run };
+  }
+
+  // lines are the lines a unit can go on: the walls, and for one standing on the floor the islands.
+  lines(floor) {
+    return floor ? [...this.walls, ...this.spec.runs.flatMap((run, r) => (run.wall < 0 ? [this.lineOf(r)] : []))] : this.walls;
+  }
+
+  // along says whether a unit stands along a line: at the same wall, in whichever of its runs, or in the same
+  // island.
+  along(line, o) { return line.wall >= 0 ? o.line.wall === line.wall : line.run != null && o.run === line.run; }
+
+  // ---- What is in the way -------------------------------------------------------------------------------------
+
+  // A plan may come with things that run into each other: made by an earlier version, by other rules, or by hand in
+  // its file. That is an issue of the plan and stops no one from working on it: a thing is refused a place only for
+  // what it runs into there and does not where it stands now, and for reaching farther out of the room than it does.
+
+  // had is what a thing of the plan runs into where it stands, by their names (into), and how much of its floor is out
+  // of the room (out), by its own name: nothing for a new one.
+  had(id) {
+    if (!this.known.has(id)) {
+      const unit = this.units.find((o) => o.id === id), piece = this.pieces.find((p) => p.id === id);
+      const into = unit ? this.meets(unit, this.units.filter((o) => o !== unit)) : piece ? this.clashes(piece, this.pieces.filter((p) => p !== piece)) : [];
+      const out = unit ? this.outOf(floorOf(unit), this.tolerance.unit) : piece ? this.outOf(piece.corners, this.tolerance.furniture, piece.oval) : 0;
+      this.known.set(id, { into: new Set(into), out });
+    }
+    return this.known.get(id);
+  }
+
+  // tangled says whether a unit of the plan runs into anything, or past an end of its wall.
+  get tangled() {
+    this.knot ??= this.units.some((o) => this.had(o.id).into.size || this.had(o.id).out || o.s0 < this.ends(o.line).lo - EPS || o.s1 > this.ends(o.line).hi + EPS);
+    return this.knot;
+  }
+
+  // ends are those of a line: an island's has none.
+  ends({ wall, length }) { return wall < 0 ? { lo: -Infinity, hi: Infinity } : { lo: 0, hi: length }; }
+
+  // bounds are how far along a line a unit may stand: between the line's ends, or, for one standing on it already (own),
+  // as far past them as it stands now and no farther.
+  bounds(line, own = null) {
+    const { lo, hi } = this.ends(line), now = own && this.placedAt(own);
+    return now && this.along(line, now) ? { lo: Math.min(lo, now.s0), hi: Math.max(hi, now.s1) } : { lo, hi };
+  }
+
+  // occupants are the units along a line that a unit has to keep clear of: those that would run into it side by side,
+  // without the one excluded and those passed over (by their names); of units, as they may come to hang, or as they are.
+  occupants(line, unit, exclude, over = NONE, units = this.units) {
+    return units.filter((o) => this.along(line, o) && !same(o, exclude) && !over.has(o.id) && meet(o.unit.volumes, unit.volumes));
+  }
+
+  // obstacles are the stretches of a line a unit may not take: what the openings keep clear (of a unit at a wall, with
+  // the clearance round it; of one standing free, free, their bodies), the units not along it (the corner unit of the
+  // run round the corner, a wall cabinet in the corner) and the furniture, each where it is as high as the unit and
+  // reaches into its depth; none for those passed over (by their names); of units, as for occupants.
+  obstacles(line, unit, exclude, over = NONE, units = this.units) {
+    const bodies = [...units.filter((o) => !this.along(line, o) && !same(o, exclude)), ...this.pieces].flatMap((o) => (over.has(o.id) ? [] : o.bodies));
+    const out = [], kept = this.keepouts.filter((keep) => !over.has(keep.id));
+    if (line.wall >= 0 && !unit.free) out.push(...kept.map((keep) => this.takes(keep, line, unit)).filter(Boolean));
+    else bodies.push(...kept.map((keep) => keep.body));
+    for (const body of bodies) {
+      const stretch = this.reach(line, unit, body);
+      if (stretch) out.push(stretch);
     }
     return out;
   }
 
-  lineOf(run) { return run == null ? null : this.lines("floor").find((l) => l.run === run); }
-
-  at(line, s, t = 0) { return { x: line.origin.x + line.dir.x * s + line.normal.x * t, y: line.origin.y + line.dir.y * s + line.normal.y * t }; }
-
-  local(line, point) {
-    const rel = { x: point.x - line.origin.x, y: point.y - line.origin.y };
-    return { s: rel.x * line.dir.x + rel.y * line.dir.y, t: rel.x * line.normal.x + rel.y * line.normal.y };
+  // takes is the stretch of a wall a keepout takes from a unit, with the clearance round it (guarded, cleared), null
+  // when the two are nowhere in each other's way. A window's glass has no depth: in its way are the units of its own wall.
+  takes(keep, line, unit) {
+    if (keep.flat && keep.wall !== line.wall) return null;
+    const stretch = this.reach(line, this.guarded(unit, keep.flat), keep.body);
+    return stretch && this.cleared(stretch);
   }
 
-  // depth is how far a unit of a kind (with a model) reaches from its line.
-  depth(kind, model) {
-    const k = this.catalog.kitchen;
-    switch (kind.row) {
-      case "tall": return k.tall.depth;
-      case "free": return this.model(kind, model).depth;
-      case "wall": return kind.holds === "hood" && kind.front === "none" ? k.hood.depth : k.wall_cabinet.depth;
-      default: return k.worktop.depth;
+  // guarded is a unit at a wall as far round it as what an opening keeps clear stays off it (plan.takes): each volume
+  // to the clearance before its front (rules.door_clearance, which cleared keeps at its sides), or, from a window's
+  // glass (flat), however far it stands off its wall. guardOf is that room of a unit where it stands, as bodies.
+  guarded(unit, flat = false) {
+    const clearance = this.catalog.kitchen.rules.door_clearance;
+    return { ...unit, volumes: unit.volumes.map((v) => (flat ? { ...v, back: -Infinity, front: Infinity } : { ...v, front: v.front + clearance })) };
+  }
+  guardOf({ line, s0, s1, unit }) {
+    const { lo, hi } = this.cleared({ lo: s0, hi: s1 });
+    return this.guarded(unit).volumes.map(({ back, front, z0, z1 }) => ({ outline: footprint(line, lo, hi - lo, back, front), z0, z1 }));
+  }
+
+  // cleared is a stretch of a wall with the clearance units keep from an opening at either side (rules.door_clearance).
+  cleared({ lo, hi }) { const clearance = this.catalog.kitchen.rules.door_clearance; return { lo: lo - clearance, hi: hi + clearance }; }
+
+  // keepout is one of what an opening keeps clear (plan.Keepout) as placing reads it: with its name, whether it is
+  // flat (a window's glass, of no depth) and the room it takes.
+  keepout(keep, id = "") { return { ...keep, id, flat: !keep.zone.Depth, body: { outline: rectCorners(keep.zone), z0: keep.from, z1: keep.to } }; }
+
+  // keepoutsOf are what an opening keeps clear where it is (plan.keepouts): a door's or an arch's the floor one walks
+  // through it on, from the floor to the ceiling, as deep as a leaf opening into the room sweeps, else as a walkway or as
+  // it is wide; a window's its glass and its sill, proud of the wall, from a little under the sill (span; rules.
+  // window_sill_over_worktop: a worktop passes under it); a radiator's its own room.
+  keepoutsOf(opening) {
+    const { kind, wall, offset, width } = opening, { clear } = this.catalog.openings[kind], { rules } = this.catalog.kitchen;
+    const line = this.walls[wall], span = this.span(opening);
+    const keep = ([t0, t1], { z0, z1 }) => this.keepout({ zone: { Origin: at(line, offset, t0), Dir: line.dir, Length: width, Depth: t1 - t0 }, wall, from: z0, to: z1, clear });
+    if (clear === "passage") return [keep([0, swingsIn(opening) ? width : Math.min(width, rules.walkway)], { z0: 0, z1: this.spec.room.height })];
+    if (clear === "light") { const light = { ...span, z0: span.z0 - rules.window_sill_over_worktop }; return [keep([0, 0], light), keep([0, this.proud], light)]; }
+    return clear === "body" ? [keep(this.depthOf(opening), span)] : [];
+  }
+
+  // sweptOf is the floor a door's leaf sweeps opening into the room (plan.Opening.Sweep): its hinges, then the arc between
+  // where it is shut and where it stands open, counter-clockwise (from shut for hinges at its start, from open for hinges
+  // at its end), as finely as an ellipse is drawn; null for any other opening.
+  sweptOf(opening) {
+    if (!swingsIn(opening)) return null;
+    const { wall, offset, width, hinge } = opening, line = this.walls[wall], hinges = hinge ? offset + width : offset, steps = this.ellipseCorners / 4;
+    const arc = Array.from({ length: steps + 1 }, (_, i) => { const turn = direction((90 * i) / steps); return at(line, hinges + (hinge ? -width : width) * turn.x, width * turn.y); });
+    return [at(line, hinges), ...(hinge ? arc.reverse() : arc)];
+  }
+
+  // keptOff is the stretch of a wall that an opening on it may not share for one of its keepouts (keepoutsOf, wherever
+  // along the wall) to be clear of a unit or a piece of furniture (o), as meets and clashes have it: a unit of the wall
+  // with the clearance at its sides where the keepout meets it (takes: the same wherever along the wall, as for a
+  // window's glass, which meets no unit of another wall); where the keepout would reach into the room round a unit of
+  // another wall (guardOf), or into the bodies of one standing free or of furniture. null where nowhere.
+  keptOff(line, keep, o) {
+    const wall = o.line?.wall >= 0;
+    if (wall && (keep.flat || o.line.wall === line.wall)) return this.takes(keep, o.line, o.unit) && this.cleared({ lo: o.s0, hi: o.s1 });
+    const t0 = local(line, keep.zone.Origin).t, opening = { volumes: [{ back: t0, front: t0 + keep.zone.Depth, z0: keep.from, z1: keep.to }] };
+    const stretches = (wall ? this.guardOf(o) : o.bodies).map((body) => this.reach(line, opening, body)).filter(Boolean);
+    return stretches.length ? { lo: Math.min(...stretches.map((s) => s.lo)), hi: Math.max(...stretches.map((s) => s.hi)) } : null;
+  }
+
+  // reach is the stretch of a line where a body is as high as a unit standing along it and reaches into its depth; null
+  // when it does not.
+  reach(line, unit, body) {
+    let lo = Infinity, hi = -Infinity;
+    for (const v of unit.volumes) {
+      if (!high(v, body)) continue;
+      for (const s of this.strip(body.outline, line, v.back, v.front)) { lo = Math.min(lo, s); hi = Math.max(hi, s); }
     }
+    return lo <= hi ? { lo, hi } : null;
   }
 
-  // model is the appliance a unit of a kind holds: the model given, else the one it comes with; null for
-  // a unit that holds none.
-  model(kind, id) {
-    if (!kind.holds) return null;
-    const options = this.catalog.appliances.find((a) => a.key === kind.holds).value.options;
-    return options.find((o) => o.id === (id || kind.models[0]));
-  }
-
-  // widths are the widths a unit of a kind with a model may take: its own at least as wide as the model
-  // needs, a freestanding appliance its model's; null for a filler, which takes any.
-  widths(kind, model) {
-    if (kind.filler) return null;
-    const appliance = this.model(kind, model);
-    if (kind.row === "free") return [appliance.module || appliance.width];
-    return appliance?.module ? kind.widths.filter((w) => w >= appliance.module - EPS) : kind.widths;
-  }
-
-  // widthFor is the width a unit becomes with another model: as it is if that still fits the model, else
-  // the narrowest that does.
-  widthFor(kind, model, width) {
-    const widths = this.widths(kind, model);
-    if (!widths) return width;
-    return widths.find((w) => Math.abs(w - width) < EPS) ?? widths[0];
-  }
-
-  // occupants are the modules of a line's run that take a level, without the one excluded.
-  occupants(line, level, exclude) {
-    if (line.run == null) return [];
-    return this.spec.runs[line.run].modules.flatMap((m, index) => {
-      const kind = this.kind(m.kind);
-      if (!levels(kind.row).includes(level) || exclude && exclude.run === line.run && exclude.index === index) return [];
-      return [{ run: line.run, index, s0: m.at, s1: m.at + m.width, width: m.width, kind, model: m.model }];
+  // strip is how far along a line the part of an outline between two distances from it goes: the places of its
+  // corners; none when the outline is not there.
+  strip(outline, line, back, front) {
+    const out = [];
+    edges(outline.map((p) => local(line, p))).forEach(([p, q]) => {
+      if (p.t > back + EPS && p.t < front - EPS) out.push(p.s);
+      for (const edge of [back + EPS, front - EPS]) if ((p.t - edge) * (q.t - edge) < 0) out.push(p.s + ((q.s - p.s) * (edge - p.t)) / (q.t - p.t));
     });
-  }
-
-  // row is the row of a wall's blocked stretches a module of a kind keeps out of, as the server checks
-  // it: a freestanding appliance as a tall unit.
-  row(kind) { return kind.row === "free" ? "tall" : kind.row; }
-
-  // obstacles are the stretches of a line a module of a row may not take at a level: those the modules of
-  // other runs take within depth of it (the corner unit of the run round the corner, a wall cabinet in the
-  // corner), on the floor the dining table's, and those the wall's doors, windows and radiators keep clear
-  // of that row.
-  obstacles(line, level, depth, exclude, row) {
-    const out = line.wall >= 0 ? (this.blocked[line.wall] || []).filter((b) => b.rows.includes(row)).map((b) => ({ lo: b.lo, hi: b.hi })) : [];
-    // across is the stretch of the line a footprint takes within depth of it, null when none.
-    const across = (corners) => {
-      const local = corners.map((p) => this.local(line, p));
-      const t0 = Math.min(...local.map((c) => c.t)), t1 = Math.max(...local.map((c) => c.t));
-      if (t1 <= EPS || t0 >= depth - EPS) return null;
-      return { lo: Math.min(...local.map((c) => c.s)), hi: Math.max(...local.map((c) => c.s)) };
-    };
-    this.spec.runs.forEach((run, r) => {
-      if (r === line.run) return;
-      const other = this.lineOf(r) || this.walls[run.wall];
-      run.modules.forEach((m, index) => {
-        if (exclude && exclude.run === r && exclude.index === index) return;
-        const kind = this.kind(m.kind);
-        if (!levels(kind.row).includes(level)) return;
-        const stretch = across(this.footprint(other, m.at, m.width, 0, this.depth(kind, m.model)));
-        if (stretch) out.push(stretch);
-      });
-    });
-    if (level === "floor") for (const furniture of [...this.tables, ...this.chairs]) { const stretch = across(furniture.corners); if (stretch) out.push(stretch); }
     return out;
   }
 
   // openings are the doors and windows (and what else stands in the wall) of a line's wall, as stretches.
   openings(line) {
-    if (line.wall < 0) return [];
-    return this.spec.room.openings.filter((o) => o.wall === line.wall).map((o) => ({ lo: o.offset, hi: o.offset + o.width, kind: o.kind }));
+    return line.wall < 0 ? [] : this.spec.room.openings.filter((o) => o.wall === line.wall).map((o) => ({ lo: o.offset, hi: o.offset + o.width }));
   }
 
-  // target is the line a module of a level would go on for a point of the floor, and where along it.
-  target(point, level, depth) {
+  // clear says whether units stand or hang (placed: {line, at, unit, run, index}) in the room, off what its
+  // openings keep clear, the furniture, every other unit and each other, but for what each had (strict: for all). So
+  // must a hood that hangs at another height then, its hob moved from under it or to it.
+  clear(placed, strict = false) {
+    const rest = toStand(this.units.filter((o) => !placed.some((p) => same(o, p))));
+    const all = this.standing([...placed, ...rest]), hung = (o) => !o.unit.kind.chimney || near(o.unit.z0, this.placedAt(o).unit.z0);
+    const still = all.slice(placed.length).filter(hung), moved = all.filter((o) => !still.includes(o));
+    return moved.every((o, i) => {
+      const { into, out } = this.had(strict ? "" : o.id);
+      return this.outOf(floorOf(o), this.tolerance.unit) <= out + EPS && this.meets(o, [...still, ...moved.slice(0, i)]).every((id) => into.has(id));
+    });
+  }
+
+  // meets are the names of what a unit as standing has it runs into: what the openings keep clear, the furniture,
+  // and of the units given.
+  meets({ line, unit, s0, s1, bodies }, units) {
+    const kept = (keep) => {
+      if (line.wall < 0) return collide(bodies, [keep.body]);
+      const cut = this.takes(keep, line, unit);
+      return cut && shares(s0, s1, cut.lo, cut.hi);
+    };
+    return [...this.keepouts.filter(kept), ...[...this.pieces, ...units].filter((o) => collide(bodies, o.bodies))].map((o) => o.id);
+  }
+
+  // outOf is how much of a rectangle given by its corners, or with oval of the ellipse in it, is out of the room, in
+  // square metres: 0 for one that is within it.
+  outOf(corners, tolerance, oval = false) {
+    return this.within(corners, tolerance, oval) ? 0 : Math.max(2 * EPS, outside(oval ? this.oval(corners) : corners, this.outline));
+  }
+
+  // within says whether a rectangle given by its corners, or with oval the ellipse in it, is inside the room, up
+  // to a tolerance.
+  within(corners, tolerance, oval = false) { const own = grown(corners, -tolerance); return this.contains(oval ? this.oval(own) : own); }
+
+  // contains says whether a convex outline, counter-clockwise, is inside the room (geom.Polygon.ContainsOutline).
+  contains(outline) {
+    const walls = edges(this.outline);
+    return outline.every((p) => inside(this.outline, p)) && !this.outline.some((p) => strictlyInside(outline, p)) &&
+      !edges(outline).some(([p, q]) => walls.some(([a, b]) => crossing(p, q, a, b)));
+  }
+
+  // ---- Where a unit goes --------------------------------------------------------------------------------------
+
+  // target is the line a unit would go on for a point of the floor, and where along it the point is: the nearest
+  // wall or island, by the floor its units take. Null for a unit of the floor over the open floor, far from them
+  // all: it would stand free there. One standing free on its own (from) is no island to go to itself.
+  target(point, unit, from = null) {
+    const own = from && this.spec.runs[from.run], alone = from && this.alone(from.run);
     let best = null;
-    for (const line of this.lines(level)) {
-      const { s, t } = this.local(line, point);
-      const back = line.wall < 0 ? -this.islandBack() : 0;
-      const across = t < back ? back - t : t > depth ? t - depth : 0;
-      const along = s < 0 ? -s : s > line.length ? s - line.length : 0;
-      const away = Math.hypot(across, along);
-      if (!best || away + Math.abs(t - depth / 2) * 0.01 < best.away + Math.abs(best.t - depth / 2) * 0.01) best = { line, s, t, away };
+    for (const line of this.lines(unit.floor)) {
+      if (alone && line.run === from.run) continue;
+      const found = this.reached(line, point, unit, from);
+      if (!best || found.aim < best.aim) best = found;
     }
-    return best;
+    if (unit.floor && best.away >= this.edit.island && inside(this.outline, point)) return null;
+    // Moved along its own wall it stays in its run.
+    return own && best.line.wall >= 0 && own.wall === best.line.wall ? { ...best, line: this.lineOf(from.run) } : best;
   }
 
-  islandBack() { return this.catalog.kitchen.worktop.island_depth - this.catalog.kitchen.worktop.depth; }
+  // reached is how far a point is from the floor of a line (away, 0 over it) and where along the line it is: an
+  // island's whole floor, at a wall that the unit itself would take anywhere along it and that of the units there. aim
+  // tells two lines as far from it apart.
+  reached(line, point, unit, from) {
+    const { s, t } = local(line, point), wall = line.wall >= 0;
+    const there = wall && unit.floor ? this.units.filter((o) => o.unit.floor && this.along(line, o) && !same(o, from)).map((o) => ({ s0: o.s0, s1: o.s1, t0: o.unit.back, t1: o.unit.front })) : [];
+    const { lo, hi } = this.ends(line);
+    return [wall ? { s0: lo, s1: hi, t0: 0, t1: unit.front } : this.islandBox(line.run), ...there].map(({ s0, s1, t0, t1 }) => {
+      const away = Math.hypot(beyond(s, s0, s1), beyond(t, t0, t1));
+      return { line, s, away, aim: away + Math.abs(t - (t0 + t1) / 2) * 0.01 };
+    }).reduce((a, b) => (b.aim < a.aim ? b : a));
+  }
 
-  // snap moves a wanted start x of a module to a neighbour's edge, a wall's end, an obstacle's or an
-  // opening's edge within the magnet, or else to the grid from the line's start. fine: the fine grid,
-  // no magnet.
-  snap(line, level, width, x, others, obstacles, metresPerPixel, fine) {
-    const edges = [];
-    if (Number.isFinite(line.length)) edges.push(0, line.length);
+  // snap moves a wanted start x of a unit to a neighbour's edge, a wall's end, an obstacle's or an opening's
+  // edge within the magnet, or else to the grid from the line's start. fine: the fine grid, no magnet.
+  snap(line, width, x, others, obstacles, metresPerPixel, fine) {
+    const { lo, hi } = this.ends(line), edges = [lo, hi].filter(Number.isFinite);
     for (const o of others) edges.push(o.s0, o.s1);
-    for (const o of obstacles) edges.push(o.lo, o.hi);
-    for (const o of this.openings(line)) edges.push(o.lo, o.hi);
+    for (const o of [...obstacles, ...this.openings(line)]) edges.push(o.lo, o.hi);
     return this.edgeOrGrid(edges, width, x, metresPerPixel, fine);
   }
 
   // edgeOrGrid is where a stretch of a width wanted from x starts: its start or its end at the nearest
   // edge within the magnet, else on the grid from the line's start. fine: the fine grid, no magnet.
   edgeOrGrid(edges, width, x, metresPerPixel, fine) {
-    const grid = fine ? this.edit.fine : this.edit.grid;
     const magnet = fine ? 0 : this.edit.magnet * metresPerPixel;
     let best = null;
     for (const edge of edges) {
@@ -193,509 +570,1168 @@ export class Layout {
       }
     }
     if (best) return { x: best.x, edge: best.edge };
-    return { x: Math.round(x / grid) * grid, edge: null };
+    return { x: this.cell(x, fine), edge: null };
   }
 
-  // slideOpening is where a door, a window, a radiator or the riser goes along its wall for a wanted start
-  // x: lined up with the wall's ends and the other openings' edges within the magnet, else on the grid,
-  // never past the wall's ends; with the measures from it to the ends. Units do not stop it: one it ends up
-  // in front of is an issue of the plan, as when its offset is typed.
+  // offsets are the starts an opening may have along its wall: [least, most].
+  offsets({ wall, width }) { return this.startLimits(this.walls[wall], width); }
+
+  // startLimits are the starts a thing so wide may have along a line: within its bounds, a unit standing there (own)
+  // as far out as it stands now.
+  startLimits(line, width, own = null) { return starts(this.bounds(line, own), width); }
+
+  // slideOpening is where an opening goes along its wall for a wanted start x: lined up with the wall's ends
+  // and the other openings' edges within the magnet, else on the grid, never past the wall's ends; with the
+  // measures from it to the ends. Units do not stop it: one it ends up in front of is an issue of the plan,
+  // as when its offset is typed.
   slideOpening(index, x, metresPerPixel, fine) {
     const opening = this.spec.room.openings[index];
-    const line = this.walls[opening.wall];
-    const edges = [0, line.length];
+    const line = this.walls[opening.wall], { lo, hi } = this.ends(line);
+    const edges = [lo, hi];
     this.spec.room.openings.forEach((o, i) => { if (i !== index && o.wall === opening.wall) edges.push(o.offset, o.offset + o.width); });
-    const at = Math.min(Math.max(this.edgeOrGrid(edges, opening.width, x, metresPerPixel, fine).x, 0), line.length - opening.width);
-    const after = line.length - at - opening.width;
-    const labels = [{ s: at / 2, length: at }, { s: line.length - after / 2, length: after }].filter((l) => l.length > EPS);
-    return { ok: true, index, line, at, width: opening.width, labels };
+    const at = clamp(this.edgeOrGrid(edges, opening.width, x, metresPerPixel, fine).x, this.offsets(opening)), end = at + opening.width;
+    const labels = [{ s: (lo + at) / 2, length: at - lo }, { s: (end + hi) / 2, length: hi - end }].filter((l) => l.length > EPS);
+    return { line, at, width: opening.width, labels };
   }
 
-  // stretch is the free stretch of a line, between its ends and the obstacles, that a module centred at c
-  // goes into.
-  stretch(line, obstacles, c) {
-    let lo = Number.isFinite(line.length) ? 0 : -Infinity, hi = Number.isFinite(line.length) ? line.length : Infinity;
-    for (const o of obstacles) {
-      if (o.hi <= c) lo = Math.max(lo, o.hi);
-      else if (o.lo >= c) hi = Math.min(hi, o.lo);
-      else if (c - o.lo < o.hi - c) hi = Math.min(hi, o.lo); // the centre on the obstacle: the nearer side
-      else lo = Math.max(lo, o.hi);
+  // span is how high an opening is in its wall: from the floor to the ceiling for one of a kind that has no height. depthOf
+  // is how far off its wall it is, from and to (plan.Radiator, plan.Riser): one through the wall in the wall's thickness,
+  // one standing before it (a radiator, a riser) from its standoff, as deep as it is (a riser as deep as it is wide).
+  span({ kind, sill, height }) { return this.catalog.openings[kind].height ? { z0: sill, z1: sill + height } : { z0: 0, z1: this.spec.room.height }; }
+  depthOf({ kind, width }) {
+    const { through, depth, standoff } = this.catalog.openings[kind];
+    return through ? [-this.catalog.wall_thickness, 0] : [standoff, standoff + (depth || width)];
+  }
+
+  // openingSpot is where a new opening goes, on the walls given (all): the middle of the longest stretch of a wall, between
+  // its ends, free of the other openings it cannot share the wall with or that are in its way or it in theirs (blocking:
+  // a radiator and a door, on any wall), and with nothing in what it keeps clear (keptOff: the units, the furniture);
+  // where no wall has one, with no unit in it (furniture moves easily); else free of the openings alone. A door opening
+  // into the room goes where its leaf has room to open (swingOf), unless no such stretch has a start for that: what is
+  // given up last at each of those steps, never for a unit or furniture in its way. null when no stretch is long enough.
+  // index is its own place in the plan when it is there already.
+  openingSpot(opening, walls = this.walls.map((line) => line.wall), index = -1) {
+    const { openings } = this.spec.room, through = (o) => this.catalog.openings[o.kind].through, own = this.span(opening), { width } = opening;
+    for (const occupants of [[...this.units, ...this.pieces], this.units, []]) {
+      const free = walls.map((wall) => this.walls[wall]).flatMap((line) => {
+        const keeps = this.keepoutsOf({ ...opening, wall: line.wall, offset: 0 }), others = this.keepouts.filter((other) => other.opening !== index);
+        const taken = [...openings.filter((o, i) => i !== index && o.wall === line.wall && (through(o) && through(opening) || high(this.span(o), own))).map((o) => ({ lo: o.offset, hi: o.offset + o.width })),
+          ...keeps.flatMap((keep) => others.filter((other) => blocking(keep, other)).map((other) => this.keptOff(line, keep, { bodies: [other.body] }))),
+          ...occupants.flatMap((o) => keeps.map((keep) => this.keptOff(line, keep, o)))].filter(Boolean);
+        return this.freeStretches(this.ends(line), taken).filter((s) => roomFor(s, width)).map((s) => ({ ...s, line }));
+      });
+      for (const leaf of swingsIn(opening) ? [true, false] : [false]) {
+        let best = null;
+        for (const { lo, hi, line } of free) {
+          if (hi - lo <= (best?.length || 0) + EPS) continue;
+          const middle = clamp(this.cell((lo + hi - width) / 2), starts({ lo, hi }, width));
+          const offset = leaf ? this.swingOf({ ...opening, wall: line.wall }, { lo, hi }, middle) : middle;
+          if (offset !== null) best = { length: hi - lo, wall: line.wall, offset };
+        }
+        if (best) return { wall: best.wall, offset: best.offset };
+      }
     }
-    return { lo, hi };
+    return null;
   }
 
-  // solve puts a module of a width at x in a stretch of a line among others: the others on its left step
-  // left, those on its right step right, as far as it needs; if a side runs out of room the module moves
-  // over. Dropped onto a neighbour with no room on that side, the neighbour goes to the other side
-  // instead: two units of a packed run swap. It says where everything goes, or that the stretch is too
-  // short.
-  solve(others, width, x, { lo, hi }) {
-    const centre = (o) => (o.s0 + o.s1) / 2;
-    const inside = others.filter((o) => o.s1 > lo + EPS && o.s0 < hi - EPS);
-    const under = new Set(inside.filter((o) => o.s1 > x + EPS && o.s0 < x + width - EPS));
-    // Which side a neighbour goes to is settled where the module was dropped: moving it over to fit
-    // must not send a neighbour across.
-    const pass = (start, flip) => {
-      const isLeft = (o) => (centre(o) < x + width / 2) !== (flip && under.has(o));
-      const left = inside.filter(isLeft).sort((p, q) => q.s0 - p.s0);
-      const right = inside.filter((o) => !isLeft(o)).sort((p, q) => p.s0 - q.s0);
-      const moves = [];
-      let edge = start;
-      for (const o of left) {
-        const at = Math.min(o.s0, edge - o.width);
-        if (Math.abs(at - o.s0) > EPS) moves.push({ ...o, at });
-        edge = Math.min(edge, at);
-      }
-      const low = Math.min(edge, start);
-      edge = start + width;
-      for (const o of right) {
-        const at = Math.max(o.s0, edge);
-        if (Math.abs(at - o.s0) > EPS) moves.push({ ...o, at });
-        edge = Math.max(edge, at + o.width);
-      }
-      return { at: start, moves, low, high: Math.max(edge, start + width) };
-    };
-    const fit = (flip) => {
-      let result = pass(x, flip);
-      if (result.low < lo - EPS) result = pass(x + (lo - result.low), flip);
-      if (result.high > hi + EPS) result = pass(result.at - (result.high - hi), flip);
-      return { ...result, ok: result.low >= lo - EPS && result.high <= hi + EPS };
-    };
-    const plain = fit(false);
-    if (!under.size || plain.ok && Math.abs(plain.at - x) < width / 2) return plain;
-    const swapped = fit(true);
-    const better = swapped.ok && (!plain.ok || Math.abs(swapped.at - x) < Math.abs(plain.at - x) - EPS);
-    return better ? swapped : plain;
-  }
-
-  // place is where a module goes, asked to start at x on a line: what steps aside for it on each level it
-  // takes, and the distances to what stands either side. exclude: the module itself when it moves.
-  place(line, kind, width, x, exclude, model) {
-    const lv = levels(kind.row);
-    const depth = this.depth(kind, model);
-    let at = x, ok = true;
-    const moves = [];
-    // The floor first (a tall unit's own row), then the wall: a tall unit already moved stands fixed there.
-    for (const level of lv) {
-      const obstacles = this.obstacles(line, level, depth, exclude, this.row(kind));
-      let others = this.occupants(line, level, exclude);
-      if (level === "wall" && lv.length === 1) {
-        // Tall units stand fixed under a wall module: it hangs beside them.
-        obstacles.push(...others.filter((o) => o.kind.row === "tall").map((o) => ({ lo: o.s0, hi: o.s1 })));
-        others = others.filter((o) => o.kind.row !== "tall");
-      }
-      if (level === "wall" && lv.length === 2) others = others.filter((o) => o.kind.row !== "tall"); // moved with the floor
-      const free = this.stretch(line, obstacles, at + width / 2);
-      const result = this.solve(others, width, at, free);
-      if (level === lv[0]) at = result.at;
-      ok = ok && result.ok && Math.abs(result.at - at) < EPS;
-      for (const move of result.moves) if (!moves.some((m) => m.run === move.run && m.index === move.index)) moves.push(move);
+  // swingOf is where in a free stretch of a wall a door whose leaf opens into the room goes, wanted at a start: there when
+  // its leaf sweeps the floor within the walls from there (sweptOf; plan's check of openings), else at the start nearest
+  // it from which it does, of the stretch's ends and the grid between them (the one the middle of a stretch is put on),
+  // else the fine grid (the cells a door moves in with Alt). null when there is none.
+  swingOf(opening, stretch, wanted) {
+    const clear = (offset) => this.contains(this.sweptOf({ ...opening, offset }));
+    if (clear(wanted)) return wanted;
+    const [first, last] = starts(stretch, opening.width);
+    for (const step of [this.edit.grid, this.edit.fine]) {
+      const tried = [first, last];
+      for (let k = Math.ceil((first + EPS) / step); k * step < last - EPS; k++) tried.push(k * step);
+      const found = tried.filter(clear).sort((p, q) => Math.abs(p - wanted) - Math.abs(q - wanted) || p - q)[0];
+      if (found !== undefined) return found;
     }
-    return { line, at, width, kind, model, ok, moves, labels: this.labels(line, kind, at, width, moves, exclude, depth) };
+    return null;
   }
 
-  // labels are the free stretches either side of a placed module: to its neighbours, the obstacles or the
-  // wall's ends, at the module's own level.
-  labels(line, kind, at, width, moves, exclude, depth) {
-    const level = levels(kind.row)[0];
-    const edges = { left: Number.isFinite(line.length) ? 0 : null, right: Number.isFinite(line.length) ? line.length : null };
+  // freeStretches are the stretches of a line between its ends (lo and hi) that none of the obstacles takes, in order.
+  freeStretches({ lo, hi }, obstacles) {
+    const free = [];
+    let from = lo;
+    for (const o of [...obstacles].sort((a, b) => a.lo - b.lo)) {
+      if (from >= hi) break;
+      if (o.lo > from + EPS) free.push({ lo: from, hi: Math.min(o.lo, hi) });
+      from = Math.max(from, o.hi);
+    }
+    if (hi > from + EPS) free.push({ lo: from, hi });
+    return free;
+  }
+
+  // stretch is the free stretch of a line that a unit so wide centred at c goes into: the one c is in, else (c on an
+  // obstacle, or past an end) the nearest one it fits in, else the nearest one; of two as near, the one on the right.
+  // None (no room) where there is none.
+  stretch(ends, obstacles, c, width) {
+    const free = this.freeStretches(ends, obstacles), off = (s) => beyond(c, s.lo, s.hi);
+    const nearest = (stretches) => stretches.reduce((best, s) => (best && off(best) < off(s) - EPS ? best : s), null), there = nearest(free);
+    if (!there) return { lo: c, hi: c };
+    return (off(there) > EPS && nearest(free.filter((s) => roomFor(s, width)))) || there;
+  }
+
+  // ways are those for a unit to stand at x on a line, the others making room for it: those on its left step left, those
+  // on its right step right, as far as they need, each within the room it has itself; where one runs out of it the unit
+  // moves over. What stands on the floor makes room first, then what hangs on the wall, for those too: it never pushes
+  // what stands. The first way leaves each on the side its middle is on. The others send the first few of those it
+  // would stand in left and the rest right, so that two units of a packed run swap; so they do with what hangs where
+  // one of those comes to stand. The last let what hangs go past a unit that stays where it is. Unless strict, what
+  // each already runs into where it is (had) is not in its way, nor the end of the wall it reaches past. Each way says
+  // where everything goes and whether there is room (ok). A hob that goes takes the hood's height with it: after the ways
+  // with the hoods as they hang come those with them as they would hang in one of the ways before.
+  *ways(line, unit, x, from, strict) {
+    const heights = (units) => JSON.stringify(units.map((o) => o.unit.z0)), rest = this.units.filter((o) => !same(o, from));
+    const plans = [{ unit, units: rest }], known = new Set([heights([{ unit }, ...rest])]);
+    const hoods = [{ unit }, ...rest].some((o) => o.unit.kind.chimney);
+    for (const plan of plans) {
+      for (const way of this.waysPast(plan.units, line, plan.unit, x, from, strict)) {
+        yield way;
+        if (!hoods) continue;
+        const [own, ...units] = this.standing([{ ...from, line, unit, at: way.at }, ...toStand(rest, way.moves)]);
+        const key = heights([own, ...units]);
+        if (known.has(key)) continue;
+        known.add(key);
+        plans.push({ unit: own.unit, units: rest.map((o, i) => ({ ...o, unit: units[i].unit, bodies: this.bodies(o.line, o.s0, units[i].unit) })) });
+      }
+    }
+  }
+
+  // waysPast are the ways with the other units as given.
+  *waysPast(units, line, unit, x, from, strict) {
+    const { width } = unit, centre = (o) => (o.s0 + o.s1) / 2, before = (o) => centre(o) < x + width / 2;
+    const over = (id) => this.had(strict ? "" : id).into, beside = this.occupants(line, unit, from, over(unitId(from)), units), met = [...beside];
+    for (const o of met) met.push(...this.occupants(line, o.unit, from, over(o.id), units).filter((p) => !met.includes(p))); // who those beside it may push in their turn
+    // room is the stretch round c that what is not along the line leaves a unit (own, where it is in the plan), with the
+    // ends (its bounds, unless strict) and what is in its way it was found between (bounds, blocked).
+    const room = (u, c, own) => {
+      const bounds = this.bounds(line, strict ? null : own), blocked = this.obstacles(line, u, from, over(unitId(own)), units);
+      return { ...this.stretch(bounds, blocked, c, u.width), bounds, blocked };
+    };
+    // One judged by its own bodies where it goes (loose: a turned unit's floor) has no room of its own to keep to.
+    const asked = { unit, width, over: over(unitId(from)), ...(unit.loose ? { lo: -Infinity, hi: Infinity } : room(unit, x + width / 2, from)) };
+    const others = met.map((o) => ({ ...o, beside: beside.includes(o), over: over(o.id), ...room(o.unit, centre(o), o) })).sort((a, b) => a.s0 - b.s0);
+    const bars = (o, p) => !o.over.has(p.id) && meet(p.unit.volumes, o.unit.volumes);
+    // pass is where everything goes with the unit at start and left of those that may go either way on its left: what
+    // moves, and how far something is out of its room (short of its start, beyond its end). What hangs has the units that
+    // stay standing beside it for the ends of its room, or goes past them (hop).
+    const pass = (start, hop, left, either) => {
+      const moves = [], stay = () => toStand(others.filter((p) => p.unit.floor && !moves.some((m) => same(m, p))));
+      const within = (o, c) => (o.unit.floor || !o.blocked ? o : this.stretch(o.bounds, [...o.blocked, ...stay().filter((p) => bars(o, p)).map((p) => ({ lo: p.s0, hi: p.s1 }))], c, o.width));
+      const own = within(asked, x + width / 2);
+      let short = own.lo - start, beyond = start + width - own.hi;
+      for (const floor of unit.floor ? [true, false] : [false]) {
+        const barriers = hop && !floor ? stay() : [];
+        for (const side of [-1, 1]) {
+          const row = others.filter((o) => o.unit.floor === floor && (either.includes(o) ? left.includes(o) : before(o)) === side < 0);
+          for (const o of side < 0 ? row.reverse() : row) { // from the unit out
+            // Past the unit where it would run into that, then past those that moved to where it would run into them: a
+            // deep one and a shallow one may share a place.
+            const past = (p) => (side < 0 ? p.at - o.width : p.at + p.width);
+            let at = o.beside ? side * Math.max(side * o.s0, side * past({ at: start, width })) : o.s0;
+            for (let p; (p = [...moves, ...barriers].find((q) => bars(o, q) && shares(q.at, q.at + q.width, at, at + o.width))); ) at = past(p);
+            if (near(at, o.s0)) continue;
+            const has = hop ? o : within(o, centre(o));
+            moves.push({ ...o, at });
+            if (side < 0) short = Math.max(short, has.lo - at);
+            else beyond = Math.max(beyond, at + o.width - has.hi);
+          }
+        }
+      }
+      return { at: start, moves, short, beyond };
+    };
+    const fit = (...sides) => {
+      let way = pass(x, ...sides);
+      if (way.short > EPS) way = pass(x + way.short, ...sides);
+      if (way.beyond > EPS) way = pass(way.at - way.beyond, ...sides);
+      return { ...way, ok: way.short <= EPS && way.beyond <= EPS };
+    };
+    // parted are the ways to part a group: the list of those that go left.
+    const parted = (group) => {
+      const nearer = group.filter(before);
+      return [nearer, ...[...group, null].map((_, n) => group.slice(0, n)).filter((left) => left.length !== nearer.length || left.some((o) => !nearer.includes(o)))];
+    };
+    const under = others.filter((o) => o.beside && (unit.floor || !o.unit.floor) && shares(o.s0, o.s1, x, x + width)), hung = under.filter((o) => !o.unit.floor);
+    for (const hop of [false, true]) for (const floor of parted(under.filter((o) => o.unit.floor))) {
+      const sides = [hop, [...floor, ...hung.filter(before)], under], moves = [pass(x, ...sides), fit(...sides)].flatMap((way) => way.moves);
+      const hit = others.filter((o) => !o.unit.floor && !hung.includes(o) && moves.some((p) => p.unit.floor && bars(o, p) && shares(p.at, p.at + p.width, o.s0, o.s1)));
+      for (const up of parted(others.filter((o) => hung.includes(o) || hit.includes(o)))) yield fit(hop, [...floor, ...up], [...under, ...hit]);
+    }
+  }
+
+  // place is where a module goes, asked to start at x on a line: what steps aside for it, and the
+  // distances to what stands either side; why is the reason when it cannot. from: where it is now
+  // when it moves, null for a new one. Off a wall it has no distance to it. It goes where it was asked to, clear of
+  // everything or else of all but what each unit had; only then to the nearest place, again clear of everything first.
+  // exact is for a place asked for by its number: a neighbour goes to its other side for it, where in a drag the unit
+  // would stop at it. One that stays as and where it is stays the module it was and leaves the others so, whatever they
+  // stand in.
+  place(line, module, x, from = null, exact = false) {
+    const candidate = this.unitOn(module, line.wall < 0), was = from && this.placedAt(from);
+    const takes = ({ kind, module: { model }, width, volumes }) => JSON.stringify([kind.id, model, width, volumes]);
+    if (was && this.along(line, was) && near(was.s0, x) && takes(candidate) === takes(this.unit(was.unit.module, line.wall < 0))) {
+      return { line, module: was.unit.module, unit: was.unit, asked: x, at: was.s0, width: was.width, ok: true, why: "", moves: [], labels: this.labels(line, was.unit, was.s0, [], from) };
+    }
+    const clear = this.placeBy(line, candidate, x, from, true, exact), there = (placed) => placed.ok && near(placed.at, x);
+    if (there(clear) || !this.tangled) return clear;
+    const eased = this.placeBy(line, candidate, x, from, false, exact);
+    return there(eased) || eased.ok && !clear.ok ? eased : clear;
+  }
+
+  // placeBy is place's search for a unit as it stands on the line (candidate, unitOn), clear of everything (strict) or not.
+  placeBy(line, candidate, x, from, strict, exact) {
+    const { run, index } = from || {}, own = { run, index, line, at: x, unit: candidate };
+    const rest = toStand(this.units), hung = (at) => this.hanging(own, at, rest);
+    let unit = hung(x);
+    // The first way with room for all is the one to take, unless it has the unit far from where it was asked to (for an
+    // exact place, anywhere else) and another has it nearer.
+    const off = (way) => Math.abs(way.at - x), far = exact ? EPS : unit.width / 2;
+    let first = null, best = null;
+    for (const way of this.ways(line, unit, x, from, strict)) {
+      first ||= way;
+      if (!way.ok || best && off(way) > off(best) - EPS || !this.clear([{ ...own, at: way.at }, ...way.moves], strict)) continue;
+      best = way;
+      if (off(best) < far) break;
+    }
+    const { at, moves } = best || first, ok = !!best;
+    unit = hung(at); // a hood over another hob, or over none, than where it was asked to
+    const why = this.higher(unit, from) || (ok ? "" : NO_ROOM);
+    return { line, module: candidate.module, unit, asked: x, at, width: unit.width, ok: !why, why, moves, labels: this.labels(line, unit, at, moves, from) };
+  }
+
+  // hanging is a unit ({run, index, line, unit}) as it hangs at a start on its line among the others (rest, as standing
+  // takes them): a chimney hood at the height the hobs under it there ask for, anything else as it is.
+  hanging(own, at, rest = toStand(this.units)) {
+    return own.unit.kind.chimney ? this.standing([{ ...own, at }, ...rest])[0].unit : own.unit;
+  }
+
+  // labels are the free stretches either side of a placed unit: to its neighbours, the obstacles, the other walls
+  // (wallsIn) or the wall's ends.
+  labels(line, unit, at, moves, exclude) {
+    const end = at + unit.width;
+    let { lo: left, hi: right } = this.ends(line);
     const consider = (lo, hi) => {
-      if (hi <= at + EPS && (edges.left == null || hi > edges.left)) edges.left = hi;
-      if (lo >= at + width - EPS && (edges.right == null || lo < edges.right)) edges.right = lo;
+      if (hi <= at + EPS && hi > left) left = hi;
+      if (lo >= end - EPS && lo < right) right = lo;
     };
-    for (const o of this.occupants(line, level, exclude)) {
-      const moved = moves.find((m) => m.run === o.run && m.index === o.index);
-      const s0 = moved ? moved.at : o.s0;
+    for (const o of this.occupants(line, unit, exclude)) {
+      const s0 = startOf(o, moves);
       consider(s0, s0 + o.width);
     }
-    for (const o of this.obstacles(line, level, depth, exclude, this.row(kind))) consider(o.lo, o.hi);
+    for (const o of [...this.obstacles(line, unit, exclude), ...this.wallsIn(line, unit)]) consider(o.lo, o.hi);
     const out = [];
-    if (edges.left != null && at - edges.left > 0.0005) out.push({ s: (edges.left + at) / 2, length: at - edges.left });
-    if (edges.right != null && edges.right - at - width > 0.0005) out.push({ s: (at + width + edges.right) / 2, length: edges.right - at - width });
+    if (Number.isFinite(left) && at - left > SHOWN) out.push({ s: (left + at) / 2, length: at - left });
+    if (Number.isFinite(right) && right - end > SHOWN) out.push({ s: (end + right) / 2, length: right - end });
     return out;
   }
 
   // drag is where a module goes for a pointer at a point of the floor: on the line given, else the
   // nearest, its grabbed point under the pointer, snapped, the others stepping aside; a floor unit over
-  // the room's floor far from every wall's units and every island starts an island.
-  drag({ kind, width, model, from, grab, point, metresPerPixel, fine, line: on = null }) {
-    const level = levels(kind.row)[0];
-    const depth = this.depth(kind, model);
-    const target = on ? { line: on, s: this.local(on, point).s } : this.target(point, level, depth);
-    if (!target) return null;
-    if (!on && this.openFloor(point, kind, model)) return this.newIsland(point, kind, width, from, model);
-    const line = target.line;
-    const others = this.occupants(line, level, from);
-    const obstacles = this.obstacles(line, level, depth, from, this.row(kind));
-    const snapped = this.snap(line, level, width, target.s - grab, others, obstacles, metresPerPixel, fine);
-    return { ...this.place(line, kind, width, snapped.x, from, model), edge: snapped.edge };
+  // the room's floor far from every wall's units and every island stands free there. It is held grab along
+  // its width and behind (the middle of its depth when not said) behind its front. A caller that has found where
+  // it goes says so: the line, or free.
+  drag({ module, from, grab, behind, point, metresPerPixel, fine, line: on = null, free = false }) {
+    const over = free ? null : on ? { line: on, s: local(on, point).s } : this.target(point, this.unit(module), from);
+    if (!over) return this.newIsland(point, module, from, { grab, behind }, fine);
+    const { line, s } = over, unit = this.unitOn(module, line.wall < 0), beside = this.occupants(line, unit, from);
+    const snapped = this.snap(line, unit.width, s - grab, beside, this.obstacles(line, unit, from), metresPerPixel, fine);
+    const placed = this.place(line, module, snapped.x, from);
+    return { ...placed, edge: near(placed.at, snapped.x) ? snapped.edge : null };
   }
 
-  // openFloor says whether a point is where a floor unit dropped starts an island: on the room's floor,
-  // far from every wall's units and every island.
-  openFloor(point, kind, model) {
-    const level = levels(kind.row)[0];
-    return level === "floor" && inside(this.outline, point) && this.target(point, level, this.depth(kind, model)).away >= this.edit.island;
+  // again works a drag out anew in this layout, the plan having changed since: the thing dragged as it is now
+  // (from, null for a new one), asked to the same place of the same line (run is where the line's run is now) or to
+  // the same point of the open floor (aimed). Null when that line is gone.
+  again({ line, module, asked, aimed }, from, run) {
+    if (from) module = this.moduleAt(from);
+    if (aimed) return this.newIsland(aimed.point, module, from, aimed, aimed.fine);
+    const on = run ? this.lineOf(run.run) : this.walls[line.wall];
+    return on ? this.place(on, module, asked, from) : null;
   }
 
-  // newIsland is an island started under the pointer: the unit's middle at the point, its front facing
-  // the nearest wall, the island's back line on the room's grid. It fits when it stands in the room clear
-  // of the other runs.
-  newIsland(point, kind, width, from, model) {
+  // newIsland is a unit standing free under the pointer, its back line on the room's grid. One that stood free
+  // keeps the way it faces and the point it is held by (held: grab along its line, behind its front); any other
+  // has its middle there. A base unit then faces the nearest wall, where the worktops are; any other, the side
+  // with the most room, so that its doors open into it.
+  newIsland(point, module, from, { grab, behind }, fine) {
+    const { width, front: depth } = this.unitOn(module, true);
+    const run = from && this.spec.runs[from.run], free = run?.wall < 0;
+    const angle = free ? run.angle || 0 : this.facing(point, module, from), along = free ? grab : width / 2, back = free ? depth - (behind ?? depth / 2) : depth / 2;
+    const corner = at(frame(point, direction(angle)), -along, -back);
+    return { ...this.put(this.freeLine({ x: this.cell(corner.x, fine), y: this.cell(corner.y, fine) }, turned(angle)), 0, module, from), aimed: { point, grab, behind, fine } };
+  }
+
+  // put is a module standing at a place of a line and nowhere else, what is beside it where it was stepping aside (moves);
+  // clear there of all but what each had, or of everything (strict).
+  put(line, at, module, from, moves = [], strict = false) {
+    const unit = this.unitOn(module, line.wall < 0), { run, index } = from || {};
+    const why = this.higher(unit, from) || (this.clear([{ line, at, unit, run, index }, ...moves], strict) ? "" : NO_ROOM);
+    return { line, module: unit.module, unit, asked: at, at, width: unit.width, ok: !why, why, moves, labels: [] };
+  }
+
+  // facing is the angle of a module's line when it is put down on the open floor.
+  facing(point, module, from) {
     let wall = null, nearest = Infinity;
     for (const line of this.walls) {
-      const { s, t } = this.local(line, point);
-      const along = s < 0 ? -s : s > line.length ? s - line.length : 0;
-      const d = Math.hypot(Math.max(0, t), along);
+      const { s, t } = local(line, point), { lo, hi } = this.ends(line), d = Math.hypot(t, beyond(s, lo, hi));
       if (d < nearest) { nearest = d; wall = line; }
     }
-    const dir = { x: -wall.dir.x, y: -wall.dir.y };
-    const normal = { x: -dir.y, y: dir.x };
-    const depth = this.depth(kind, model), grid = this.edit.grid;
-    const origin = {
-      x: Math.round((point.x - dir.x * width / 2 - normal.x * depth / 2) / grid) * grid,
-      y: Math.round((point.y - dir.y * width / 2 - normal.y * depth / 2) / grid) * grid,
-    };
-    const angle = (Math.atan2(dir.y, dir.x) * 180) / Math.PI;
-    const line = { key: "island:new", wall: -1, run: null, origin, dir, normal, length: Infinity, angle };
-    const ok = this.standsClear(this.footprint(line, 0, width, -this.islandBack(), depth), from ? [from.run] : []);
-    return { line, at: 0, width, kind, model, ok, moves: [], labels: [], island: true };
+    const angle = angleOf({ x: -wall.dir.x, y: -wall.dir.y });
+    if (this.kind(module.kind).row === "base") return angle;
+    const room = (a) => this.ahead(point, direction(a + 90), from);
+    return [0, 90, 180, 270].map((turn) => angle + turn).reduce((a, b) => (room(b) > room(a) + EPS ? b : a));
   }
 
-  // footprint is the floor a stretch [s0, s0+width] x [t0, t1] of a line takes, as its four corners.
-  footprint(line, s0, width, t0, t1) {
-    return [[s0, t0], [s0 + width, t0], [s0 + width, t1], [s0, t1]].map(([s, t]) => this.at(line, s, t));
-  }
-
-  // standsClear says whether a footprint stands inside the room, clear of the dining tables and their
-  // chairs (but those moving: skip picks them) and of every floor unit of the runs not ignored.
-  standsClear(corners, ignore = [], skip = () => false) {
-    if (!corners.every((p) => inside(this.outline, p))) return false;
-    if ([...this.tables, ...this.chairs].some((furniture) => !skip(furniture) && overlap(corners, furniture.corners))) return false;
-    return this.spec.runs.every((run, r) => ignore.includes(r) || run.modules.every((m) => {
-      const kind = this.kind(m.kind);
-      if (!levels(kind.row).includes("floor")) return true;
-      const line = this.lineOf(r) || this.walls[run.wall];
-      const t0 = run.wall < 0 ? -this.islandBack() : 0;
-      return !overlap(corners, this.footprint(line, m.at, m.width, t0, this.depth(kind, m.model)));
-    }));
-  }
-
-  // islandBox is the stretch of its line an island's units take, and how far before and behind the line
-  // its worktop reaches.
-  islandBox(run, line = this.lineOf(run)) {
-    const modules = this.spec.runs[run].modules;
-    return {
-      line, s0: Math.min(...modules.map((m) => m.at)), s1: Math.max(...modules.map((m) => m.at + m.width)),
-      t0: -this.islandBack(), t1: Math.max(...modules.map((m) => this.depth(this.kind(m.kind), m.model))),
-    };
-  }
-
-  // islandCentre is the middle of an island's floor.
-  islandCentre(run) {
-    const b = this.islandBox(run);
-    return this.at(b.line, (b.s0 + b.s1) / 2, (b.t0 + b.t1) / 2);
-  }
-
-  // turned is where an island stands turned a quarter round its middle: its origin and angle.
-  turned(run) {
-    const b = this.islandBox(run), centre = this.islandCentre(run);
-    const angle = (this.spec.runs[run].angle + 90) % 360;
-    const dir = { x: Math.cos((angle * Math.PI) / 180), y: Math.sin((angle * Math.PI) / 180) };
-    const normal = { x: -dir.y, y: dir.x };
-    const s = (b.s0 + b.s1) / 2, t = (b.t0 + b.t1) / 2;
-    return { origin: { x: centre.x - dir.x * s - normal.x * t, y: centre.y - dir.y * s - normal.y * t }, angle };
-  }
-
-  // islandFits says whether an island stands in the room clear of the other runs at an origin and angle.
-  islandFits(run, { origin, angle }) {
-    const dir = { x: Math.cos((angle * Math.PI) / 180), y: Math.sin((angle * Math.PI) / 180) };
-    const line = { origin, dir, normal: { x: -dir.y, y: dir.x } };
-    const b = this.islandBox(run, line);
-    return this.standsClear(this.footprint(line, b.s0, b.s1 - b.s0, b.t0, b.t1), [run]);
-  }
-
-  // tableFits says whether a dining table moved by delta (and turned by turn degrees round its middle)
-  // stands with its chairs in the room, clear of the units and of other furniture.
-  tableFits(item, delta, turn = 0) {
-    const own = [...this.tables, ...this.chairs].filter((f) => f.item === item);
-    const table = own.find((f) => f.chair === undefined);
-    if (!table) return false;
-    const centre = rectCentre(table.rect), cos = Math.cos((turn * Math.PI) / 180), sin = Math.sin((turn * Math.PI) / 180);
-    const move = (p) => {
-      const x = p.x - centre.x, y = p.y - centre.y;
-      return { x: centre.x + x * cos - y * sin + delta.x, y: centre.y + x * sin + y * cos + delta.y };
-    };
-    return own.every((f) => this.standsClear(f.corners.map(move), [], (other) => other.item === item));
-  }
-
-  // ---- Chairs: each stands where its table's frame says (spec item.chairs), null for its model's own.
-
-  // tableFrame is a dining table's own frame: its middle, its width's direction, across it, its size.
-  tableFrame(item) {
-    const { rect, round } = this.tables.find((t) => t.item === item);
-    return { centre: rectCentre(rect), along: rect.Dir, side: { x: -rect.Dir.y, y: rect.Dir.x }, length: rect.Length, depth: rect.Depth, round };
-  }
-
-  // seats are where a table's chairs stand in its frame, as the plan file keeps them: the file's own, or
-  // those of the model where the server put them.
-  seats(item) {
-    const own = this.spec.items[item]?.chairs;
-    if (own) return own.map((seat) => ({ ...seat }));
-    const frame = this.tableFrame(item);
-    return this.chairs.filter((c) => c.item === item).map(({ rect }) => {
-      const centre = rectCentre(rect), facing = { x: -rect.Dir.y, y: rect.Dir.x };
-      const rel = { x: centre.x - frame.centre.x, y: centre.y - frame.centre.y };
-      return { x: dot(rel, frame.along), y: dot(rel, frame.side), facing: degrees(Math.atan2(dot(facing, frame.side), dot(facing, frame.along))) };
+  // ahead is how far the way from a point is free, to a wall, a unit standing on the floor or a piece of furniture.
+  ahead(point, dir, exclude) {
+    let far = Infinity;
+    const meets = (corners) => edges(corners).forEach(([a, b]) => {
+      const edge = { x: b.x - a.x, y: b.y - a.y }, rel = { x: a.x - point.x, y: a.y - point.y };
+      const across = dir.x * edge.y - dir.y * edge.x;
+      if (Math.abs(across) < EPS) return;
+      const t = (rel.x * edge.y - rel.y * edge.x) / across, u = (rel.x * dir.y - rel.y * dir.x) / across;
+      if (t > EPS && u >= -EPS && u <= 1 + EPS) far = Math.min(far, t);
     });
+    meets(this.outline);
+    for (const o of this.units) if (o.unit.floor && !same(o, exclude)) meets(floorOf(o));
+    for (const { bodies: [{ outline }] } of this.pieces) meets(outline);
+    return far;
   }
 
-  // chairCorners are the floor a chair takes where a seat puts it at a table (the server's SeatRect).
-  chairCorners(item, seat) {
-    const frame = this.tableFrame(item), chair = this.catalog.kitchen.chair;
-    const turn = (seat.facing * Math.PI) / 180;
-    const facing = { x: frame.along.x * Math.cos(turn) + frame.side.x * Math.sin(turn), y: frame.along.y * Math.cos(turn) + frame.side.y * Math.sin(turn) };
-    const across = { x: facing.y, y: -facing.x };
-    const centre = { x: frame.centre.x + frame.along.x * seat.x + frame.side.x * seat.y, y: frame.centre.y + frame.along.y * seat.x + frame.side.y * seat.y };
-    const at = (a, f) => ({ x: centre.x + across.x * a * chair.width / 2 + facing.x * f * chair.depth / 2, y: centre.y + across.y * a * chair.width / 2 + facing.y * f * chair.depth / 2 });
-    return [at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)];
+  // ---- Units standing free ------------------------------------------------------------------------------------
+
+  // islandBox is the stretch of its line an island's units take, and how far behind and before the line: the floor they
+  // take or, bodies, their own bodies, without a worktop's overhang.
+  islandBox(run, bodies = false) {
+    const units = this.units.filter((o) => o.run === run);
+    return { s0: Math.min(...units.map((o) => o.s0)), s1: Math.max(...units.map((o) => o.s1)), t0: Math.min(...units.map((o) => (bodies ? o.unit.gap : o.unit.back))), t1: Math.max(...units.map((o) => o.unit.front)) };
   }
 
-  // chairFits says whether a chair stands where a seat puts it: in the room, clear of the units, the other
-  // chairs and the other tables, and under its own table no further than its front (its middle off the top).
-  chairFits(item, chair, seat) {
-    const frame = this.tableFrame(item);
-    const onTop = frame.round ? Math.hypot(seat.x, seat.y) < frame.length / 2 : Math.abs(seat.x) < frame.length / 2 && Math.abs(seat.y) < frame.depth / 2;
-    return !onTop && this.standsClear(this.chairCorners(item, seat), [], (f) => f.item === item && (f.chair === undefined || f.chair === chair));
+  // islandMiddle is the middle of an island's units' own bodies in its line's frame (s along it, t out from it), what it
+  // turns round; islandCentre is that middle on the floor.
+  islandMiddle(run) {
+    const b = this.islandBox(run, true);
+    return { s: (b.s0 + b.s1) / 2, t: (b.t0 + b.t1) / 2 };
+  }
+  islandCentre(run) {
+    const { s, t } = this.islandMiddle(run);
+    return at(this.lineOf(run), s, t);
   }
 
-  // facingTable is the way a chair at a point of its table's frame faces: the table when it stands within a
-  // chair's depth of it (a long table: square to its nearest side), else the way it faced.
-  facingTable(item, x, y, facing) {
-    const frame = this.tableFrame(item), reach = this.catalog.kitchen.chair.depth;
-    if (frame.round) return Math.hypot(x, y) <= frame.length / 2 + reach ? degrees(Math.atan2(-y, -x)) : facing;
-    const beyond = { x: Math.abs(x) - frame.length / 2, y: Math.abs(y) - frame.depth / 2 };
-    if (Math.hypot(Math.max(0, beyond.x), Math.max(0, beyond.y)) > reach) return facing;
-    return beyond.x > beyond.y ? (x > 0 ? 180 : 0) : y > 0 ? -90 : 90;
+  // islandFits says whether an island stands clear in the room from an origin at an angle (strict: as clear() does).
+  islandFits(run, { origin, angle }, strict = false) {
+    const line = this.freeLine(origin, angle, run);
+    return this.clear(toStand(this.units.filter((o) => o.run === run)).map((o) => ({ ...o, line })), strict);
   }
 
-  // chairMove is where a chair dragged by delta on the floor goes (delta on the grid already): its seat,
-  // facing the table when it ends up beside it, and whether it fits there.
-  chairMove(item, chair, delta) {
-    const frame = this.tableFrame(item), seat = this.seats(item)[chair];
-    const x = seat.x + dot(delta, frame.along), y = seat.y + dot(delta, frame.side);
-    const next = { x, y, facing: this.facingTable(item, x, y, seat.facing) };
-    return { seat: next, ok: this.chairFits(item, chair, next) };
-  }
-
-  // chairAt is a new chair for a point of the floor at the table nearest it, facing that table when it is
-  // beside it; null without a table.
-  chairAt(point) {
-    let best = null;
-    for (const table of this.tables) {
-      const centre = rectCentre(table.rect), d = Math.hypot(point.x - centre.x, point.y - centre.y);
-      if (!best || d < best.d) best = { item: table.item, d };
+  // quarter is a unit turned a quarter round its middle, with the whole island it belongs to; one at a wall
+  // leaves it, the units beside it stepping aside where it needs the room, its middle where it was along the wall and
+  // its side as far from the wall as its back was. A unit at a wall or standing on its own that turns its back to a wall
+  // goes to it the other way round where there is room, else as it turned (turnedTo); one whose back comes close enough
+  // to be a wall's stands at it (backed). It returns the placement, or an island's new place ({run, origin, angle}); null
+  // for what hangs on a wall.
+  quarter({ run, index }) {
+    const from = { run, index }, own = this.placedAt(from), line = this.lineOf(run);
+    if (!own.unit.floor) return null;
+    if (line.wall >= 0) {
+      const unit = this.unitOn(own.unit.module, true), { module, z0, z1 } = unit, shape = { s0: 0, width: own.width, unit };
+      // Turned, its width runs away from the wall and its front looks back along it: backAt(s) is the line it stands
+      // on with its back at s along the wall.
+      const angle = turned(angleOf(line.dir) + 90), backAt = (s) => this.freeLine(at(line, s, own.unit.gap), angle);
+      const asks = this.turnedTo(backAt(own.s0 + (own.width + unit.front) / 2), shape, from).map((to) => local(line, to.origin).s - unit.front);
+      // The floor it will take, as a plain box where each line it tries puts it (the last, its body in the middle of
+      // where it was, also to stand free): as at a wall it may come to, else with the overhang its worktop has standing
+      // free, behind it. The box keeps to its room on the wall as the units there do, moving over in from a wall or off
+      // what stands there; but it never stands at the wall it leaves, so what that wall keeps clear for its own units (a
+      // window) is not in its way (free). Where that finds no place, the box only makes the units beside it step aside,
+      // each within its own room, and the unit is judged where it goes by its own bodies (loose): the wall's ends are not
+      // its, and what is under its worktop's overhang may stay. Of the places found, the first that is clear of everything
+      // (clean), else (a plan with errors) of all but what each had; found keeping clear of everything (strict); on the
+      // first line it tries; where it was asked to (off: how far the box moved from there), else at a wall, else the
+      // nearest: the box is only a guess at what is in its way, so the unit keeps its middle where its bodies let it.
+      const tries = (this.tangled ? [true, false] : [true]).flatMap((strict) => asks.flatMap((asked, i) => [false, true].flatMap((loose) => [...new Set([0, unit.back])].flatMap((back) => {
+        const deep = unit.front - back, volume = { back: own.unit.gap, front: own.unit.gap + own.width, z0, z1 };
+        return [...this.ways(line, { ...volume, width: deep, floor: true, free: true, loose, kind: {}, volumes: [volume] }, asked, from, strict)].flatMap((way) => {
+          const free = backAt(way.at + unit.front), off = Math.round(Math.abs(way.at - asked) / EPS), last = i === asks.length - 1;
+          let stood = null;
+          for (const clean of this.tangled ? [true, false] : [true]) {
+            const walled = (way.ok || !way.moves.length) && this.backed(free, shape, from, way.moves, clean);
+            if (walled) return [{ placed: walled, clean, strict, i, off }];
+            if (!last) continue;
+            stood = this.put(free, 0, module, from, way.moves, clean);
+            if (!way.ok) break;
+            if (stood.ok) return [{ placed: stood, clean, strict, i, off }];
+          }
+          return stood ? [{ placed: { ...stood, ok: false, why: way.ok ? stood.why : NO_ROOM }, clean: false, strict, i, off }] : [];
+        });
+      }))));
+      const moved = (t) => Number(t.off > 0), apart = (t) => Number(t.placed.line.wall < 0);
+      const found = tries.filter((t) => t.placed.ok).sort((a, b) => b.clean - a.clean || b.strict - a.strict || a.i - b.i || moved(a) - moved(b) || apart(a) - apart(b) || a.off - b.off)[0];
+      return (found || tries[0]).placed;
     }
-    if (!best) return null;
-    const frame = this.tableFrame(best.item);
-    const rel = { x: point.x - frame.centre.x, y: point.y - frame.centre.y };
-    const x = dot(rel, frame.along), y = dot(rel, frame.side);
-    const seat = { x, y, facing: this.facingTable(best.item, x, y, 90) };
-    return { item: best.item, seat, corners: this.chairCorners(best.item, seat), ok: this.chairFits(best.item, -1, seat) };
-  }
-
-  // chairSpot is a place for one more chair at a table, pushed in and facing it: along its long sides
-  // first, from their middles out, then at its ends (a round one: all round it); null when none is free.
-  chairSpot(item) {
-    const frame = this.tableFrame(item), chair = this.catalog.kitchen.chair;
-    const out = chair.depth / 2 - chair.depth * chair.tuck, grid = this.edit.grid;
-    const candidates = [];
-    if (frame.round) {
-      for (let k = 0; k < 24; k++) {
-        const angle = (k * 360) / 24, r = frame.length / 2 + out;
-        candidates.push({ x: r * Math.cos((angle * Math.PI) / 180), y: r * Math.sin((angle * Math.PI) / 180), facing: angle + 180 });
+    const { s, t } = this.islandMiddle(run), centre = at(line, s, t), angle = turned(line.angle + 90);
+    const start = at(frame(centre, direction(angle)), -s, -t);
+    const lines = this.alone(run) ? this.turnedTo(this.freeLine(start, angle), own, from) : [], moved = (shift) => ({ x: start.x + shift.x, y: start.y + shift.y });
+    const corners = this.units.filter((o) => o.run === run).flatMap((o) => floorOf({ ...o, line: this.freeLine(start, angle) }));
+    // As at a wall: clear of everything first, else (a plan with errors) of all but what each had; at the wall its back
+    // comes to, else standing free.
+    let free = null;
+    for (const clean of this.tangled ? [true, false] : [true]) {
+      for (const to of lines) {
+        const walled = this.backed(to, own, from, [], clean);
+        if (walled) return walled;
       }
-    } else {
-      const along = [0];
-      for (let s = grid; s <= frame.length / 2; s += grid) along.push(s, -s);
-      for (const sign of [-1, 1]) for (const s of along) candidates.push({ x: s, y: sign * (frame.depth / 2 + out), facing: -sign * 90 });
-      for (const sign of [1, -1]) candidates.push({ x: sign * (frame.length / 2 + out), y: 0, facing: 90 + sign * 90 });
+      const { shift, ok } = this.inward(corners, (by) => this.islandFits(run, { origin: moved(by), angle }, clean));
+      free = { run, origin: moved(shift), angle, ok, why: ok ? "" : NO_ROOM };
+      if (ok) break;
     }
-    return candidates.find((seat) => this.chairFits(item, -1, seat)) || null;
+    return free;
   }
 
-  // tableTop is the top of a dining table of a model standing with its middle at a point, square to the
-  // room: its corners and its line (a placement the views can draw).
-  tableTop(model, point) {
-    const table = this.catalog.appliances.find((a) => a.key === "dining").value.options.find((o) => o.id === model);
-    const origin = { x: point.x - table.width / 2, y: point.y - table.depth / 2 };
-    const line = { key: "table", wall: -1, run: null, origin, dir: { x: 1, y: 0 }, normal: { x: 0, y: 1 }, length: Infinity };
-    return { table, line, corners: this.footprint(line, 0, table.width, 0, table.depth) };
+  // turnedTo are the lines a unit turned round its middle to stand free on a line tries, in turn: that line moved along
+  // its front so that its back is as far from the wall behind it as its body was where it stood (from), when that is
+  // close enough to be that wall's; then the line as it is.
+  turnedTo(line, own, from) {
+    const wall = this.wallBehind(line, own);
+    if (!wall) return [line];
+    const side = Math.min(...bodyOf(this.placedAt(from)).map((p) => local(wall.line, p).t)), by = Math.max(side, 0) - wall.t;
+    if (side > this.sizes.wall_gap + EPS || near(by, 0)) return [line];
+    return [{ ...line, origin: at(line, 0, by) }, line];
   }
 
-  // newTable is where a dining table of a model goes with its middle near a point: on the room's grid, and
-  // whether it stands clear of the units and the other tables there.
-  newTable(model, point) {
-    const grid = this.edit.grid;
-    const top = this.tableTop(model, { x: Math.round(point.x / grid) * grid, y: Math.round(point.y / grid) * grid });
-    return { ...top, centre: { x: top.line.origin.x + top.table.width / 2, y: top.line.origin.y + top.table.depth / 2 }, ok: this.standsClear(top.corners) };
+  // backed is a unit turned to stand free on a line put instead at the wall its back is along, as far off it as its back
+  // is, those it moved from its way where they went (moves). Null when there is no such wall, the back is too far from
+  // it to be that wall's, or there is no room for it there.
+  backed(line, own, from, moves = [], strict = false) {
+    const wall = this.wallBehind(line, own);
+    if (!wall || wall.t > this.sizes.wall_gap + EPS) return null;
+    const placed = this.put(wall.line, wall.at, { ...own.unit.module, gap: wall.t > EPS ? wall.t : 0 }, from, moves, strict);
+    return placed.ok ? placed : null;
   }
 
-  // tableSpot is a place for a new dining table of a model: the clear place nearest the room's middle,
-  // null when there is none.
-  tableSpot(model) {
-    const xs = this.outline.map((p) => p.x), ys = this.outline.map((p) => p.y);
-    const middle = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
-    let best = null;
-    for (let x = Math.min(...xs); x <= Math.max(...xs); x += this.edit.grid * 2) {
-      for (let y = Math.min(...ys); y <= Math.max(...ys); y += this.edit.grid * 2) {
-        const placed = this.newTable(model, { x, y });
-        const d = Math.hypot(placed.centre.x - middle.x, placed.centre.y - middle.y);
-        if (placed.ok && (!best || d < best.d)) best = { ...placed, d };
-      }
+  // inward is the least a footprint (the corners of each thing on it) moves to stand in the room (shift), and whether it
+  // stands there (ok, by stands): not at all, in from every wall it is past, or where two meet at a corner of the room
+  // that looks into it, from one of them.
+  inward(corners, stands) {
+    const from = this.walls.flatMap((line) => {
+      const out = Math.min(...corners.filter((p) => !inside(this.outline, p)).map((p) => {
+        const { s, t } = local(line, p), { lo, hi } = this.ends(line);
+        return s > lo - EPS && s < hi + EPS ? t : 0;
+      }), 0);
+      return out ? [{ x: -line.normal.x * out, y: -line.normal.y * out }] : [];
+    });
+    const all = from.reduce((sum, by) => ({ x: sum.x + by.x, y: sum.y + by.y }), { x: 0, y: 0 });
+    const shift = [{ x: 0, y: 0 }, ...from, all].sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y)).find(stands);
+    return { shift: shift || all, ok: !!shift };
+  }
+
+  // wallBehind is the wall a unit standing free on a line has its back along, the nearest behind it (or its back in it
+  // by less than half its depth), and where on it the unit starts. Null when there is none as long as the unit.
+  wallBehind(line, { s0, width, unit }) {
+    let near = null;
+    for (const wall of this.walls) {
+      if (dot(wall.dir, line.dir) < 1 - EPS) continue;
+      const { s, t } = local(wall, at(line, s0));
+      const ends = this.ends(wall);
+      if (t < -unit.front / 2 || near && t > near.t || beyond(s + width / 2, ends.lo, ends.hi) > 0 || !roomFor(ends, width)) continue;
+      near = { line: wall, at: clamp(s, starts(ends, width)), t };
     }
-    return best;
+    return near;
   }
 
-  // nudgeOpening moves an opening by a step along its wall, to the grid.
-  nudgeOpening(index, step) { return this.slideOpening(index, this.spec.room.openings[index].offset + step, 0, false); }
+  // ---- Where a new unit goes ------------------------------------------------------------------------------------
 
   // nudge moves a placed module by a step along its line.
   nudge(from, step) {
-    const module = this.spec.runs[from.run].modules[from.index];
-    return this.place(this.lineOf(from.run), this.kind(module.kind), module.width, module.at + step, from, module.model);
+    const module = this.moduleAt(from);
+    return this.place(this.lineOf(from.run), module, module.at + step, from);
   }
 
-  // resize gives a placed module another width (and model), from where it starts; the others step aside.
-  resize(from, width, model = this.spec.runs[from.run].modules[from.index].model) {
-    const module = this.spec.runs[from.run].modules[from.index];
-    return this.place(this.lineOf(from.run), this.kind(module.kind), width, module.at, from, model);
+  // change gives a placed module other sizes, another model or kind where it stands; the others step aside.
+  change(from, module) { return this.place(this.lineOf(from.run), module, module.at, from); }
+
+  // widest is how wide, short of what is asked, a placed module could become where it stands: 0 when not even as wide
+  // as it is.
+  widest(from, module) {
+    const { fine } = this.edit, has = this.moduleAt(from).width, fits = (width) => width < module.width - EPS && this.change(from, { ...module, width }).ok;
+    let n = Math.ceil(module.width / fine - EPS) - 1;
+    while (n * fine > has + EPS && !fits(n * fine)) n--;
+    let wide = n * fine > has + EPS ? n * fine : fits(has) ? has : 0;
+    if (wide) while (fits(wide + MM)) wide += MM;
+    return wide;
   }
 
-  // spot is where a new module of a kind goes when added without dragging: a hood over the hob, else
-  // beside the module selected, else in the first free stretch of the walls that fits it, the walls with
-  // a run first; on the wall row over the base modules. Null when no wall has room.
-  spot(kind, width, near, model) {
-    const level = levels(kind.row)[0];
-    const depth = this.depth(kind, model);
-    if (kind.holds === "hood") {
-      for (const [run, r] of this.spec.runs.entries()) {
-        const line = this.lineOf(run);
-        const hob = r.modules.find((m) => this.kind(m.kind).holds === "hob");
-        if (!hob || line.wall < 0) continue;
-        const placed = this.place(line, kind, width, hob.at + (hob.width - width) / 2, null, model);
-        if (placed.ok && placed.moves.length === 0) return placed;
+  // spot is where a new module goes when added without dragging: a hood over a hob, the one selected first; else a
+  // wall unit over the unit selected; else beside the unit selected; else in the first free stretch of the walls that
+  // fits it, the walls with a run first, on the wall row over the base units. Over a unit, nothing else moves. Null
+  // when no wall has room.
+  spot(module, selected) {
+    const unit = this.unit(module), width = unit.width, high = this.higher(unit, null);
+    if (high) return { ok: false, why: high };
+    if (unit.kind.holds === "hood") {
+      const hobs = this.units.filter((o) => o.unit.kind.holds === "hob" && o.line.wall >= 0).sort((p, q) => same(q, selected) - same(p, selected));
+      for (const o of hobs) {
+        const placed = this.serving(o.line, module, o.s0 + (o.width - width) / 2, o, (p) => this.covers({ line: p.line, s0: p.at, s1: p.at + width, width, unit: p.unit }, o));
+        if (placed) return placed;
       }
     }
-    if (near?.type === "module") {
-      const line = this.lineOf(near.run);
-      const module = this.spec.runs[near.run].modules[near.index];
-      const above = level === "wall" && levels(this.kind(module.kind).row)[0] === "floor";
-      if (line && (line.wall >= 0 || level === "floor")) {
-        // Above the unit only where it is free there; beside it the others may step aside.
-        if (above) {
-          const placed = this.place(line, kind, width, module.at, null, model);
-          if (placed.ok && !placed.moves.length && Math.abs(placed.at - module.at) < EPS) return placed;
-        }
-        for (const x of [module.at + module.width, module.at - width]) {
-          const placed = this.place(line, kind, width, x, null, model);
-          if (placed.ok) return placed;
-        }
+    const beside = selected?.type === "module" && this.placedAt(selected);
+    if (beside) {
+      const line = this.lineOf(selected.run);
+      if (line.wall >= 0 || unit.floor) {
+        // Over it, from its start; else against it on either side (sides: where it stands then, if it stepped aside), the
+        // others stepping aside, before anywhere they make room.
+        const over = !unit.floor && beside.unit.floor && this.serving(line, module, beside.s0, beside);
+        if (over) return over;
+        const sides = (s0) => [s0 + beside.width, s0 - width], tried = sides(beside.s0).map((x) => this.place(line, module, x));
+        const against = (placed) => sides(startOf(beside, placed.moves)).some((x) => near(placed.at, x));
+        const placed = tried.find((p) => p.ok && against(p)) || tried.find((p) => p.ok);
+        if (placed) return placed;
       }
     }
-    const walls = [...this.walls].sort((p, q) => (p.run == null) - (q.run == null) || p.wall - q.wall);
-    for (const line of walls) {
-      const taken = [...this.occupants(line, level, null).map((o) => ({ lo: o.s0, hi: o.s1 })), ...this.obstacles(line, level, depth, null, this.row(kind))];
-      const starts = level === "wall" ? this.occupants(line, "floor", null).filter((o) => o.kind.row === "base").map((o) => o.s0) : [];
-      starts.push(0, ...taken.map((o) => o.hi));
-      for (const x of starts.sort((p, q) => p - q)) {
-        if (x < -EPS || x + width > line.length + EPS) continue;
-        if (taken.every((o) => o.hi <= x + EPS || o.lo >= x + width - EPS)) return this.place(line, kind, width, x, null, model);
+    for (const line of [...this.walls].sort((p, q) => (p.run == null) - (q.run == null) || p.wall - q.wall)) {
+      const free = this.freeFor(line, unit).filter((s) => roomFor(s, width));
+      const bases = unit.floor ? [] : this.units.filter((o) => this.along(line, o) && o.unit.kind.row === "base").map((o) => o.s0);
+      for (const x of [...bases, ...free.map((s) => s.lo)].sort((p, q) => p - q)) {
+        if (!free.some((s) => beyond(x, ...starts(s, width)) < EPS)) continue;
+        const placed = this.place(line, module, x);
+        if (placed.ok) return placed;
       }
     }
     return null;
   }
+
+  // serving is where a new module goes on a wall over a unit standing there (served), nothing else moving: asked to
+  // start at x, else at the start nearest x in a free stretch of the wall for it as it would hang at x (a hood over a
+  // hob), over some of the unit and as serves says of the place. Null when there is none.
+  serving(line, module, x, served, serves = () => true) {
+    const unit = this.hanging({ line, unit: this.unit(module) }, x), { width } = unit, over = (at, wide) => shares(at, at + wide, served.s0, served.s1);
+    const nearest = this.freeFor(line, unit).filter((s) => roomFor(s, width)).map((s) => clamp(x, starts(s, width))).filter((at) => !near(at, x));
+    for (const at of [x, ...nearest.sort((p, q) => Math.abs(p - x) - Math.abs(q - x))].filter((at) => over(at, width))) {
+      const placed = this.place(line, module, at);
+      if (placed.ok && !placed.moves.length && over(placed.at, placed.width) && serves(placed)) return placed;
+    }
+    return null;
+  }
+
+  // freeFor are the free stretches of a line for a unit: between its ends, clear of what is in its way there, of the
+  // units it would run into and of the room's other walls (wallsIn).
+  freeFor(line, unit) {
+    return this.freeStretches(this.ends(line), [...this.obstacles(line, unit), ...this.occupants(line, unit).map((o) => ({ lo: o.s0, hi: o.s1 })), ...this.wallsIn(line, unit)]);
+  }
+
+  // wallsIn are the stretches of a line that the room's other walls take for a unit: where they come into its depth (a
+  // cut corner's).
+  wallsIn(line, unit) {
+    return this.walls.filter((w) => w.wall !== line.wall).map((w) => {
+      const { lo, hi } = this.ends(w);
+      return this.reach(line, unit, { outline: [at(w, lo), at(w, hi)], z0: 0, z1: this.spec.room.height });
+    }).filter(Boolean);
+  }
+
+  // ---- Furniture ------------------------------------------------------------------------------------------------
+
+  // piece is a piece of furniture on the floor (plan.piece): the corners of its rectangle, from its back; a
+  // round or an oval table is the ellipse in it. item is the place of its table or bench in the plan, or what the plan
+  // would say of it; of is then its place, where it has one: it, with the number of a chair or of a bench's seat
+  // (part), is the piece's name (id).
+  piece(name, item, corners, { of = item, ...rest } = {}) {
+    const { oval, height } = this.furniture(this.spec.items[item] || item);
+    const id = typeof of === "number" ? keyOf({ type: name, item: of, index: rest.part, chair: rest.chair }) : "";
+    return { id, name, item, corners, oval: name === "table" && oval, height: name === "chair" ? this.catalog.kitchen.chair.back : height, ...rest };
+  }
+
+  // pieceBodies are what a piece of furniture takes of the room: all its height, a table its top and, in from
+  // its edge, the room its legs stand round.
+  pieceBodies({ name, corners, oval, height }) {
+    const floor = (margin) => { const own = margin ? grown(corners, -margin) : corners; return oval ? this.oval(own) : own; };
+    if (name !== "table") return [{ outline: floor(0), z0: 0, z1: height }];
+    const { top, under } = this.catalog.kitchen.table;
+    return [{ outline: floor(0), z0: height - top, z1: height }, { outline: floor(under), z0: 0, z1: height - top }];
+  }
+
+  // standsClear says whether pieces of furniture stand in the room, off the units, what the openings keep
+  // clear and the other furniture but what skip picks, each but for what it had.
+  standsClear(pieces, skip = () => false, also = []) {
+    const others = [...this.pieces.filter((p) => !skip(p)), ...also];
+    return pieces.every((piece) => {
+      const { into, out } = this.had(piece.id);
+      return this.outOf(piece.corners, this.tolerance.furniture, piece.oval) <= out + EPS && this.clashes(piece, others).every((id) => into.has(id));
+    });
+  }
+
+  // clashes are the names of what a piece of furniture runs into: the units, what the openings keep clear, and of the
+  // pieces given.
+  clashes(piece, pieces) {
+    const own = this.pieceBodies(piece);
+    return [...this.units.filter((o) => collide(own, o.bodies)), ...this.keepouts.filter((keep) => collide(own, [keep.body])), ...pieces.filter((other) => this.clash(piece, other))].map((o) => o.id);
+  }
+
+  // clash says whether two pieces stand in one place; a table's top may reach over the edge of a bench's seat.
+  clash(one, other) {
+    const bodies = (p, by) => this.pieceBodies(p.name === "bench" && by.name === "table" ? { ...p, corners: this.seatEdge(p.corners) } : p);
+    return collide(bodies(one, other), bodies(other, one));
+  }
+
+  // seatEdge is a bench's seat without the edge a table's top may reach over: its corners go from its back.
+  seatEdge([a, b, c, d]) {
+    const deep = Math.hypot(d.x - a.x, d.y - a.y), keep = (deep - this.catalog.kitchen.bench.table_over) / deep;
+    const part = (p, q) => ({ x: p.x + (q.x - p.x) * keep, y: p.y + (q.y - p.y) * keep });
+    return [a, b, part(b, c), part(a, d)];
+  }
+
+  // furniture is the table or the bench an item is (plan.Furniture): its model with the item's own shape and
+  // sizes, oval for a top with no sides (a round one's too); a round table is as wide as the smaller of them.
+  furniture(item) {
+    const model = this.option(item.kind, item.model);
+    const out = { ...model, shape: item.shape || model.shape, width: item.width || model.width, depth: item.depth || model.depth };
+    if (out.shape === "round") out.width = out.depth = Math.min(out.width, out.depth);
+    return { ...out, oval: !!out.shape && out.shape !== "rectangle" };
+  }
+
+  // frameOf is an item's own frame (at, local): from its middle along its width, its half sizes and whether its edge is
+  // an oval's (a round one's too).
+  frameOf(item) {
+    const { width, depth, oval } = this.furniture(item);
+    return { ...frame({ x: item.x, y: item.y }, direction(item.angle || 0)), half: { x: width / 2, y: depth / 2 }, oval };
+  }
+
+  // piecesOf are the pieces an item is, where it says, with chairs where the seats say; index is its place in the
+  // plan, none for a new one.
+  piecesOf(item, seats = [], index = undefined) {
+    const of = this.frameOf(item), { x, y } = of.half, deep = this.catalog.kitchen.bench.seat_depth;
+    const on = (...corners) => corners.map(([u, v]) => at(of, u, v));
+    // Each of a bench's seats goes from its back: one along its width, one back along its depth (plan.furnish).
+    if (item.kind === "bench") return [on([-x, -y], [x, -y], [x, deep - y], [-x, deep - y]), on([-x, y], [-x, deep - y], [deep - x, deep - y], [deep - x, y])].map((corners, part) => this.piece("bench", item, corners, { of: index, part }));
+    return [this.piece("table", item, on([-x, -y], [x, -y], [x, y], [-x, y]), { of: index }), ...seats.map((seat, chair) => this.piece("chair", item, this.chairCorners(of, seat), { of: index, chair }))];
+  }
+
+  // itemFits says whether a table with its chairs, or a bench, moved by delta (and turned by turn degrees round
+  // its middle) stands clear.
+  itemFits(index, delta, turn = 0) {
+    const item = this.spec.items[index], moved = { ...item, x: item.x + delta.x, y: item.y + delta.y, angle: (item.angle || 0) + turn };
+    return this.standsClear(this.piecesOf(moved, this.seats(index), index), (p) => p.item === index);
+  }
+
+  // quarterItem is a table with its chairs or a bench turned a quarter round its middle, in from the walls it would
+  // reach past: its new place, and whether it stands clear there.
+  quarterItem(index) {
+    const item = this.spec.items[index], angle = turned((item.angle || 0) + 90);
+    const { shift, ok } = this.inward(this.piecesOf({ ...item, angle }, this.seats(index)).flatMap((p) => this.pieceBodies(p).flatMap((b) => b.outline)), (by) => this.itemFits(index, by, 90));
+    return { item: { x: item.x + shift.x, y: item.y + shift.y, angle }, ok };
+  }
+
+  // newItem is a new table or bench standing where an item says, as it would be drawn and whether it stands clear;
+  // also are pieces that will stand there with it, index the place in the plan of the one it stands in for. Of the
+  // chairs its model comes with it brings those there is room for.
+  newItem(item, also = [], index = undefined) {
+    const skip = (p) => p.item === index;
+    const { width, depth, height } = this.furniture(item), comes = item.chairs || this.comesWith[item.model] || [];
+    const seats = comes.filter((seat) => this.standsClear(this.piecesOf(item, [seat]).slice(1), skip, also));
+    const full = seats.length === comes.length, [table] = this.piecesOf(item), { corners: [corner] } = table;
+    return { item: full ? item : { ...item, chairs: seats }, pieces: this.piecesOf(item, seats), full, line: this.freeLine(corner, item.angle), at: 0, width, depth, height,
+      ok: this.standsClear(this.piecesOf(item, [], index), skip, also) };
+  }
+
+  // itemAt is where a new table or bench of a model goes for a point of the floor: a table with its middle
+  // there, on the room's grid; a bench in the room's corner when the point is near where it would stand there
+  // and there is room for it. With it goes what comes with it there (set): all of it, as newItem has each.
+  itemAt(kind, model, point, fine, set = (placed) => [placed]) {
+    const here = this.newItem({ kind, model, x: this.cell(point.x, fine), y: this.cell(point.y, fine), angle: 0 });
+    const away = (p) => Math.hypot(p.item.x - point.x, p.item.y - point.y);
+    const corners = kind === "bench" ? this.corners(model).filter((p) => away(p) < this.edit.island).sort((a, b) => away(a) - away(b)) : [];
+    const all = [...corners, here].map(set);
+    return all.find(stand) || all[0];
+  }
+
+  // corners are a bench of a model in each corner of the room: along the wall that starts there and back along
+  // the one that ends there.
+  corners(model) {
+    const { width, depth } = this.option("bench", model);
+    return this.walls.flatMap((line, i) => {
+      const before = this.walls[(i + this.walls.length - 1) % this.walls.length];
+      if (dot(before.dir, line.normal) > -1 + EPS) return []; // not a square corner of the room
+      const { x, y } = at(line, width / 2, depth / 2);
+      return [this.newItem({ kind: "bench", model, x, y, angle: turned(angleOf(line.dir)) })];
+    });
+  }
+
+  // itemSpot is a place for a new table or bench of a model: a bench in the first free corner of the room, a
+  // table in the clear place nearest the room's middle, one with room for all its chairs first; null when there
+  // is none. With it goes what comes with it there, as for itemAt.
+  itemSpot(kind, model, set = (placed) => [placed]) {
+    const corner = kind === "bench" && this.corners(model).map(set).find(stand);
+    if (corner) return corner;
+    const xs = this.outline.map((p) => p.x), ys = this.outline.map((p) => p.y), step = this.edit.grid, spots = [];
+    const middle = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 }, { width, depth } = this.furniture({ kind, model });
+    // Its middle is as far in from the room's extent as half its sizes, and a table's on the floor: a bench's seats go
+    // round its middle, which may not be.
+    for (let x = this.cell(Math.min(...xs) + width / 2); x <= Math.max(...xs) - width / 2 + EPS; x += step) {
+      for (let y = this.cell(Math.min(...ys) + depth / 2); y <= Math.max(...ys) - depth / 2 + EPS; y += step) {
+        const spot = { x: this.cell(x), y: this.cell(y) };
+        if (kind === "bench" || inside(this.outline, spot)) spots.push({ ...spot, d: Math.hypot(x - middle.x, y - middle.y) });
+      }
+    }
+    let some = null; // the nearest without room for all its chairs
+    for (const { x, y } of spots.sort((p, q) => p.d - q.d)) {
+      if (!this.standsClear(this.piecesOf({ kind, model, x, y, angle: 0 }))) continue; // the table first: it is quicker alone
+      const placed = this.newItem({ kind, model, x, y, angle: 0 });
+      if (!placed.ok || some && !placed.full) continue;
+      const all = set(placed);
+      if (!stand(all)) continue;
+      if (placed.full) return all;
+      some = all;
+    }
+    return some;
+  }
+
+  // atBench is a table of a model standing in the corner of a bench (in the plan or about to be), its top over the
+  // seats' edges as far as it may reach.
+  atBench(bench, model) {
+    const { seat_depth: deep, table_over: over } = this.catalog.kitchen.bench;
+    const seats = this.frameOf(bench), table = this.option("dining", model);
+    const { x, y } = at(seats, deep - over + table.width / 2 - seats.half.x, deep - over + table.depth / 2 - seats.half.y);
+    return this.newItem({ kind: "dining", model, x, y, angle: bench.angle }, this.piecesOf(bench));
+  }
+
+  // ---- Chairs: each stands where its table's frame says (spec item.chairs), null for its model's own.
+
+  // resize gives an item of the plan another model, shape or sizes: a table about its middle, a bench from its
+  // corner, and says why it cannot stand there then, "" when it does. Its chairs stay as far from its edge as they are;
+  // one with no room there then goes to the next free place at the table. Where they leave it none, all are seated anew,
+  // or else stay on the floor where they are.
+  resize(index, change) {
+    const item = this.spec.items[index], was = this.frameOf(item), seats = item.kind === "bench" ? [] : this.seats(index);
+    const next = Object.fromEntries(Object.entries({ ...item, ...change }).filter(([, value]) => value != null));
+    if (this.setting(next) === this.setting(item)) return ""; // it is as it was
+    become(item, next);
+    const now = this.frameOf(item);
+    if (seats.length) item.chairs = seats; // those its model comes with are the ones that stay: from now on the plan lists them
+    if (now.oval === was.oval && now.half.x === was.half.x && now.half.y === was.half.y) return ""; // on the same floor
+    if (item.kind === "bench") Object.assign(item, at(was, now.half.x - was.half.x, now.half.y - was.half.y));
+    const own = (p) => p.item === index, chairs = item.chairs || [];
+    // seated are all the chairs at the table, each where stay has it if it fits there, null when one finds no place.
+    const seated = (stay) => {
+      const to = new Map(), fits = (seat, chair) => this.chairFits(index, chair, seat, own, [...to].map(([c, at]) => this.chairPiece(index, c, at)));
+      chairs.forEach((seat, c) => { const there = stay(seat); if (there && fits(there, c)) to.set(c, there); });
+      const all = chairs.every((_, c) => { const at = to.get(c) || this.placeAt(now, (seat) => fits(seat, -1)) || this.placeAt(now, (seat) => fits(seat, c)); if (at) to.set(c, at); return at; });
+      return all ? to : null;
+    };
+    if (!this.standsClear(this.piecesOf(item, [], index), own)) return NO_ROOM;
+    const places = seated((seat) => this.reseated(seat, was, now)) || seated(() => null) || seated((seat) => seat);
+    for (const [c, at] of places || []) Object.assign(chairs[c], at);
+    return places ? "" : NO_SEATS;
+  }
+
+  // reshaped is the change (resize) that gives a table another shape: an oval of one as deep as it is wide is as
+  // deep for its width as the catalog's own.
+  reshaped(index, shape) {
+    const item = this.spec.items[index], { width, depth, shape: now } = this.furniture(item), model = this.option(item.kind, item.model);
+    if (shape === now) return {};
+    const change = { shape: shape === model.shape ? null : shape };
+    if (shape !== "oval" || Math.abs(width - depth) > EPS) return change;
+    const own = this.option(item.kind, this.tables.find((t) => t.shape === shape).model);
+    return { ...change, width, depth: clamp(this.cell((width * own.depth) / own.width), this.sizes.table.depth) };
+  }
+
+  // remodel gives an item of the plan another model in its sizes, a bench in its corner, a table with the chairs
+  // of that model there is room for, and says why it cannot stand there then, "" when it does.
+  remodel(index, model) {
+    const item = this.spec.items[index], { kind, x, y, angle } = item;
+    if (kind === "bench") return this.resize(index, { model, width: null, depth: null });
+    const placed = this.newItem({ kind, model, x, y, angle }, [], index);
+    become(item, placed.item);
+    return placed.ok ? "" : NO_ROOM;
+  }
+
+  // reseated is where a chair stands once its table's frame is another: as far from the edge, on the same side of
+  // a table with sides, the same way from the middle of an oval one.
+  reseated({ x, y, facing }, was, now) {
+    if (!was.oval && !now.oval) {
+      const along = (v, half, next) => (Math.abs(v) > half ? v + Math.sign(v) * (next - half) : (v * next) / half);
+      return { x: along(x, was.half.x, now.half.x), y: along(y, was.half.y, now.half.y), facing };
+    }
+    const from = Math.hypot(x, y);
+    if (from < EPS) return { x, y, facing };
+    const out = { x: x / from, y: y / from }, to = from - edgeAt(was, out) + edgeAt(now, out);
+    return { x: out.x * to, y: out.y * to, facing: this.facingTable(now, out.x * to, out.y * to, facing) };
+  }
+
+  // seats are where a table's chairs stand in its frame, as the plan file keeps them: the file's own, or
+  // those of the model where the server put them. They can be changed and given to the plan.
+  seats(index) {
+    const item = this.spec.items[index], of = this.frameOf(item);
+    return item.chairs || this.pieces.filter((p) => p.name === "chair" && p.item === index).map(({ rect, chair }) => {
+      const { s: x, t: y } = moveIn(of, left(rect.Dir)), seat = { ...inFrame(of, middle(rectCorners(rect))), facing: angleOf({ x, y }) };
+      this.names.set(seat, { type: "chair", item: index, chair });
+      return seat;
+    });
+  }
+
+  // chairCorners are the floor a chair takes where a seat puts it in a table's frame (the server's SeatRect).
+  chairCorners(of, { x, y, facing }) {
+    const { width, depth } = this.catalog.kitchen.chair, seat = frame({ x, y }, direction(facing));
+    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, f]) => { const p = at(seat, (f * depth) / 2, (-a * width) / 2); return at(of, p.x, p.y); });
+  }
+
+  // chairPiece is a chair of a table (its number, -1 for a new one) where a seat puts it.
+  chairPiece(index, chair, seat) { return this.piece("chair", index, this.chairCorners(this.frameOf(this.spec.items[index]), seat), { chair }); }
+
+  // chairFits says whether a chair stands where a seat puts it: clear of everything but its own table and what else
+  // skip picks, and under that no further than its front (its middle off the top), unless it stands so already.
+  chairFits(index, chair, seat, skip = (p) => p.item === index && (p.name === "table" || p.chair === chair), also = []) {
+    const piece = this.chairPiece(index, chair, seat), under = this.pieces.find((p) => p.id === piece.id)?.under;
+    return (under || !onTop(this.frameOf(this.spec.items[index]), seat)) && this.standsClear([piece], skip, also);
+  }
+
+  // quarterChair is a chair turned a quarter where it stands: its seat, and whether it fits so.
+  quarterChair(index, chair) {
+    const own = this.seats(index)[chair], seat = { ...own, facing: turned(own.facing + 90) };
+    return { seat, ok: this.chairFits(index, chair, seat) };
+  }
+
+  // facingTable is the way a chair at a point of a table's frame faces: the table, as nearestEdge has it, when it stands
+  // within a chair's depth of it, else the way it faced.
+  facingTable(of, x, y, facing) {
+    const edge = nearestEdge(of, { x, y });
+    return edge.away <= this.catalog.kitchen.chair.depth ? edge.inward : facing;
+  }
+
+  // chairMove is where a chair dragged by delta on the floor goes (delta on the grid already): its seat,
+  // facing the table when it ends up beside it, and whether it fits there.
+  chairMove(index, chair, delta) {
+    const of = this.frameOf(this.spec.items[index]), seat = this.seats(index)[chair], by = moveIn(of, delta);
+    const x = seat.x + by.s, y = seat.y + by.t;
+    const next = { x, y, facing: this.facingTable(of, x, y, seat.facing) };
+    return { seat: next, ok: this.chairFits(index, chair, next) };
+  }
+
+  // chairAt is a new chair for a point of the floor at the table whose edge is nearest it, facing that table when it
+  // is beside it; null without a table.
+  chairAt(point) {
+    const tables = this.spec.items.flatMap((item, index) => {
+      if (item.kind !== "dining") return [];
+      const of = this.frameOf(item), { x, y } = inFrame(of, point);
+      return [{ index, of, x, y, away: nearestEdge(of, { x, y }).away }];
+    });
+    if (!tables.length) return null;
+    const { index, x, y, of } = tables.reduce((a, b) => (b.away < a.away ? b : a)), seat = { x, y, facing: this.facingTable(of, x, y, 90) };
+    const { width, depth, back } = this.catalog.kitchen.chair, piece = this.chairPiece(index, -1, seat), [a, b] = piece.corners;
+    const line = this.freeLine(a, angleOf({ x: b.x - a.x, y: b.y - a.y }));
+    return { item: index, seat, pieces: [piece], line, at: 0, width, depth, height: back, ok: this.chairFits(index, -1, seat) };
+  }
+
+  // chairSpot is a place for one more chair at a table, null when none is free; placeAt the first place at a table
+  // (its frame) where a chair fits, pushed in and facing it: along the longer sides of one with sides first, from
+  // their middles out, then at its ends; all round an oval one.
+  chairSpot(index) { return this.placeAt(this.frameOf(this.spec.items[index]), (seat) => this.chairFits(index, -1, seat)); }
+  placeAt(of, fits) {
+    const { half, oval } = of, { depth, tuck } = this.catalog.kitchen.chair;
+    const out = depth / 2 - depth * tuck, places = [];
+    if (oval) {
+      for (let k = 0; k < 24; k++) {
+        const edge = direction((k * 360) / 24), x = half.x * edge.x, y = half.y * edge.y, back = direction(this.facingTable(of, x, y, 0));
+        places.push([x - back.x * out, y - back.y * out]);
+      }
+    } else {
+      const along = [0], long = half.x >= half.y, sides = (s, off) => [-1, 1].map((sign) => (long === off ? [sign * (half.x + out), s] : [s, sign * (half.y + out)]));
+      for (let s = this.edit.grid; s <= Math.max(half.x, half.y); s += this.edit.grid) along.push(s, -s);
+      places.push(...along.flatMap((s) => sides(s, false)), ...sides(0, true));
+    }
+    return places.map(([x, y]) => ({ x, y, facing: this.facingTable(of, x, y, 0) })).find(fits) || null;
+  }
+
+  // stepped is a move on the floor from one point to another in cells of the room's grid (fine: the fine one).
+  stepped(from, to, fine) {
+    return { x: this.cell(to.x - from.x, fine), y: this.cell(to.y - from.y, fine) };
+  }
+
+  // ---- Where things stand, for the views that move what is drawn of them -----------------------------------------
+
+  // frameAt is where a thing of the plan stands: a point that goes with it and the way it is turned ({x, y, angle});
+  // frameOn is that of what starts at a place of a line, so far off it (a unit's back), seatFrame of a chair where a seat
+  // puts it.
+  frameAt(ref) {
+    if (ref.type === "module") { const { line, s0, unit } = this.placedAt(ref); return this.frameOn(line, s0, unit.gap); }
+    if (ref.type === "run") return this.frameOn(this.lineOf(ref.run), 0);
+    if (ref.type === "opening") { const { wall, offset } = this.spec.room.openings[ref.index]; return this.frameOn(this.walls[wall], offset); }
+    if (ref.type === "chair") return this.seatFrame(ref.item, this.seats(ref.item)[ref.chair]);
+    const { x, y, angle = 0 } = this.spec.items[ref.item];
+    return { x, y, angle };
+  }
+  frameOn(line, s, off = 0) { return { ...at(line, s, off), angle: angleOf(line.dir) }; }
+  seatFrame(index, { x, y, facing }) {
+    const item = this.spec.items[index];
+    return { ...at(this.frameOf(item), x, y), angle: (item.angle || 0) + facing };
+  }
+
+  // shapesOf are the boxes a thing of the plan fills, each the corners of its floor (oval: the ellipse in them)
+  // between two heights: a unit, the units of an island, a table with its chairs, a bench, a chair, an opening.
+  shapesOf(ref) {
+    if (ref.type === "opening") {
+      const opening = this.spec.room.openings[ref.index], { wall, offset, width } = opening, [t0, t1] = this.depthOf(opening);
+      return [{ corners: footprint(this.walls[wall], offset, width, t0, t1), ...this.span(opening) }];
+    }
+    if (ref.item === undefined) return this.units.filter((o) => partOf({ type: "module", run: o.run, index: o.index }, ref)).flatMap((o) => this.unitShapes(o.line, o.s0, o.unit));
+    return this.pieces.filter((p) => p.item === ref.item && (ref.type === "item" || p.name === "chair" && p.chair === ref.chair)).map((p) => this.pieceShape(p));
+  }
+  unitShapes(line, s, unit) { return this.bodies(line, s, unit).map(({ outline, z0, z1 }) => ({ corners: outline, z0, z1 })); }
+  pieceShape({ corners, oval, height }) { return { corners, oval, z0: 0, z1: height }; }
+}
+
+// turnOf is how far one frame of the plan is turned from another, in degrees; carry is the move that takes what stands
+// in the one to the other, as a function of a point of the floor.
+export function turnOf(from, to) { return to.angle - from.angle; }
+export function carry(from, to) {
+  const turned = frame(to, direction(turnOf(from, to)));
+  return ({ x, y }) => at(turned, x - from.x, y - from.y);
 }
 
 // apply makes a placement in a plan: the others stepped aside, the module moved there (from its place, or
-// new when from is null). It returns the module's place in the plan afterwards; runs left empty go.
-export function apply(spec, placed, module, from) {
+// new when from is null), as the placement has it. Runs left empty go. It returns the module.
+export function apply(spec, placed, from) {
   for (const move of placed.moves) spec.runs[move.run].modules[move.index].at = move.at;
-  let run = placed.line.run;
-  if (run == null) run = placed.line.wall >= 0 ? spec.runs.findIndex((r) => r.wall === placed.line.wall) : -1;
-  if (run < 0) {
-    const { wall, origin, angle } = placed.line;
-    spec.runs.push(wall >= 0 ? { wall, modules: [] } : { wall, origin: { ...origin }, angle, modules: [] });
-    run = spec.runs.length - 1;
+  const { wall, run: known, origin, angle } = placed.line;
+  let run = known != null ? spec.runs[known] : wall >= 0 ? spec.runs.find((r) => r.wall === wall) : null;
+  if (!run) {
+    run = wall >= 0 ? { wall, modules: [] } : { wall, origin: { ...origin }, angle, modules: [] };
+    spec.runs.push(run);
   }
-  let selection;
-  if (from && from.run === run) {
-    Object.assign(spec.runs[run].modules[from.index], { ...module, at: placed.at });
-    selection = { type: "module", run, index: from.index };
-  } else {
+  // The same object goes on: whoever refers to it follows it (Layout.follow).
+  const module = from ? spec.runs[from.run].modules[from.index] : {};
+  become(module, { ...placed.module, at: placed.at });
+  if (!from || spec.runs[from.run] !== run) {
     if (from) spec.runs[from.run].modules.splice(from.index, 1);
-    spec.runs[run].modules.push({ ...module, at: placed.at });
-    selection = { type: "module", run, index: spec.runs[run].modules.length - 1 };
+    run.modules.push(module);
   }
-  return tidy(spec, selection);
+  tidy(spec);
+  return module;
 }
 
-// inside says whether a point is inside a polygon (on its edge counts).
-// rectCorners are a rectangle of the server's (Origin, Dir, Length, Depth to Dir's left) as its corners.
-function rectCorners(r) {
-  const left = { x: -r.Dir.y, y: r.Dir.x };
-  const at = (l, d) => ({ x: r.Origin.x + r.Dir.x * l + left.x * d, y: r.Origin.y + r.Dir.y * l + left.y * d });
-  return [at(0, 0), at(r.Length, 0), at(r.Length, r.Depth), at(0, r.Depth)];
-}
+// tidy drops the runs left without units.
+export function tidy(spec) { spec.runs = spec.runs.filter((run) => run.modules.length); }
 
-function rectCentre(r) {
-  return { x: r.Origin.x + r.Dir.x * r.Length / 2 - r.Dir.y * r.Depth / 2, y: r.Origin.y + r.Dir.y * r.Length / 2 + r.Dir.x * r.Depth / 2 };
-}
+// ---- Geometry ------------------------------------------------------------------------------------------------
 
 function dot(a, b) { return a.x * b.x + a.y * b.y; }
+export function clamp(v, [least, most]) { return Math.min(most, Math.max(least, v)); }
+// beyond is how far a value is out of a stretch, 0 inside it.
+function beyond(v, lo, hi) { return Math.max(0, lo - v, v - hi); }
+function left(dir) { return { x: -dir.y, y: dir.x }; }
+export function degrees(rad) { return (rad * 180) / Math.PI; }
+export function radians(deg) { return (deg * Math.PI) / 180; }
+// direction is the way an angle points, as a vector a metre long; angleOf is the angle a vector points, in degrees.
+function direction(angle) { const a = radians(angle); return { x: Math.cos(a), y: Math.sin(a) }; }
+export function angleOf({ x, y }) { return degrees(Math.atan2(y, x)); }
+function frame(origin, dir) { return { origin: { x: origin.x, y: origin.y }, dir, normal: left(dir) }; }
 
-function degrees(radians) { return (radians * 180) / Math.PI; }
+// at is a point of a frame: s along it, t to its left. footprint is the floor a stretch from s0 of it takes between
+// two distances from it, as its corners.
+export function at({ origin, dir, normal }, s, t = 0) { return { x: origin.x + dir.x * s + normal.x * t, y: origin.y + dir.y * s + normal.y * t }; }
+// local is the other way: how far a point is along a frame (s) and to its left (t), as moveIn has a move (a
+// vector) of the floor; inFrame the same as x and y, the way an item's frame keeps its seats.
+export function local(of, point) { return moveIn(of, { x: point.x - of.origin.x, y: point.y - of.origin.y }); }
+function moveIn({ dir, normal }, by) { return { s: dot(by, dir), t: dot(by, normal) }; }
+function inFrame(of, point) { const { s: x, t: y } = local(of, point); return { x, y }; }
+function footprint(line, s0, width, t0, t1) { return [[s0, t0], [s0 + width, t0], [s0 + width, t1], [s0, t1]].map(([s, t]) => at(line, s, t)); }
 
+// turned is an angle between 0 and 360 degrees, a quarter turn exactly one.
+export function turned(angle) { return (Math.round((((angle % 360) + 360) % 360) * 1e6) / 1e6) % 360; }
+
+// become makes an object another in place.
+function become(object, next) {
+  for (const key of Object.keys(object)) delete object[key];
+  Object.assign(object, next);
+}
+
+// near says whether two lengths are the same, stand whether all of a set of new things (Layout.newItem) stand clear.
+function near(a, b) { return Math.abs(a - b) < EPS; }
+
+// shares says whether two stretches (from a0 to a1, from b0 to b1: of a line, of heights, of distances from a line)
+// have any length in common; touching is not. roomFor says whether a stretch has room for a thing so wide, starts
+// what starts it may have in one.
+function shares(a0, a1, b0, b1) { return a1 > b0 + EPS && b1 > a0 + EPS; }
+function roomFor({ lo, hi }, width) { return hi - lo > width - EPS; }
+function starts({ lo, hi }, width) { return [lo, Math.max(lo, hi - width)]; }
+export function stand(all) { return all.every((placed) => placed.ok); }
+
+// toStand are units as Layout.standing takes them: each from its start, startOf, or from where one of the moves given
+// puts it.
+function toStand(units, moves = []) { return units.map((o) => ({ ...o, at: startOf(o, moves) })); }
+function startOf(o, moves) { return moves.find((m) => same(m, o))?.at ?? o.s0; }
+
+// swingsIn says whether an opening is a door whose leaf opens into the room (plan.Opening.SwingsIn).
+function swingsIn({ kind, swing }) { return kind === "door" && !swing; }
+
+// blocking says whether two of what openings keep clear may not take the same room (plan.checkOpenings): the way
+// through a door or an arch, and a thing standing there (a radiator).
+function blocking(one, other) { return one.clear === "passage" && other.clear === "body" || one.clear === "body" && other.clear === "passage"; }
+
+// same says whether a unit is the one at a place of the plan ({run, index}, or none), unitId is its name.
+function same(unit, ref) { return !!ref && unit.run === ref.run && unit.index === ref.index; }
+function unitId(ref) { return ref?.run === undefined ? "" : keyOf({ type: "module", run: ref.run, index: ref.index }); }
+
+// floorOf is the floor a unit as Layout.standing has it takes, as its corners; bodyOf that of its body alone, without a
+// worktop's overhang or the gap behind it.
+function floorOf({ line, s0, width, unit }) { return footprint(line, s0, width, unit.back, unit.front); }
+function bodyOf({ line, s0, width, unit }) { return footprint(line, s0, width, unit.gap, unit.front); }
+
+// high says whether two volumes or bodies are at the same height somewhere, meet whether two units side by
+// side on a line would run into each other.
+function high(v, w) { return shares(v.z0, v.z1, w.z0, w.z1); }
+function meet(one, other) { return one.some((v) => other.some((w) => high(v, w) && shares(v.back, v.front, w.back, w.front))); }
+
+// A body is a part of the room something takes: a convex outline on the floor between two heights. collide
+// says whether two things take the same room somewhere.
+function collide(one, other) { return one.some((b) => other.some((c) => high(b, c) && overlap(b.outline, c.outline))); }
+
+// middle is the middle of a rectangle given by its corners, grown a rectangle given by its corners, larger by a margin all round.
+export function middle([a, , c]) { return { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 }; }
+function grown([a, b, c, d], margin) {
+  const unit = (p, q) => { const length = Math.hypot(q.x - p.x, q.y - p.y); return { x: (margin * (q.x - p.x)) / length, y: (margin * (q.y - p.y)) / length }; };
+  const along = unit(a, b), side = unit(a, d), by = (p, u, v) => at({ origin: p, dir: along, normal: side }, u, v);
+  return [by(a, -1, -1), by(b, 1, -1), by(c, 1, 1), by(d, -1, 1)];
+}
+
+// ellipse is the outline of the ellipse that fills a rectangle given by its corners, with so many corners
+// (geom.Rect.Ellipse).
+function ellipse([a, b, c, d], count) {
+  const half = (p, q) => ({ x: (q.x - p.x) / 2, y: (q.y - p.y) / 2 }), axes = { origin: middle([a, b, c, d]), dir: half(a, b), normal: half(a, d) };
+  return Array.from({ length: count }, (_, i) => { const turn = direction((360 * i) / count); return at(axes, turn.x, turn.y); });
+}
+
+// edgeAt is how far from its middle a table's edge is in a direction of its frame, onTop whether a point of the
+// frame is under its top, off the edge (plan.onTop).
+function edgeAt({ half, oval }, { x, y }) {
+  return oval ? 1 / Math.hypot(x / half.x, y / half.y) : Math.min(half.x / Math.max(EPS, Math.abs(x)), half.y / Math.max(EPS, Math.abs(y)));
+}
+function onTop(of, { x, y }) {
+  const far = Math.hypot(x, y);
+  return far < EPS || far < edgeAt(of, { x: x / far, y: y / far }) - EPS;
+}
+
+// nearestEdge is how far a point of a table's frame is from its top (away, 0 under it) and the way into the top (inward,
+// as an angle): towards the nearest point of its edge, and from on or under it square to the edge there.
+function nearestEdge({ half, oval }, { x, y }) {
+  let edge, square;
+  if (oval) {
+    // The edge is (half.x·cos, half.y·sin) of an angle: along the quarter the point is in, that gets nearer up to one.
+    let lo = 0, hi = Math.PI / 2;
+    for (let i = 0; i < 40; i++) {
+      const angle = (lo + hi) / 2, cos = Math.cos(angle), sin = Math.sin(angle);
+      if ((Math.abs(x) - half.x * cos) * half.x * sin < (Math.abs(y) - half.y * sin) * half.y * cos) lo = angle;
+      else hi = angle;
+    }
+    edge = { x: Math.sign(x || 1) * half.x * Math.cos(lo), y: Math.sign(y || 1) * half.y * Math.sin(lo) };
+    square = angleOf({ x: -edge.x / half.x ** 2, y: -edge.y / half.y ** 2 });
+  } else {
+    const past = { x: Math.abs(x) - half.x, y: Math.abs(y) - half.y };
+    edge = { x: clamp(x, [-half.x, half.x]), y: clamp(y, [-half.y, half.y]) };
+    square = past.x > past.y ? (x > 0 ? 180 : 0) : y > 0 ? -90 : 90;
+  }
+  const away = onTop({ half, oval }, { x, y }) ? 0 : Math.hypot(x - edge.x, y - edge.y);
+  return { away, inward: away > EPS ? angleOf({ x: edge.x - x, y: edge.y - y }) : square };
+}
+
+// rectCorners are a rectangle of the server's (Origin, Dir, Length, Depth to Dir's left) as its corners.
+function rectCorners(r) { return footprint(frame(r.Origin, r.Dir), 0, r.Length, 0, r.Depth); }
+
+// inside says whether a point is inside a polygon (on its edge counts).
 function inside(polygon, p) {
   let into = false;
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const a = polygon[i], b = polygon[j];
-    const cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-    if (Math.abs(cross) < 1e-9 && Math.min(a.x, b.x) - 1e-9 <= p.x && p.x <= Math.max(a.x, b.x) + 1e-9 && Math.min(a.y, b.y) - 1e-9 <= p.y && p.y <= Math.max(a.y, b.y) + 1e-9) return true;
-    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) into = !into;
+  for (const [a, b] of edges(polygon)) {
+    if (Math.abs(turn(a, b, p)) < EPS && Math.min(a.x, b.x) - EPS <= p.x && p.x <= Math.max(a.x, b.x) + EPS && Math.min(a.y, b.y) - EPS <= p.y && p.y <= Math.max(a.y, b.y) + EPS) return true;
+    const x = across([a, b], p.y);
+    if (x !== null && p.x < x) into = !into;
   }
   return into;
 }
 
-// overlap says whether two convex footprints overlap; touching is not overlapping.
+// outside is how much of a convex outline is out of a polygon as inside has it, one that crosses itself too, in square
+// metres: added up over the strips between the heights where an edge of theirs ends or crosses another, in each of which
+// what is out is as wide at the middle as it is on the whole.
+function outside(outline, polygon) {
+  const all = [...edges(outline), ...edges(polygon)];
+  const heights = all.flatMap(([a, b], i) => [a.y, ...all.slice(0, i).flatMap(([c, d]) => {
+    const p = turn(c, d, a), q = turn(c, d, b);
+    return crossing(a, b, c, d) ? [a.y + ((b.y - a.y) * p) / (p - q)] : [];
+  })]).sort((p, q) => p - q);
+  // cuts are where the edges of a shape are at a height, in order: what is between the first two is in it, and so on.
+  const cuts = (shape, y) => edges(shape).map((edge) => across(edge, y)).filter((x) => x !== null).sort((p, q) => p - q);
+  let out = 0;
+  for (let i = 1; i < heights.length; i++) {
+    const y = (heights[i - 1] + heights[i]) / 2, [from, to] = cuts(outline, y), room = cuts(polygon, y);
+    if (from === undefined) continue;
+    let wide = to - from;
+    for (let k = 0; k < room.length; k += 2) wide -= Math.max(0, Math.min(to, room[k + 1]) - Math.max(from, room[k]));
+    out += wide * (heights[i] - heights[i - 1]);
+  }
+  return out;
+}
+
+// strictlyInside says whether a point is inside a convex outline (counter-clockwise), off its edges.
+function strictlyInside(outline, p) { return edges(outline).every(([a, b]) => turn(a, b, p) > EPS); }
+
+// edges are the sides of a closed outline, each from a corner to the next, the last back to the first. across is where
+// an edge crosses a height: its x, null for none; its lower end counts and its upper does not, so an outline that
+// passes through a corner at that height crosses it once.
+function edges(shape) { return shape.map((a, i) => [a, shape[(i + 1) % shape.length]]); }
+function across([a, b], y) { return (a.y > y) !== (b.y > y) ? a.x + ((b.x - a.x) * (y - a.y)) / (b.y - a.y) : null; }
+
+// turn is how far to the left of the way from a to b a point is, times that way's length; crossing whether
+// two segments cross at a point inside both.
+function turn(a, b, p) { return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x); }
+function crossing(a, b, c, d) {
+  const apart = (p, q) => (p > EPS && q < -EPS) || (p < -EPS && q > EPS);
+  return apart(turn(a, b, c), turn(a, b, d)) && apart(turn(c, d, a), turn(c, d, b));
+}
+
+// overlap says whether two convex footprints overlap; touching is not overlapping. They do when how far they reach shares
+// a stretch along the plan's x and y (most are far apart) and across each of their edges; an edge of no length (a corner
+// given twice, the ends of a window's glass) has no way across it and parts nothing.
 function overlap(a, b) {
+  const apart = (along) => { const [p, q] = [a, b].map((shape) => shape.map(along)); return !shares(Math.min(...p), Math.max(...p), Math.min(...q), Math.max(...q)); };
+  if (apart((pt) => pt.x) || apart((pt) => pt.y)) return false;
   for (const shape of [a, b]) {
-    for (let i = 0; i < shape.length; i++) {
-      const p = shape[i], q = shape[(i + 1) % shape.length];
-      const axis = { x: p.y - q.y, y: q.x - p.x };
-      const along = (points) => points.map((pt) => pt.x * axis.x + pt.y * axis.y);
-      const pa = along(a), pb = along(b);
-      if (Math.max(...pa) <= Math.min(...pb) + 1e-9 || Math.max(...pb) <= Math.min(...pa) + 1e-9) return false;
+    for (const [p, q] of edges(shape)) {
+      const length = Math.hypot(q.x - p.x, q.y - p.y);
+      if (!(length > 0)) continue;
+      const axis = { x: (p.y - q.y) / length, y: (q.x - p.x) / length };
+      if (apart((pt) => dot(pt, axis))) return false;
     }
   }
   return true;
 }
 
-// tidy drops the runs left without modules, keeping a selection pointing at its module.
-export function tidy(spec, selection) {
-  let removed = 0;
-  spec.runs = spec.runs.filter((run, i) => {
-    if (run.modules.length) return true;
-    if (selection?.type === "module" && i < selection.run) removed++;
-    return false;
-  });
-  return selection?.type === "module" ? { ...selection, run: selection.run - removed } : selection;
+// ---- Pointer ---------------------------------------------------------------------------------------------------
+
+// Kept is what the drops asked for and not answered yet move, which a view shows moved until each is answered
+// (Hands.land), through the plans and models that come meanwhile: a list of moves ({ref, from, to}) for each.
+export class Kept {
+  constructor() { this.lists = new Set(); }
+  add(moves) { const list = [...moves]; this.lists.add(list); return list; }
+  delete(list) { this.lists.delete(list); }
+  get moves() { return [...this.lists].flat(); }
+  // follow gives the moves the references their things have in a new plan (moved) and the frames it has them at
+  // (frameAt): each goes from there, to where its drop put it. One gone goes.
+  follow(moved, frameAt) {
+    for (const list of this.lists) {
+      const now = list.map(({ ref, to }) => { const at = moved(ref); return at && { ref: at, from: frameAt(at), to }; });
+      list.splice(0, list.length, ...now.filter(Boolean));
+    }
+  }
 }
 
-// track follows a press until release: move gets the pointer, once it has gone past drag pixels, at most
-// once a frame (the latest move of the frame: pointers report faster than a placement needs working
-// out), end the release (moved says whether it did; the last move is worked out first), Escape cancels.
-export function track(start, { move, end, cancel }, drag = 4) {
+// dragged says whether a pointer has gone far enough from where it was pressed to be a drag and no click.
+export function dragged(press, ev) { return Math.hypot(ev.clientX - press.clientX, ev.clientY - press.clientY) >= 4; }
+
+// track follows a press (its event) until that pointer is released: move gets the pointer, once it is dragged, at most
+// once a frame (the latest move of the frame: pointers report faster than a placement needs working out), end the
+// release (moved says whether it did; the last move is worked out first), Escape cancels.
+export function track(press, { move, end, cancel }) {
   let moved = false, pending = null, frame = 0;
   const flush = () => {
     frame = 0;
@@ -704,24 +1740,28 @@ export function track(start, { move, end, cancel }, drag = 4) {
     pending = null;
     move(ev);
   };
-  const onMove = (ev) => {
-    if (!moved && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < drag) return;
+  const own = (act) => (ev) => { if (ev.pointerId === press.pointerId) act(ev); }; // another finger is not this press
+  const onMove = own((ev) => {
+    if (!moved && !dragged(press, ev)) return;
     moved = true;
     pending = ev;
     if (!frame) frame = requestAnimationFrame(flush);
-  };
+  });
   const finish = (ev, cancelled) => {
     window.removeEventListener("pointermove", onMove);
     window.removeEventListener("pointerup", onUp);
+    window.removeEventListener("pointercancel", onCancel);
     window.removeEventListener("keydown", onKey, true);
     cancelAnimationFrame(frame);
     if (cancelled) { pending = null; cancel?.(); return; }
     flush();
     end(ev, moved);
   };
-  const onUp = (ev) => finish(ev, false);
+  const onUp = own((ev) => finish(ev, false));
+  const onCancel = own((ev) => finish(ev, true));
   const onKey = (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); finish(ev, true); } };
   window.addEventListener("pointermove", onMove);
   window.addEventListener("pointerup", onUp);
+  window.addEventListener("pointercancel", onCancel);
   window.addEventListener("keydown", onKey, true);
 }

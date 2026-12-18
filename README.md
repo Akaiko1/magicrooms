@@ -26,7 +26,7 @@ Kitchens work today. Bathrooms, living rooms and bedrooms come next.
 | SVG | Scalable Vector Graphics: the plan and the wall drawings |
 | CC0 | Creative Commons Zero, a public-domain dedication (the textures) |
 | MIT | the MIT Licence (three.js) |
-| SIL OFL | SIL Open Font Licence (the IBM Plex fonts) |
+| SIL OFL | the Open Font Licence of SIL International (the IBM Plex fonts) |
 | Elevation | one wall drawn as seen from inside the room |
 | Work triangle | the sink, the hob and the fridge, and the walk between them |
 
@@ -51,24 +51,28 @@ The builds aren't signed by Apple or Microsoft, so the first start needs one ext
 
 ## Planning a kitchen
 
-1. **Room tab.** Pick the shape, type the sizes in millimetres, add the doors, windows, radiator and
-   water riser.
+1. **Room tab.** Pick the shape, type the sizes in millimetres, add the doors, arches, windows, radiator
+   and water riser. A door opens the way you choose: into the room or out of it, hinges on either side.
 2. **Kitchen tab.** Choose a layout (Straight, L, U, Galley, Island) and the planner arranges it. Or
-   press Empty and drag units in from *Add units*: base units, tall units, appliances, wall cabinets,
-   a table and chairs.
+   press Empty and drag things in from the list below: base units, tall units, appliances (a gas boiler
+   too), wall cabinets, tables, chairs and a corner bench.
 3. **Move things.** Drag a unit along the walls, the table over the floor, a chair on its own, a door
    or a window along its wall. Units snap to a 50 mm grid and line up with their neighbours, which step
-   aside to make room. Hold Alt for 10 mm steps. A drop that would break a planning rule is refused,
-   and the outline turns red before you let go.
-4. **Change things.** Click anything to select it. The panel on the right has its model (an induction
-   or a gas hob, a single or a double sink, the size of a table…), its width and position, its finishes,
-   and Duplicate and Delete.
+   aside to make room. Hold Alt for 10 mm steps. Where there is no room for it, the outline turns red
+   before you let go and the drop is refused. A door or a window goes anywhere along its wall: what it
+   then leaves in its way is listed under Issues, with the advice of the planning rules.
+4. **Change things.** Click anything to select it. The panel on the right has its sizes, any you type in
+   (a fridge 800 × 730, if that is the one you have), where it stands at the wall and how far off it, for
+   a radiator or a pipe behind it, its model, its finishes, and Rotate, Duplicate and Delete. A table is
+   rectangular, oval or round.
 5. **Finishes.** Double-click a wall, the floor, a front or the worktop in 3D and pick a texture or a
-   colour. Hovering over a sample tries it on.
-6. **Views.** 3D as solid shapes or as a point cloud, with cel shading if you like. Cutaway hides the
-   walls between you and the room. Plan is a dimensioned drawing, Elevations draws each wall.
+   colour, or recolour the texture you picked. Hovering over a sample tries it on.
+6. **Views.** 3D as solid shapes or, to look at, as a point cloud, with cel shading if you like. Cutaway hides the
+   walls between you and the room. Lock keeps everything where it is while you turn the room and look
+   around. Plan is a dimensioned drawing, Elevations draws each wall.
 7. **Export.** Saves the plan file, a GLB model, the drawings as SVG and the point cloud as PLY or
-   XYZ, every point labelled with what it belongs to.
+   XYZ, every point labelled with what it belongs to. The plan you are working on also stays in the
+   browser: it is there when you come back, and New starts another.
 
 | | |
 |---|---|
@@ -82,9 +86,9 @@ The builds aren't signed by Apple or Microsoft, so the first start needs one ext
 | Keys | |
 |---|---|
 | `←` `→` | move the selected unit, door or window one grid step along its wall |
-| arrows | move the selected table (with its chairs) or chair one grid step |
+| arrows | move a table (with its chairs), a bench, a chair or a unit standing free one grid step |
 | `⇧` + `←` `→` | the selected unit's next width |
-| `R` | turn the island, the table or the chair selected by 90° |
+| `R` | turn what is selected by 90°: a unit, an island, a table, a bench, a chair |
 | `D` | duplicate the unit selected; one more chair at the table |
 | `⌫` | delete what is selected |
 | `⌘Z`, `⇧⌘Z` | undo, redo (Ctrl on Windows and Linux) |

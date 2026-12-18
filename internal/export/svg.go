@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"html"
 	"math"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Akaiko1/magicrooms/internal/catalog"
@@ -14,13 +16,15 @@ import (
 )
 
 // drawingStyle makes a saved drawing readable on its own; its rules hold under the drawing's root class only,
-// so a drawing inlined into the page styles nothing else, and the page restyles them under the same class.
+// so a drawing inlined into the page styles nothing else, and the page restyles them under the same class. A class
+// wins over an element's own attribute, so a variant of a class is a class too.
 const drawingStyle = `<style>
 .drawing .paper{fill:#fbfaf6}
 .drawing .floor{fill:#f1ede4}
 .drawing .wall{fill:#3a3734;fill-rule:evenodd}
 .drawing .gap{fill:#fbfaf6}
 .drawing .line{fill:none;stroke:#3a3734;stroke-width:8}
+.drawing .line.ground{stroke-width:16}
 .drawing .thin{fill:none;stroke:#3a3734;stroke-width:4}
 .drawing .module{fill:#fbfaf6;stroke:#3a3734;stroke-width:8}
 .drawing .module.tall{fill:#e6e0d4}
@@ -34,14 +38,17 @@ const drawingStyle = `<style>
 .drawing .chair-back{fill:none;stroke:#3a3734;stroke-width:28;stroke-linecap:butt}
 .drawing .dim{stroke:#6b665f;stroke-width:4;fill:none}
 .drawing .dim-text{font:500 78px 'IBM Plex Mono',ui-monospace,monospace;fill:#4a4640;text-anchor:middle}
+.drawing .dim-text.side{text-anchor:start}
 .drawing .label{font:500 74px 'IBM Plex Sans',system-ui,sans-serif;fill:#3a3734;text-anchor:middle}
 .drawing .size{font:500 70px 'IBM Plex Mono',ui-monospace,monospace;fill:#6b665f;text-anchor:middle}
 .drawing .letter{font:600 120px 'IBM Plex Sans',system-ui,sans-serif;fill:#3a3734;text-anchor:middle;dominant-baseline:central}
 .drawing .letter-ring{fill:#fbfaf6;stroke:#3a3734;stroke-width:6}
-.drawing .triangle{fill:rgba(181,98,54,.07);stroke:#b56236;stroke-width:9;stroke-dasharray:36 22}
+.drawing .triangle{fill:rgba(181,98,54,.07);stroke:#b56236;stroke-dasharray:36 22}
+.drawing .triangle,.drawing .triangle-text{pointer-events:none}
 .drawing .triangle-text{font:600 74px 'IBM Plex Mono',ui-monospace,monospace;fill:#9a4f29;text-anchor:middle}
 .drawing .issue-warning{fill:#d8a237;stroke:#fbfaf6;stroke-width:10}
 .drawing .issue-error{fill:#c8473a;stroke:#fbfaf6;stroke-width:10}
+.drawing .way{fill:none;pointer-events:all}
 .drawing .face{stroke:#3a3734;stroke-width:5;stroke-linejoin:round}
 .drawing .title{font:600 110px 'IBM Plex Sans',system-ui,sans-serif;fill:#3a3734}
 </style>`
@@ -112,78 +119,101 @@ func Plan(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis) string {
 	s.add(`<polygon class="floor" points="%s"/>`, sh.poly(a.Outline...))
 	s.add(`<path class="wall" d="M%sZ M%sZ"/>`, strings.ReplaceAll(sh.poly(shell...), " ", " L"), strings.ReplaceAll(sh.poly(a.Outline...), " ", " L"))
 	for i, opening := range spec.Room.Openings {
-		wall := walls[opening.Wall]
-		s0, s1 := opening.Offset, opening.Offset+opening.Width
-		s.add(`<g class="opening %s" data-opening="%d"><title>%s, wall %s</title>`, opening.Kind, i, cat.Openings[opening.Kind].Name, plan.WallName(opening.Wall))
-		switch opening.Kind {
-		case "door", "window":
+		kind, wall := cat.Openings[opening.Kind], walls[opening.Wall]
+		s.add(`<g class="opening %s" data-opening="%d"><title>%s, wall %s</title>`, opening.Kind, i, html.EscapeString(kind.Name), plan.WallName(opening.Wall))
+		across := func(class string, t float64) {
+			s.add(`<polyline class="%s" points="%s"/>`, class, sh.poly(wall.At(opening.Offset, t), wall.At(opening.Offset+opening.Width, t)))
+		}
+		if kind.Through() {
+			s0, s1 := opening.Offset, opening.Offset+opening.Width
 			s.add(`<polygon class="gap" points="%s"/>`, sh.poly(wall.At(s0, 0.002), wall.At(s1, 0.002), wall.At(s1, -thick-0.002), wall.At(s0, -thick-0.002)))
-			if opening.Kind == "window" {
-				for _, t := range []float64{-thick * 0.35, -thick * 0.65} {
-					s.add(`<polyline class="thin" points="%s"/>`, sh.poly(wall.At(s0, t), wall.At(s1, t)))
-				}
-				s.add(`<polyline class="thin" points="%s"/><polyline class="thin" points="%s"/>`,
-					sh.poly(wall.At(s0, 0), wall.At(s1, 0)), sh.poly(wall.At(s0, -thick), wall.At(s1, -thick)))
-				break
+		}
+		switch opening.Kind {
+		case "window":
+			for _, t := range []float64{0, -thick * 0.35, -thick * 0.65, -thick} {
+				across("thin", t)
 			}
-			hinge, open := wall.At(s0, 0), wall.At(s0, opening.Width)
-			end := wall.At(s1, 0)
-			s.add(`<polyline class="line" points="%s"/>`, sh.poly(hinge, open))
-			r := opening.Width * 1000
-			sweep := 1 // the arc from the open leaf to the far jamb turns clockwise on the sheet for a counter-clockwise room
-			s.add(`<path class="thin" d="M%s A%.0f %.0f 0 0 %d %s"/>`, sh.pt(open), r, r, sweep, sh.pt(end))
+		case "arch":
+			// What is overhead is dashed, as the edge of an island's worktop.
+			across("overhang", 0)
+			across("overhang", -thick)
+		case "door":
+			at := func(v geom.Vec2) (float64, float64) { p := wall.At(v.X, v.Y); return sh.x(p), sh.y(p) }
+			s.add(`%s`, door(opening, thick, at))
+			_, open, _ := opening.Leaf(thick)
+			s.grow(at(open))
 		case "radiator":
-			depth := cat.Openings["radiator"].Depth
-			s.add(`<polygon class="symbol" points="%s"/>`, sh.poly(wall.At(s0, 0.04), wall.At(s1, 0.04), wall.At(s1, 0.04+depth), wall.At(s0, 0.04+depth)))
+			corners := plan.Radiator(cat, wall, opening).Corners()
+			s.add(`<polygon class="symbol" points="%s"/>`, sh.poly(corners[:]...))
 		case "riser":
-			c := wall.At(s0+opening.Width/2, opening.Width/2+0.02)
-			s.add(`<circle class="symbol" cx="%.1f" cy="%.1f" r="%.0f"/>`, sh.x(c), sh.y(c), opening.Width*500)
+			c, r := plan.Riser(cat, wall, opening)
+			s.add(`<circle class="symbol" cx="%.1f" cy="%.1f" r="%.0f"/>`, sh.x(c), sh.y(c), r*1000)
 		}
 		s.add(`</g>`)
 	}
+	named := func(class string) string { return html.EscapeString(cat.Class(class).Name) }
+	for _, bench := range a.Benches {
+		s.add(`<g class="item" data-item="%d"><title>%s</title>`, bench.Item, named("bench"))
+		for _, seat := range bench.Seats {
+			c := seat.Corners()
+			s.add(`<polygon class="table" points="%s"/>`, sh.poly(c[:]...))
+		}
+		// The backs of the two seats meet in the corner: one bold line shows the way they face.
+		one, two := bench.Seats[0].Corners(), bench.Seats[1].Corners()
+		s.add(`<polyline class="chair-back" points="%s"/></g>`, sh.poly(two[0], one[0], one[1]))
+	}
 	for _, d := range a.Dining {
-		s.add(`<g class="item" data-item="%d"><title>Table</title>`, d.Item)
+		s.add(`<g class="item" data-item="%d"><title>%s</title>`, d.Item, named("table"))
 		for k, chair := range d.Chairs {
 			c := chair.Corners()
 			// Its back is the edge at Depth 0: the line drawn bold shows the way it faces.
-			s.add(`<g class="chair-group" data-chair="%d"><title>Chair</title><polygon class="chair" points="%s"/><polyline class="chair-back" points="%s"/></g>`,
-				k, sh.poly(c[:]...), sh.poly(c[0], c[1]))
+			s.add(`<g class="chair-group" data-item="%d" data-chair="%d"><title>%s</title><polygon class="chair" points="%s"/><polyline class="chair-back" points="%s"/></g>`,
+				d.Item, k, named("chair"), sh.poly(c[:]...), sh.poly(c[0], c[1]))
 		}
-		if d.Round {
-			c := d.Table.Centre()
-			s.add(`<circle class="table" cx="%.1f" cy="%.1f" r="%.0f"/>`, sh.x(c), sh.y(c), d.Table.Length*500)
-		} else {
+		if d.Shape == catalog.ShapeRectangle {
 			c := d.Table.Corners()
 			s.add(`<polygon class="table" points="%s"/>`, sh.poly(c[:]...))
+		} else {
+			c := d.Table.Centre()
+			s.add(`<ellipse class="table" cx="%.1f" cy="%.1f" rx="%.0f" ry="%.0f" transform="rotate(%.2f %.1f %.1f)"/>`,
+				sh.x(c), sh.y(c), d.Table.Length*500, d.Table.Depth*500, sheetAngle(d.Table.Dir), sh.x(c), sh.y(c))
 		}
 		s.add(`</g>`)
 	}
 	for _, p := range a.Placed {
-		module(s, sh, cat, spec, a, p)
+		module(s, sh, cat, a, p)
+	}
+	// A radiator behind units is dashed over them, as all that is hidden or overhead.
+	for i, opening := range spec.Room.Openings {
+		if opening.Kind != "radiator" {
+			continue
+		}
+		at := plan.Radiator(cat, walls[opening.Wall], opening)
+		if slices.ContainsFunc(a.Placed, func(p plan.Placed) bool { return geom.RectsOverlap(at, p.Footprint()) }) {
+			corners := at.Corners()
+			s.add(`<g class="opening" data-opening="%d"><polygon class="overhang" points="%s"/></g>`, i, sh.poly(corners[:]...))
+		}
 	}
 	for _, unit := range a.Uppers {
 		c := unit.Footprint().Corners()
-		s.add(`<g class="module-group upper-group" data-run="%d" data-index="%d" data-kind="%s" data-level="wall"><title>%s, %d mm</title>`,
-			unit.Run, unit.Index, unit.Module.Kind, html.EscapeString(unit.Name), int(math.Round((unit.S1-unit.S0)*1000)))
+		group(s, "module-group upper-group", "wall", unit)
 		s.add(`<polygon class="upper" points="%s"/>`, sh.poly(c[:]...))
-		if unit.Holds() == "hood" && unit.Kind.Front == "none" {
+		switch {
+		case unit.Kind.Chimney():
 			s.add(`<polyline class="upper" points="%s"/><polyline class="upper" points="%s"/>`, sh.poly(c[0], c[2]), sh.poly(c[1], c[3]))
+		case unit.Holds() == "boiler":
+			m := unit.Footprint().Centre()
+			s.add(`<circle class="upper" cx="%.1f" cy="%.1f" r="%.0f"/>`, sh.x(m), sh.y(m), math.Min(unit.S1-unit.S0, unit.Depth-unit.Gap)*300)
 		}
 		s.add(`</g>`)
 	}
 	if t := a.Triangle; t != nil {
-		s.add(`<polygon class="triangle" points="%s"/>`, sh.poly(t.Sink, t.Hob, t.Fridge))
-		// A leg's length goes inside the triangle: a leg along a run would put it on the units' widths.
-		centroid := t.Sink.Add(t.Hob).Add(t.Fridge).Scale(1.0 / 3)
-		for i, pair := range [][2]geom.Vec2{{t.Sink, t.Hob}, {t.Hob, t.Fridge}, {t.Fridge, t.Sink}} {
-			mid := pair[0].Lerp(pair[1], 0.5)
-			if inward := centroid.Sub(mid); inward.Len() > 1e-9 {
-				mid = mid.Add(inward.Scale(math.Min(0.2, inward.Len()/2) / inward.Len()))
-			}
-			s.add(`<text class="triangle-text" x="%.1f" y="%.1f">%d</text>`, sh.x(mid), sh.y(mid)+25, int(math.Round(t.Legs[i]*1000)))
+		s.add(`<polygon class="triangle" stroke-width="%.0f" points="%s"/>`, legWidth*1000, sh.poly(t.Legs[0].From, t.Legs[1].From, t.Legs[2].From))
+		for _, size := range legSizes(t) {
+			s.add(`<text class="triangle-text" x="%.1f" y="%.1f">%s</text>`, sh.x(size.at), sh.y(size.at)+25, size.text)
 		}
 	}
-	dimensions(s, sh, spec, walls, thick)
+	dimensions(s, sh, cat, spec, walls)
 	for i, check := range a.Checks {
 		if check.At == nil {
 			continue
@@ -192,6 +222,60 @@ func Plan(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis) string {
 			check.Severity, i, sh.x(*check.At), sh.y(*check.At), html.EscapeString(check.Message))
 	}
 	return s.done(150)
+}
+
+// legSize is the length of a leg of the work triangle, and the middle of where it is written.
+type legSize struct {
+	text string
+	at   geom.Vec2
+}
+
+// legSizes are the lengths of a triangle's legs, each inside the triangle: a leg along a run would put it on the units'
+// widths. Where the triangle is too thin, as with all three in one run, they go before it, the whole over its parts. Each
+// is as near its leg as its letters let it, whichever way that runs, and by its middle, or farther along where another
+// leg or length is in the way there.
+func legSizes(t *plan.Triangle) [3]legSize {
+	var centroid geom.Vec2
+	longest := 0.0
+	for _, leg := range t.Legs {
+		centroid, longest = centroid.Add(leg.From.Scale(1.0/3)), max(longest, leg.Length)
+	}
+	var out [3]legSize
+	var taken []geom.Rect
+	for i, leg := range t.Legs {
+		side, text := leg.To.Sub(leg.From).Unit().Left(), strconv.Itoa(int(math.Round(leg.Length*1000)))
+		width := lettering * float64(len(text))
+		in, off := centroid.Sub(leg.From).Dot(side), beside+(math.Abs(side.X)*width+math.Abs(side.Y)*letterHeight)/2
+		if math.Abs(in) < off {
+			in = t.Facing.Dot(side)
+			if leg.Length == longest {
+				off += lineHeight
+			}
+		}
+		least := math.Inf(1)
+		var place geom.Rect
+		for _, along := range []float64{0.5, 0.4, 0.6, 0.3, 0.7} {
+			at := leg.From.Lerp(leg.To, along).Add(side.Scale(math.Copysign(off, in)))
+			box := geom.Rect{Origin: at.Sub(geom.Vec2{X: width / 2, Y: letterHeight / 2}), Dir: geom.Vec2{X: 1}, Length: width, Depth: letterHeight}
+			inWay := 0.0
+			for k, other := range t.Legs {
+				line := geom.Rect{Origin: other.From, Dir: other.To.Sub(other.From).Unit(), Length: other.Length}
+				if k != i && geom.RectsOverlap(box, line.Grow(legWidth/2)) {
+					inWay++
+				}
+			}
+			for _, other := range taken {
+				if geom.RectsOverlap(box.Grow(beside/2), other.Grow(beside/2)) {
+					inWay += 2 // worse than a line through it
+				}
+			}
+			if inWay < least {
+				least, place, out[i] = inWay, box, legSize{text, at}
+			}
+		}
+		taken = append(taken, place)
+	}
+	return out
 }
 
 // PlanTop is the plan's y at the top of the plan drawing: the drawing's y runs down from it, in mm.
@@ -203,66 +287,102 @@ func PlanTop(cat *catalog.Catalog, a *plan.Analysis) float64 {
 	return top
 }
 
-// module draws a module on the plan: its footprint, a symbol of what it holds, its width.
-func module(s *svg, sh sheet, cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, p plan.Placed) {
-	foot := p.Footprint()
-	c := foot.Corners()
-	row := p.Kind.Row
-	s.add(`<g class="module-group" data-run="%d" data-index="%d" data-kind="%s" data-level="floor"><title>%s, %d mm</title>`, p.Run, p.Index, p.Module.Kind, html.EscapeString(p.Name), int(math.Round((p.S1-p.S0)*1000)))
-	if p.Line.Wall == plan.Island {
-		back := plan.IslandBack(cat)
-		o := []geom.Vec2{p.Line.At(p.S0, 0), p.Line.At(p.S1, 0), p.Line.At(p.S1, -back), p.Line.At(p.S0, -back)}
-		s.add(`<polygon class="overhang" points="%s"/>`, sh.poly(o...))
+// door is the symbol of a door on a plan: its leaf standing open and the arc it turns on, at maps the
+// wall's own coordinates (along it, off it into the room) to the drawing's.
+func door(o plan.Opening, thick float64, at func(geom.Vec2) (float64, float64)) string {
+	hinges, open, shut := o.Leaf(thick)
+	hx, hy := at(hinges)
+	ox, oy := at(open)
+	sx, sy := at(shut)
+	sweep := 0
+	if (ox-hx)*(sy-hy)-(oy-hy)*(sx-hx) > 0 {
+		sweep = 1
 	}
-	s.add(`<polygon class="module %s" points="%s"/>`, row, sh.poly(c[:]...))
-	mid := (p.S0 + p.S1) / 2
+	r := math.Hypot(ox-hx, oy-hy)
+	return fmt.Sprintf(`<polyline class="line" points="%.1f,%.1f %.1f,%.1f"/><path class="thin" d="M%.1f,%.1f A%.1f %.1f 0 0 %d %.1f,%.1f"/>`,
+		hx, hy, ox, oy, ox, oy, r, r, sweep, sx, sy)
+}
+
+// DoorWay is a way a door can open, with its symbol for the form in a box of 24 by 24: a stretch of the wall
+// with the door in it, the wall's start on the left and the room above, as the plan shows its bottom wall.
+type DoorWay struct {
+	Hinge  string `json:"hinge"`
+	Swing  string `json:"swing"`
+	Symbol string `json:"symbol"`
+}
+
+// DoorWays are the ways a door can open, the plain one first.
+func DoorWays() []DoorWay {
+	var out []DoorWay
+	for _, swing := range plan.Swings {
+		for _, hinge := range plan.Hinges {
+			o, y := plan.Opening{Offset: 5, Width: 14, Hinge: hinge, Swing: swing}, 19.0
+			if o.SwingsOut() {
+				y = 5
+			}
+			out = append(out, DoorWay{Hinge: hinge, Swing: swing, Symbol: fmt.Sprintf(`<path class="line" d="M0 %.0f h5 m14 0 h5"/>`, y) +
+				door(o, 0, func(v geom.Vec2) (float64, float64) { return v.X, y - v.Y })})
+		}
+	}
+	return out
+}
+
+// sheetAngle is a direction of the plan as an angle of the sheet, degrees clockwise.
+func sheetAngle(dir geom.Vec2) float64 { return math.Atan2(-dir.Y, dir.X) * 180 / math.Pi }
+
+// group opens the group of a module: what the page picks it by, its name and sizes on hover.
+func group(s *svg, class, level string, p plan.Placed) {
+	s.add(`<g class="%s" data-run="%d" data-index="%d" data-kind="%s" data-level="%s"><title>%s, %.0f × %.0f mm</title>`,
+		class, p.Run, p.Index, p.Module.Kind, level, html.EscapeString(p.Name), (p.S1-p.S0)*1000, (p.Depth-p.Gap)*1000)
+}
+
+// module draws a module on the plan: what it takes of the floor, a symbol of what it holds, its width.
+func module(s *svg, sh sheet, cat *catalog.Catalog, a *plan.Analysis, p plan.Placed) {
+	group(s, "module-group", "floor", p)
+	if p.Seats() {
+		over := p.Rect(p.Back, 0).Corners()
+		s.add(`<polygon class="overhang" points="%s"/>`, sh.poly(over[:]...))
+	}
+	c := p.Rect(math.Max(p.Back, 0), p.Depth).Corners()
+	s.add(`<polygon class="module %s" points="%s"/>`, p.Kind.Row, sh.poly(c[:]...))
+	mid, width := (p.S0+p.S1)/2, strconv.Itoa(int(math.Round((p.S1-p.S0)*1000)))
 	at := func(ds, t float64) geom.Vec2 { return p.Line.At(mid+ds, t) }
 	switch p.Holds() {
 	case "sink":
-		sink := plan.Model(cat, p.Module)
-		width := math.Min(sink.Width, p.S1-p.S0-0.04)
-		t0, t1 := cat.Kitchen.Worktop.Depth/2+0.02-sink.Depth/2, cat.Kitchen.Worktop.Depth/2+0.02+sink.Depth/2
-		bowls := [][2]float64{{-width / 2, width / 2}}
-		if sink.Bowls == 2 {
-			bowls = [][2]float64{{-width / 2, -0.02}, {0.02, width / 2}}
+		hole := plan.OnTop(cat, p)
+		for _, bowl := range hole.Bowls(plan.Model(cat, p.Module).Bowls) {
+			s.add(`<polygon class="symbol" points="%s"/>`, sh.poly(p.Line.At(bowl.S0, bowl.T0), p.Line.At(bowl.S1, bowl.T0), p.Line.At(bowl.S1, bowl.T1), p.Line.At(bowl.S0, bowl.T1)))
 		}
-		for _, bowl := range bowls {
-			s.add(`<polygon class="symbol" points="%s"/>`, sh.poly(at(bowl[0], t0+0.03), at(bowl[1], t0+0.03), at(bowl[1], t1-0.03), at(bowl[0], t1-0.03)))
-		}
-		tap := at(0, t0-0.035)
+		tap := p.Line.At(hole.Tap())
 		s.add(`<circle class="symbol" cx="%.1f" cy="%.1f" r="22"/>`, sh.x(tap), sh.y(tap))
 	case "hob":
-		hob := plan.Model(cat, p.Module)
-		width := math.Min(hob.Width, p.S1-p.S0-0.01)
-		depth := math.Min(hob.Depth, p.Depth)
-		t0 := p.Depth/2 - depth/2
-		for i, zone := range scene.ZonePositions(hob.Zones) {
-			centre := at(-width/2+zone[0]*width, t0+zone[1]*depth)
-			r := 0.085
-			if hob.Zones == 5 && i == 4 || hob.Zones == 2 && i == 0 {
-				r = 0.11
-			}
-			s.add(`<circle class="symbol" cx="%.1f" cy="%.1f" r="%.0f"/>`, sh.x(centre), sh.y(centre), math.Min(r, width/4.4)*1000)
+		for _, zone := range scene.Zones(plan.Model(cat, p.Module), plan.OnTop(cat, p)) {
+			centre := p.Line.At(zone.S, zone.T)
+			s.add(`<circle class="symbol" cx="%.1f" cy="%.1f" r="%.0f"/>`, sh.x(centre), sh.y(centre), zone.R*1000)
 		}
 	default:
 		if p.Kind.Corner {
-			blind := geom.Interval{Lo: p.S1 - cat.Kitchen.Worktop.Depth, Hi: p.S1}
-			if a.BlindAtStart(p) {
-				blind = geom.Interval{Lo: p.S0, Hi: p.S0 + cat.Kitchen.Worktop.Depth}
-			}
+			blind, _ := a.Corner(cat, p)
 			for k := 0.1; k < 1; k += 0.2 {
-				s.add(`<line class="blind" x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f"/>`, sh.x(p.Line.At(blind.Lo+k*blind.Len(), 0)), sh.y(p.Line.At(blind.Lo+k*blind.Len(), 0)),
-					sh.x(p.Line.At(blind.Lo, k*p.Depth)), sh.y(p.Line.At(blind.Lo, k*p.Depth)))
+				s.add(`<polyline class="blind" points="%s"/>`, sh.poly(p.Line.At(blind.Lo+k*blind.Len(), 0), p.Line.At(blind.Lo, k*p.Depth)))
 			}
 		}
-		if label := shortLabel(p); label != "" {
-			centre := at(0, p.Depth*0.5)
+		// A name only where it fits: along the wall across the unit, or on a wall drawn upright beside the
+		// width, which is the one that stays.
+		label := shortLabel(p)
+		length := lettering * float64(len(label))
+		fits := p.S1-p.S0 >= length
+		if math.Abs(p.Line.Dir.Y) > math.Abs(p.Line.Dir.X) {
+			fits = (p.Depth-p.Gap)/2-sizeIn >= (length+lettering*float64(len(width)))/2
+		}
+		if fits && p.Depth-p.Gap >= 0.4 {
+			centre := at(0, (p.Gap+p.Depth)/2)
 			s.add(`<text class="label" x="%.1f" y="%.1f">%s</text>`, sh.x(centre), sh.y(centre)+25, label)
 		}
 	}
 	if p.S1-p.S0 >= minLabelled {
-		front := at(0, p.Depth-0.1)
-		s.add(`<text class="size" x="%.1f" y="%.1f">%d</text>`, sh.x(front), sh.y(front)+24, int(math.Round((p.S1-p.S0)*1000)))
+		front := at(0, p.Depth-sizeIn)
+		s.add(`<text class="size" x="%.1f" y="%.1f">%s</text>`, sh.x(front), sh.y(front)+24, width)
 	}
 	s.add(`</g>`)
 }
@@ -270,6 +390,10 @@ func module(s *svg, sh sheet, cat *catalog.Catalog, spec *plan.Spec, a *plan.Ana
 // minLabelled is the narrowest module whose width the plan writes in it: a narrower one's number would
 // run into its neighbours'.
 const minLabelled = 0.12
+
+// The lettering, metres: about how wide and how high a letter is and how far apart two lines of it are, how far from
+// a leg of the triangle (and how wide that is drawn) its length stands, and how far in from a unit's front its width.
+const lettering, letterHeight, lineHeight, beside, legWidth, sizeIn = 0.045, 0.052, 0.1, 0.04, 0.009, 0.1
 
 // shortLabel names a module on the plan where no symbol shows what it is.
 func shortLabel(p plan.Placed) string {
@@ -289,13 +413,19 @@ func shortLabel(p plan.Placed) string {
 }
 
 // dimensions draws each wall's length outside it, as a chain through its doors and windows.
-func dimensions(s *svg, sh sheet, spec *plan.Spec, walls []plan.Wall, thick float64) {
-	const offset, tick, letterOffset = 0.32, 0.05, 0.75
+func dimensions(s *svg, sh sheet, cat *catalog.Catalog, spec *plan.Spec, walls []plan.Wall) {
+	const tick, beyond, letterBeyond = 0.05, 0.17, 0.43
+	thick := cat.WallThickness
 	for i, wall := range walls {
 		stops := []float64{0, wall.Length}
+		offset := 0.32
 		for _, opening := range spec.Room.Openings {
-			if opening.Wall == i && (opening.Kind == "door" || opening.Kind == "window") {
-				stops = append(stops, opening.Offset, opening.Offset+opening.Width)
+			if opening.Wall != i || !cat.Openings[opening.Kind].Through() {
+				continue
+			}
+			stops = append(stops, opening.Offset, opening.Offset+opening.Width)
+			if opening.SwingsOut() {
+				offset = math.Max(offset, opening.Width+beyond) // clear of the open leaf
 			}
 		}
 		sort.Float64s(stops)
@@ -310,14 +440,14 @@ func dimensions(s *svg, sh sheet, spec *plan.Spec, walls []plan.Wall, thick floa
 				continue
 			}
 			mid := wall.At((stop+stops[k-1])/2, t-0.09)
-			angle := math.Atan2(-wall.Dir.Y, wall.Dir.X) * 180 / math.Pi
+			angle := sheetAngle(wall.Dir)
 			if angle > 90 || angle < -90 {
 				angle += 180
 			}
 			s.add(`<text class="dim-text" x="%.1f" y="%.1f" transform="rotate(%.1f %.1f %.1f)" dominant-baseline="central">%d</text>`,
 				sh.x(mid), sh.y(mid), angle, sh.x(mid), sh.y(mid), int(math.Round((stop-stops[k-1])*1000)))
 		}
-		letter := wall.At(wall.Length/2, -thick-letterOffset)
+		letter := wall.At(wall.Length/2, t-letterBeyond)
 		s.grow(sh.x(letter)-90, sh.y(letter)-90)
 		s.grow(sh.x(letter)+90, sh.y(letter)+90)
 		s.add(`<circle class="letter-ring" cx="%.1f" cy="%.1f" r="85"/><text class="letter" x="%.1f" y="%.1f">%s</text>`,
@@ -325,12 +455,12 @@ func dimensions(s *svg, sh sheet, spec *plan.Spec, walls []plan.Wall, thick floa
 	}
 }
 
-// quad is a face of the scene seen from the room on a wall's elevation: its corners across the wall and up,
+// face is a face of the scene seen from the room on a wall's elevation: its corners across the wall and up,
 // and how far it stands from the wall.
-type quad struct {
-	points [4][2]float64
+type face struct {
+	points [][2]float64
 	depth  float64
-	fill   string
+	fill   string // "" for the way through an arch
 	object *scene.Object
 }
 
@@ -343,10 +473,20 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 	for r, run := range spec.Runs {
 		onWall[r] = run.Wall == wall
 	}
-	var quads []quad
+	// on is a point of the wall, along it and up, on the drawing.
+	on := func(s, z float64) [2]float64 { return [2]float64{(w.Length - s) * 1000, (height - z) * 1000} }
+	var faces []face
 	normal := scene.Vec3{X: w.Normal.X, Y: w.Normal.Y}
 	for _, o := range sc.Objects {
 		if !(o.Wall == wall && o.ID != fmt.Sprintf("wall:%d", wall) && o.ID != fmt.Sprintf("shell:%d", wall) || o.Run >= 0 && onWall[o.Run]) {
+			continue
+		}
+		if o.Opening >= 0 && spec.Room.Openings[o.Opening].Kind == "riser" {
+			// A pipe is seen as wide as it is, though only a strip of it faces the room.
+			centre, r := plan.Riser(cat, w, spec.Room.Openings[o.Opening])
+			local := centre.Sub(w.A)
+			s, t := local.Dot(w.Dir), local.Dot(w.Normal)
+			faces = append(faces, face{fill: sc.Materials["pipe"].Colour, object: o, depth: t + r, points: [][2]float64{on(s-r, 0), on(s+r, 0), on(s+r, height), on(s-r, height)}})
 			continue
 		}
 		for _, m := range o.Meshes {
@@ -358,91 +498,147 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 				if n.Dot(normal) < 0.98 {
 					continue
 				}
-				var q quad
+				q := face{fill: sc.Materials[m.Material].Colour, object: o}
 				for k := range 4 {
 					p := geom.Vec2{X: float64(m.Positions[3*(v+k)]), Y: float64(m.Positions[3*(v+k)+1])}
 					local := p.Sub(w.A)
-					q.points[k] = [2]float64{(w.Length - local.Dot(w.Dir)) * 1000, (height - float64(m.Positions[3*(v+k)+2])) * 1000}
+					q.points = append(q.points, on(local.Dot(w.Dir), float64(m.Positions[3*(v+k)+2])))
 					q.depth = local.Dot(w.Normal)
 				}
-				q.fill, q.object = sc.Materials[m.Material].Colour, o
-				quads = append(quads, q)
+				faces = append(faces, q)
 			}
 		}
+		if o.Opening >= 0 && spec.Room.Openings[o.Opening].Kind == "arch" {
+			// The boards round it whole, and the way through, which is the arch as well as its boards are.
+			inner, outer := scene.ArchEdges(spec.Room.Openings[o.Opening], w, height)
+			way, boards := face{object: o}, face{fill: sc.Materials["frame"].Colour, object: o}
+			for k := range inner {
+				way.points = append(way.points, on(inner[k][0], inner[k][1]))
+			}
+			slices.Reverse(inner)
+			for _, p := range append(outer, inner...) {
+				boards.points = append(boards.points, on(p[0], p[1]))
+			}
+			faces = append(faces, way, boards)
+		}
 	}
-	sort.SliceStable(quads, func(i, j int) bool { return quads[i].depth < quads[j].depth })
+	sort.SliceStable(faces, func(i, j int) bool { return faces[i].depth < faces[j].depth })
 	s := &svg{minX: 0, minY: 0, maxX: w.Length * 1000, maxY: height * 1000}
 	s.add(`<rect class="thin" x="0" y="0" width="%.0f" height="%.0f"/>`, w.Length*1000, height*1000)
-	group := ""
-	for _, q := range quads {
-		key := q.object.ID
-		if key != group {
-			if group != "" {
+	open := ""
+	for _, q := range faces {
+		if q.object.ID != open {
+			if open != "" {
 				s.add(`</g>`)
 			}
-			s.add(`<g class="face-group" data-id="%s" data-run="%d" data-index="%d"><title>%s</title>`, html.EscapeString(q.object.ID), q.object.Run, q.object.Index, html.EscapeString(q.object.Label))
-			group = key
+			open = q.object.ID
+			s.add(`<g class="face-group" data-run="%d" data-index="%d" data-opening="%d"><title>%s</title>`, q.object.Run, q.object.Index, q.object.Opening, html.EscapeString(q.object.Label))
 		}
-		s.add(`<polygon class="face" fill="%s" fill-opacity="0.45" points="%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f"/>`, q.fill,
-			q.points[0][0], q.points[0][1], q.points[1][0], q.points[1][1], q.points[2][0], q.points[2][1], q.points[3][0], q.points[3][1])
+		points := make([]string, len(q.points))
+		for k, p := range q.points {
+			points[k] = fmt.Sprintf("%.1f,%.1f", p[0], p[1])
+		}
+		class, fill := "face", fmt.Sprintf(` fill="%s" fill-opacity="0.45"`, q.fill)
+		if q.fill == "" {
+			class, fill = "way", ""
+		}
+		s.add(`<polygon class="%s"%s points="%s"/>`, class, fill, strings.Join(points, " "))
 	}
-	if group != "" {
+	if open != "" {
 		s.add(`</g>`)
 	}
-	s.add(`<line class="line" x1="0" y1="%.0f" x2="%.0f" y2="%.0f" stroke-width="16"/>`, height*1000, w.Length*1000, height*1000)
-	// Module widths along the floor.
-	var stops []float64
+	s.add(`<line class="line ground" x1="0" y1="%.0f" x2="%.0f" y2="%.0f"/>`, height*1000, w.Length*1000, height*1000)
+	// The units' widths along the floor, and at the side the heights they reach.
+	var widths, upper []float64
+	heights := []float64{0, height * 1000}
 	for _, p := range a.Placed {
-		if onWall[p.Run] {
-			stops = append(stops, (w.Length-p.S0)*1000, (w.Length-p.S1)*1000)
+		if !onWall[p.Run] {
+			continue
+		}
+		widths = append(widths, (w.Length-p.S0)*1000, (w.Length-p.S1)*1000)
+		heights = append(heights, p.Z1*1000)
+		if p.Kind.Row == catalog.RowBase {
+			heights = append(heights, cat.Kitchen.Base.Plinth*1000, p.Slab().Z0*1000)
 		}
 	}
-	chain(s, stops, height*1000+260, true)
-	k := cat.Kitchen
-	chain(s, []float64{0, k.Base.Plinth * 1000, (k.Base.Plinth + k.Base.Carcass) * 1000, k.WorktopTop() * 1000, k.WallBottom() * 1000, k.TopLine() * 1000, height * 1000},
-		w.Length*1000+260, false)
-	s.add(`<text class="title" x="0" y="-180">Wall %s · %d mm</text>`, plan.WallName(wall), int(math.Round(w.Length*1000)))
-	s.grow(0, -320)
+	for _, unit := range a.Uppers {
+		if onWall[unit.Run] {
+			upper = append(upper, (w.Length-unit.S0)*1000, (w.Length-unit.S1)*1000)
+			heights = append(heights, unit.Z0*1000, unit.Z1*1000)
+		}
+	}
+	chain(s, widths, height*1000+260, height*1000, true)
+	chain(s, heights, w.Length*1000+260, height*1000, false)
+	title := -180.0
+	if reach := chain(s, upper, -110, height*1000, true); reach > 0 {
+		title = -110 - reach - 60
+	}
+	s.add(`<text class="title" x="0" y="%.0f">Wall %s · %d mm</text>`, title, plan.WallName(wall), int(math.Round(w.Length*1000)))
+	s.grow(0, title-140)
 	return s.done(150)
 }
 
-// chain draws a dimension chain through stops: along the floor at y (across), or up the side at x.
-func chain(s *svg, stops []float64, at float64, across bool) {
+// chain draws a dimension chain through stops: along the wall at y (across), or up the side at x, from the floor
+// drawn at floor. A size with no room for its text beside the one before it goes a line further out. It returns
+// how far out the texts reach.
+func chain(s *svg, stops []float64, at, floor float64, across bool) float64 {
 	stops = uniq(stops)
 	if len(stops) < 2 {
-		return
+		return 0
 	}
-	const tick = 40
-	if across {
-		s.add(`<line class="dim" x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f"/>`, stops[0], at, stops[len(stops)-1], at)
-	}
-	for i, stop := range stops {
-		if across {
-			s.add(`<line class="dim" x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f"/>`, stop, at-tick, stop, at+tick)
+	const tick, line, digit, column = 40, 90, 50, 230 // half a tick, a line of the text, a digit, a column of it
+	// drawn is a place along the chain and out from it on the drawing; out grows away from the wall.
+	drawn := func(along, out float64) (float64, float64) {
+		switch {
+		case !across:
+			return at + out, floor - along
+		case at < floor:
+			return along, at - out
 		}
+		return along, at + out
+	}
+	stroke := func(from, outFrom, to, outTo float64) {
+		x1, y1 := drawn(from, outFrom)
+		x2, y2 := drawn(to, outTo)
+		s.add(`<line class="dim" x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f"/>`, x1, y1, x2, y2)
+	}
+	stroke(stops[0], 0, stops[len(stops)-1], 0)
+	ends, reach := [3]float64{math.Inf(-1), math.Inf(-1), math.Inf(-1)}, 0.0 // where the last text of each line ends
+	for i, stop := range stops {
+		stroke(stop, -tick, stop, tick)
 		if i == 0 {
 			continue
 		}
-		size := int(math.Round(stop - stops[i-1]))
-		mid := (stop + stops[i-1]) / 2
+		size := strconv.Itoa(int(math.Round(stop - stops[i-1])))
+		mid, half := (stop+stops[i-1])/2, line/2.0
 		if across {
-			s.add(`<text class="dim-text" x="%.1f" y="%.1f">%d</text>`, mid, at-60, size)
+			half = (float64(len(size)) + 0.5) * digit / 2 // and a space after it
+		}
+		level := 0
+		for level < len(ends)-1 && mid-half < ends[level] {
+			level++
+		}
+		ends[level] = mid + half
+		out, class := 70+column*float64(level), "dim-text side"
+		switch {
+		case across && at < floor:
+			out, class = line*(float64(level)+1), "dim-text"
+		case across && level == 0:
+			out, class = -line, "dim-text" // between the wall and the chain
+		case across:
+			out, class = line*float64(level), "dim-text"
+		}
+		x, y := drawn(mid, out)
+		s.add(`<text class="%s" x="%.1f" y="%.1f" dominant-baseline="central">%s</text>`, class, x, y, size)
+		reach = math.Max(reach, out+line/2)
+		if !across {
+			reach = math.Max(reach, out+digit*float64(len(size)))
 		}
 	}
-	if !across {
-		height := stops[len(stops)-1]
-		s.add(`<line class="dim" x1="%.1f" y1="0" x2="%.1f" y2="%.1f"/>`, at, at, height)
-		for i, stop := range stops {
-			y := height - stop
-			s.add(`<line class="dim" x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f"/>`, at-tick, y, at+tick, y)
-			if i > 0 {
-				s.add(`<text class="dim-text" x="%.1f" y="%.1f" text-anchor="start" dominant-baseline="central">%d</text>`, at+70, height-(stop+stops[i-1])/2, int(math.Round(stop-stops[i-1])))
-			}
-		}
-		s.grow(at+420, 0)
-		return
+	for _, stop := range []float64{stops[0], stops[len(stops)-1]} {
+		s.grow(drawn(stop, math.Max(reach, tick)))
 	}
-	s.grow(stops[0], at+60)
+	return reach
 }
 
 func uniq(values []float64) []float64 {

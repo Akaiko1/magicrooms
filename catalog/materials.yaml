@@ -16,10 +16,10 @@ materials:
   radiator: {name: Radiator, colour: "#f1efe9", roughness: 0.4}
   pipe: {name: Riser pipe, colour: "#d9d9d4", metallic: 0.2, roughness: 0.5}
   ceiling: {name: Ceiling, colour: "#f6f4ef", roughness: 0.9}
-  chair: {name: Chairs, colour: "#3f3a36", roughness: 0.6}
+  chair: {name: Chairs and cushions, colour: "#3f3a36", roughness: 0.6}
 
-# Surfaces the form finishes, each with a texture of textures.yaml whose use is the surface's, or a plain
-# colour. default: what a new plan starts with ({texture: id} or {colour: "#rrggbb"}).
+# Surfaces the form finishes, each with a texture of textures.yaml whose use is the surface's, a plain colour,
+# or both, the texture recoloured. default: what a new plan starts with ({texture: id}, {colour: "#rrggbb"}).
 finishes:
   walls: {name: Walls, use: wallpaper, default: {colour: "#e8e2d6"}}
   floor: {name: Floor, use: floor, default: {texture: floor_oak_planks}}
@@ -27,7 +27,7 @@ finishes:
   wall_fronts: {name: Wall cabinet fronts, use: front, default: {colour: "#f2efe8"}}
   worktop: {name: Worktop, use: worktop, default: {texture: worktop_terrazzo_white}}
   backsplash: {name: Backsplash, use: backsplash, default: {texture: backsplash_subway_white}}
-  table: {name: Table, use: front, default: {texture: front_oak_light}}
+  table: {name: Table and bench, use: front, default: {texture: front_oak_light}}
 
 # Plain colours every picker offers; any other can be typed in.
 colours:

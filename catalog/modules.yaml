@@ -4,19 +4,22 @@
 #   id       what a plan file calls the module
 #   name     shown on the plan and in the inspector
 #   class    point class of its carcass and fronts (classes.yaml); an appliance it holds has its own
-#   row      base: under the worktop | tall: from the plinth to the wall cabinets' top |
+#   row      base: under the worktop | tall: from the plinth, as it comes to the wall cabinets' top |
 #            free: a freestanding appliance with no worktop over it | wall: hung on the wall above the
-#            worktop. Base, tall and free stand on the floor and take its room along the wall; wall and
-#            tall take the room above the worktop
+#            worktop. Base, tall and free stand on the floor; a unit high enough takes the room of the
+#            wall cabinets over it too
 #   front    doors | drawers | panel (one plain panel) | none
 #   holds    the appliance it takes (appliances.yaml): sink | hob | dishwasher | washer | fridge | oven |
-#            microwave | hood; left out: storage
+#            microwave | hood | boiler; left out: storage
 #   models   the models of that appliance (appliances.yaml) it can take, the first the one it comes with;
 #            each unit's model is chosen in the planner
 #   also     appliances it holds besides, each with its model: an oven under a hob, a microwave above an
 #            oven
-#   widths   the widths it comes in, metres; a unit is at least as wide as its model's `module`. A
-#            freestanding appliance has none: it is as wide as its model
+#   widths   the widths it comes in, metres: the planner's quick picks. An appliance standing or hanging on
+#            its own has none: it comes as big as its model. A plan can give a unit any other width, depth
+#            and height within kitchen.yaml's sizes (not a height to a base unit, a shelf or a chimney hood);
+#            one too small for its appliance is a warning
+#   below, above   wall units: the room it takes under its body and over it (a boiler's pipes and flue), metres
 #   corner   true: a blind corner unit; the run round the corner starts in front of its end
 #   filler   true: a plain panel of any width from filler.min to filler.max (kitchen.yaml)
 #   upper    the wall module the arrangement hangs above it (a module of row wall), or none
@@ -62,3 +65,5 @@ modules:
      models: [chimney], widths: [0.3, 0.45, 0.6, 0.8, 0.9], upper: none}
   - {id: microwave_cabinet, name: Microwave cabinet, class: wall_cabinet, row: wall, front: doors, holds: microwave,
      models: [wall], widths: [0.6], upper: none}
+  - {id: boiler, name: Gas boiler, class: boiler, row: wall, front: none, holds: boiler,
+     models: [wall_40, combi_45], below: 0.14, above: 0.21, upper: none}

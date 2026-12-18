@@ -1,6 +1,7 @@
 package scene
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -11,13 +12,17 @@ import (
 )
 
 // Object is a part of the kitchen of one point class: a wall, a cabinet's carcass and fronts, a worktop
-// piece, an appliance. Run and Index tie it to the module it belongs to (-1 for none).
+// piece, an appliance. Run and Index tie it to the module it belongs to, Opening to the opening, Item and
+// Chair to the furniture (-1 for none).
 type Object struct {
 	ID      string  `json:"id"`
 	Class   string  `json:"class"`
 	Label   string  `json:"label"`
 	Run     int     `json:"run"`
 	Index   int     `json:"index"`
+	Opening int     `json:"opening"`
+	Item    int     `json:"item"`
+	Chair   int     `json:"chair"`
 	Surface string  `json:"surface,omitempty"` // the finished surface a click on it changes
 	Wall    int     `json:"wall"`              // the wall it is part of (the cutaway hides it), -1 for none
 	Sample  bool    `json:"-"`                 // the point cloud samples it: false for the walls' outside
@@ -60,6 +65,7 @@ type Material struct {
 	Colour    string     `json:"colour"`
 	Texture   string     `json:"texture,omitempty"` // a texture of the catalog
 	File      string     `json:"file,omitempty"`    // its image, in the catalog folder
+	Tint      string     `json:"tint,omitempty"`    // the colour the image is recoloured to
 	Size      [2]float64 `json:"size,omitempty"`    // metres one tile of the image covers
 	Metallic  float64    `json:"metallic"`
 	Roughness float64    `json:"roughness"`
@@ -92,6 +98,7 @@ func Build(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis) *Scene {
 	b.uppers()
 	b.backsplash()
 	b.dining()
+	b.benches()
 	return b.scene
 }
 
@@ -105,7 +112,10 @@ func Materials(cat *catalog.Catalog, spec *plan.Spec) map[string]*Material {
 		finish := spec.Finishes[surface]
 		m := &Material{ID: surface, Name: cat.Finishes.Values[surface].Name, Colour: finish.Colour, Roughness: 0.6, Opacity: 1, Surface: surface}
 		if texture, ok := cat.Texture(finish.Texture); ok {
-			m.Texture, m.File, m.Size, m.Colour = texture.ID, texture.File, texture.SizeM, texture.Colour
+			m.Texture, m.File, m.Size, m.Tint = texture.ID, texture.File, texture.SizeM, finish.Colour
+			if m.Tint == "" {
+				m.Colour = texture.Colour
+			}
 		}
 		if surface == "worktop" || surface == "backsplash" {
 			m.Roughness = 0.35
@@ -116,7 +126,7 @@ func Materials(cat *catalog.Catalog, spec *plan.Spec) map[string]*Material {
 }
 
 func (b *builder) object(id, class, label string, run, index int, surface string) *Object {
-	o := &Object{ID: id, Class: class, Label: label, Run: run, Index: index, Surface: surface, Wall: -1, Sample: true}
+	o := &Object{ID: id, Class: class, Label: label, Run: run, Index: index, Surface: surface, Opening: -1, Item: -1, Chair: -1, Wall: -1, Sample: true}
 	b.scene.Objects = append(b.scene.Objects, o)
 	return o
 }
@@ -134,11 +144,11 @@ func (b *builder) room() {
 		face, out := inner.mesh("walls"), shell.mesh("walls")
 		var holes []plan.Opening
 		for _, opening := range b.spec.Room.Openings {
-			if opening.Wall == i && (opening.Kind == "door" || opening.Kind == "window") {
+			if opening.Wall == i && b.cat.Openings[opening.Kind].Through() {
 				holes = append(holes, opening)
 			}
 		}
-		slices.SortFunc(holes, func(x, y plan.Opening) int { return cmpFloat(x.Offset, y.Offset) })
+		slices.SortFunc(holes, func(x, y plan.Opening) int { return cmp.Compare(x.Offset, y.Offset) })
 		const onlyFront = FaceBack | FaceLeft | FaceRight | FaceTop | FaceBottom
 		piece := func(s0, s1, z0, z1 float64) {
 			if s1-s0 < 1e-6 || z1-z0 < 1e-6 {
@@ -153,6 +163,11 @@ func (b *builder) room() {
 			piece(cursor, hole.Offset, 0, height)
 			piece(hole.Offset, end, 0, hole.Sill)
 			piece(hole.Offset, end, top, height)
+			cursor = math.Max(cursor, end)
+			if hole.Kind == "arch" {
+				b.spandrels(face, out, f, hole)
+				continue // its reveals are the arch's own lining
+			}
 			const reveal = 0.001
 			face.Box(f, hole.Offset-reveal, hole.Offset, -thick, 0, hole.Sill, top, ^FaceRight&0x3f)
 			face.Box(f, end, end+reveal, -thick, 0, hole.Sill, top, ^FaceLeft&0x3f)
@@ -160,14 +175,84 @@ func (b *builder) room() {
 			if hole.Sill > 0 {
 				face.Box(f, hole.Offset, end, -thick, 0, hole.Sill-reveal, hole.Sill, ^FaceTop&0x3f)
 			}
-			cursor = end
 		}
 		piece(cursor, wall.Length, 0, height)
 		out.Box(f, 0, wall.Length, -thick, 0, height, height+0.001, ^FaceTop&0x3f)
 	}
 }
 
-// openings: doors, windows, radiators and the water riser.
+// spandrels fill a wall, inside and out, between an arch's curve and the top of its opening.
+func (b *builder) spandrels(face, out *Mesh, f Frame, arch plan.Opening) {
+	thick, top := b.cat.WallThickness, arch.Sill+arch.Height
+	profile := plan.ArchProfile(arch)
+	for i := range profile[1:] {
+		p, q := profile[i], profile[i+1]
+		if top-p[1] < 1e-6 && top-q[1] < 1e-6 {
+			continue
+		}
+		face.face([4]Vec3{f.At(q[0], 0, q[1]), f.At(p[0], 0, p[1]), f.At(p[0], 0, top), f.At(q[0], 0, top)}, f.v(),
+			[4][2]float64{{-q[0], q[1]}, {-p[0], p[1]}, {-p[0], top}, {-q[0], top}})
+		out.face([4]Vec3{f.At(p[0], -thick, p[1]), f.At(q[0], -thick, q[1]), f.At(q[0], -thick, top), f.At(p[0], -thick, top)}, f.v().Scale(-1),
+			[4][2]float64{{p[0], p[1]}, {q[0], q[1]}, {q[0], top}, {p[0], top}})
+	}
+}
+
+// casing is the width of the boards round a door or an arch.
+const casing = 0.07
+
+// onWall keeps a point of the boards round an opening on its wall: along it and up.
+func onWall(wall plan.Wall, ceiling, s, z float64) [2]float64 {
+	return [2]float64{math.Max(0, math.Min(wall.Length, s)), math.Min(ceiling, z)}
+}
+
+// ArchEdges are the edges of an arch's opening and of the boards round it, along the wall and up, each from
+// the floor at the opening's start to the floor at its end.
+func ArchEdges(arch plan.Opening, wall plan.Wall, ceiling float64) (inner, outer [][2]float64) {
+	closed := func(o plan.Opening) [][2]float64 {
+		out := append([][2]float64{{o.Offset, arch.Sill}}, plan.ArchProfile(o)...)
+		return append(out, [2]float64{o.Offset + o.Width, arch.Sill})
+	}
+	wider := arch
+	wider.Offset, wider.Width, wider.Height = arch.Offset-casing, arch.Width+2*casing, arch.Height+casing
+	if arch.Rise > 0 {
+		wider.Rise = arch.Rise + casing
+	}
+	inner, outer = closed(arch), closed(wider)
+	for i, p := range outer {
+		outer[i] = onWall(wall, ceiling, p[0], p[1])
+	}
+	return inner, outer
+}
+
+// arch: the lining of an arch through the wall and the boards round it, up its sides and along its curve,
+// with the floor going on under it.
+func (b *builder) arch(o *Object, f Frame, arch plan.Opening, wall plan.Wall) {
+	thick, frame := b.cat.WallThickness, o.mesh("frame")
+	frame.Quads = false // an elevation draws the boards whole, not by their pieces
+	s0, s1 := arch.Offset, arch.Offset+arch.Width
+	inner, outer := ArchEdges(arch, wall, b.spec.Room.Height)
+	along := 0.0
+	for i := range inner[1:] {
+		p, q, r, s := inner[i], inner[i+1], outer[i+1], outer[i]
+		frame.face([4]Vec3{f.At(q[0], plan.Proud, q[1]), f.At(p[0], plan.Proud, p[1]), f.At(s[0], plan.Proud, s[1]), f.At(r[0], plan.Proud, r[1])}, f.v(),
+			[4][2]float64{{-q[0], q[1]}, {-p[0], p[1]}, {-s[0], s[1]}, {-r[0], r[1]}})
+		length := math.Hypot(q[0]-p[0], q[1]-p[1])
+		if length < 1e-9 {
+			continue
+		}
+		// inward is across the edge into the opening.
+		inward := f.u().Scale((q[1] - p[1]) / length).Add(Vec3{Z: -(q[0] - p[0]) / length})
+		frame.quad(f.At(p[0], -thick, p[1]), f.At(p[0], plan.Proud, p[1]), f.At(q[0], plan.Proud, q[1]), f.At(q[0], -thick, q[1]), inward, 0, along)
+		if edge := math.Hypot(r[0]-s[0], r[1]-s[1]); edge > 1e-9 { // the boards' outer edge, cut where the wall ends
+			outward := f.u().Scale((s[1] - r[1]) / edge).Add(Vec3{Z: (r[0] - s[0]) / edge})
+			frame.quad(f.At(r[0], 0, r[1]), f.At(r[0], plan.Proud, r[1]), f.At(s[0], plan.Proud, s[1]), f.At(s[0], 0, s[1]), outward, 0, along)
+		}
+		along += length
+	}
+	o.mesh("floor").quad(f.At(s0, -thick, 0), f.At(s1, -thick, 0), f.At(s1, 0, 0), f.At(s0, 0, 0), Vec3{Z: 1}, s0, -thick)
+}
+
+// openings: doors, arches, windows, radiators and the water riser.
 func (b *builder) openings() {
 	thick := b.cat.WallThickness
 	for i, opening := range b.spec.Room.Openings {
@@ -176,11 +261,12 @@ func (b *builder) openings() {
 		s0, s1 := opening.Offset, opening.Offset+opening.Width
 		z0, z1 := opening.Sill, opening.Sill+opening.Height
 		o := b.object(fmt.Sprintf("opening:%d", i), opening.Kind, b.cat.Openings[opening.Kind].Name, -1, -1, "")
-		o.Wall = opening.Wall
+		o.Wall, o.Opening = opening.Wall, i
 		switch opening.Kind {
 		case "window":
 			frame, glass := o.mesh("frame"), o.mesh("window_glass")
-			const bar, deep = 0.06, 0.07
+			const deep = 0.07
+			bar := math.Min(0.06, math.Min(opening.Width, opening.Height)/2)
 			t0 := -thick / 2
 			frame.Box(f, s0, s1, t0, t0+deep, z0, z0+bar, 0)
 			frame.Box(f, s0, s1, t0, t0+deep, z1-bar, z1, 0)
@@ -191,41 +277,69 @@ func (b *builder) openings() {
 				frame.Box(f, mid-bar/2, mid+bar/2, t0, t0+deep, z0+bar, z1-bar, 0)
 			}
 			glass.Box(f, s0+bar, s1-bar, t0+deep/2-0.004, t0+deep/2+0.004, z0+bar, z1-bar, FaceLeft|FaceRight|FaceTop|FaceBottom)
-			frame.Box(f, s0-0.04, s1+0.04, t0, 0.05, z0-0.025, z0, FaceBack)
+			frame.Box(f, s0, s1, t0, plan.Proud, z0-0.025, z0, FaceBack) // the sill, no wider than the glass it keeps clear with
 		case "door":
 			frame, leaf, steel := o.mesh("frame"), o.mesh("door_leaf"), o.mesh("steel")
-			const casing, proud = 0.07, 0.015
-			frame.Box(f, s0-casing, s0, 0, proud, 0, z1, FaceBack|FaceBottom)
-			frame.Box(f, s1, s1+casing, 0, proud, 0, z1, FaceBack|FaceBottom)
-			frame.Box(f, s0-casing, s1+casing, 0, proud, z1, z1+casing, FaceBack)
-			leaf.Box(f, s0+0.005, s1-0.005, -thick/2, -thick/2+0.04, 0.01, z1-0.005, 0)
-			steel.Box(f, s1-0.12, s1-0.02, -thick/2+0.04, -thick/2+0.1, 1.0, 1.025, 0)
+			from, to := onWall(wall, b.spec.Room.Height, s0-casing, z1+casing), onWall(wall, b.spec.Room.Height, s1+casing, z1+casing)
+			for _, board := range [][4]float64{{from[0], s0, z0, z1}, {s1, to[0], z0, z1}, {from[0], to[0], z1, to[1]}} {
+				frame.Box(f, board[0], board[1], 0, plan.Proud, board[2], board[3], FaceBack)
+			}
+			// The leaf closes in the middle of the wall, one opening out of the room at its far side; the
+			// handle is at the edge away from the hinges.
+			hinges, _, shut := opening.Leaf(thick)
+			t, handle := -thick/2, shut.X-0.12
+			if opening.SwingsOut() {
+				t = hinges.Y
+			}
+			if shut.X < hinges.X {
+				handle = shut.X + 0.02
+			}
+			leaf.Box(f, s0+0.005, s1-0.005, t, t+0.04, z0+0.01, z1-0.005, 0)
+			grip := z0 + 1.0
+			steel.Box(f, handle, handle+0.1, t+0.04, t+0.1, grip, math.Min(grip+0.025, z1), 0)
+		case "arch":
+			b.arch(o, f, opening, wall)
 		case "radiator":
-			metal := o.mesh("radiator")
-			depth := b.cat.Openings["radiator"].Depth
-			const standoff, fin = 0.04, 0.025
-			metal.Box(f, s0, s1, standoff, standoff+depth*0.6, z0, z1, FaceBack)
-			for s := s0 + fin; s+fin <= s1; s += 0.08 {
-				metal.Box(f, s, s+fin, standoff+depth*0.6, standoff+depth, z0+0.02, z1-0.02, FaceBack)
+			metal, at := o.mesh("radiator"), plan.Radiator(b.cat, wall, opening)
+			rf := Frame{Origin: at.Origin, U: at.Dir}
+			const fin = 0.025
+			metal.Box(rf, 0, at.Length, 0, at.Depth*0.6, z0, z1, FaceBack)
+			for s := fin; s+fin <= at.Length; s += 0.08 {
+				metal.Box(rf, s, s+fin, at.Depth*0.6, at.Depth, z0+0.02, z1-0.02, FaceBack)
 			}
 		case "riser":
-			r := opening.Width / 2
-			o.mesh("pipe").Cylinder(f.Plan(opening.Offset+r, r+0.02), r, 0, b.spec.Room.Height, 24, FaceTop|FaceBottom)
+			centre, r := plan.Riser(b.cat, wall, opening)
+			o.mesh("pipe").Cylinder(centre, r, 0, b.spec.Room.Height, 24, FaceTop|FaceBottom)
 		}
 	}
 }
 
-// neighbours says whether a module of a row stands against a placed one before and after it in its run.
-func neighbours(all []plan.Placed, p plan.Placed, rows ...string) (bool, bool) {
-	var before, after bool
+// hidden are the faces of a module no scanner sees: its back against the wall, its ends against the walls
+// round the corners, and its sides against neighbours of its own kind that hide all of them.
+func (b *builder) hidden(all []plan.Placed, p plan.Placed) int {
+	faces := b.ends(p)
+	if p.Line.Wall != plan.Island && p.Gap < plan.Touching {
+		faces |= FaceBack
+	}
+	return faces | sides(all, p, func(other plan.Placed) bool { return !other.Kind.Shelf() && other.Covers(p) })
+}
+
+// sides are the sides of a module that its neighbours along the same wall, or in the same island, cover.
+func sides(all []plan.Placed, p plan.Placed, covers func(plan.Placed) bool) int {
+	faces := 0
 	for _, other := range all {
-		if other.Run != p.Run || other.Index == p.Index || !slices.Contains(rows, other.Kind.Row) {
+		apart := other.Line.Wall != p.Line.Wall || p.Line.Wall == plan.Island && other.Run != p.Run
+		if apart || other.Run == p.Run && other.Index == p.Index || other.Kind.Row != p.Kind.Row || !covers(other) {
 			continue
 		}
-		before = before || math.Abs(other.S1-p.S0) < plan.Touching
-		after = after || math.Abs(other.S0-p.S1) < plan.Touching
+		if math.Abs(other.S1-p.S0) < plan.Touching {
+			faces |= FaceLeft
+		}
+		if math.Abs(other.S0-p.S1) < plan.Touching {
+			faces |= FaceRight
+		}
 	}
-	return before, after
+	return faces
 }
 
 // ends are the sides of a module standing against the walls round its wall's corners: no scanner sees them.
@@ -255,30 +369,18 @@ func (b *builder) endsOf(p plan.Placed, s0, s1 float64) int {
 	return out
 }
 
-func sides(before, after bool) int {
-	skip := 0
-	if before {
-		skip |= FaceLeft
-	}
-	if after {
-		skip |= FaceRight
-	}
-	return skip
-}
-
 // modules: every module of every run.
 func (b *builder) modules() {
 	for _, p := range b.a.Placed {
 		f := Frame{Origin: p.Line.Origin, U: p.Line.Dir}
 		id := fmt.Sprintf("module:%d:%d", p.Run, p.Index)
-		label := p.Name
 		switch p.Kind.Row {
 		case catalog.RowTall:
 			b.tall(f, p, id)
 		case catalog.RowFree:
 			b.free(f, p, id)
 		default:
-			b.base(f, p, id, label)
+			b.base(f, p, id)
 		}
 	}
 }
@@ -303,6 +405,7 @@ func (b *builder) fronts(o *Object, material string, f Frame, p plan.Placed, s0,
 	handle := func(sa, sb, z float64, vertical bool, s float64) {
 		hs, ht := k.Handle.Length, k.Handle.Thickness
 		if vertical {
+			hs = math.Min(hs, (z1-z0)*0.6)
 			steel.Box(f, s-ht/2, s+ht/2, t+k.Base.Front, t+k.Base.Front+k.Handle.Standoff, z-hs/2, z+hs/2, FaceBack)
 			return
 		}
@@ -353,9 +456,10 @@ func (b *builder) fronts(o *Object, material string, f Frame, p plan.Placed, s0,
 			if parts == 2 && i == 1 {
 				s = sa + handleInset
 			}
-			z := z1 - k.Handle.Length/2 - 0.08
+			in := math.Min(k.Handle.Length/2+0.08, (z1-z0)/2) // in the middle of a door too low for more
+			z := z1 - in
 			if handleLow {
-				z = z0 + k.Handle.Length/2 + 0.08
+				z = z0 + in
 			}
 			handle(sa, sb, z, true, s)
 		}
@@ -363,33 +467,27 @@ func (b *builder) fronts(o *Object, material string, f Frame, p plan.Placed, s0,
 }
 
 // base: a module under the worktop with its plinth, carcass, fronts, worktop and appliance.
-func (b *builder) base(f Frame, p plan.Placed, id, label string) {
+func (b *builder) base(f Frame, p plan.Placed, id string) {
 	k := b.k
-	plinth, carcassTop, worktopTop := k.Base.Plinth, k.Base.Plinth+k.Base.Carcass, k.WorktopTop()
-	depth := k.Base.Depth
-	before, after := neighbours(b.a.Placed, p, catalog.RowBase)
-	hiddenSides := sides(before, after) | b.ends(p)
-	island := p.Line.Wall == plan.Island
-	o := b.object(id, p.Kind.Class, label, p.Run, p.Index, "fronts")
+	plinth, carcassTop, worktopTop := k.Base.Plinth, p.Slab().Z0, p.Slab().Z1
+	back, depth := p.Gap, plan.CarcassFront(b.cat, p)
+	hidden := b.hidden(b.a.Placed, p)
+	o := b.object(id, p.Kind.Class, p.Name, p.Run, p.Index, "fronts")
 	s0, s1 := p.S0, p.S1
-	back := FaceBack
-	if island {
-		back = 0
-	}
-	o.box("plinth", f, s0, s1, 0, depth+k.Base.Front-k.Base.PlinthSetback, 0, plinth, FaceBottom|FaceTop, back|hiddenSides)
+	o.box("plinth", f, s0, s1, back, depth+k.Base.Front-k.Base.PlinthSetback, 0, plinth, FaceBottom|FaceTop, hidden)
 	switch {
 	case p.Kind.Filler:
 		b.fronts(o, "fronts", f, p, s0, s1, depth, plinth, carcassTop, frontPanel, false)
 	case p.Holds() == "dishwasher":
-		o.box("steel", f, s0+0.003, s1-0.003, 0.02, depth, plinth, carcassTop-0.002, FaceFront|FaceTop|FaceBottom, back|b.ends(p))
+		o.box("steel", f, s0+0.003, s1-0.003, back+0.02, depth, plinth, carcassTop-0.002, FaceFront|FaceTop|FaceBottom, hidden&FaceBack|b.ends(p))
 	case p.Holds() != "washer":
-		o.box("carcass", f, s0, s1, 0, depth, plinth, carcassTop, FaceFront|FaceTop|FaceBottom, back|hiddenSides)
+		o.box("carcass", f, s0, s1, back, depth, plinth, carcassTop, FaceFront|FaceTop|FaceBottom, hidden)
 	}
 	switch p.Holds() {
 	case "dishwasher":
 		b.fronts(o, "fronts", f, p, s0, s1, depth, plinth, carcassTop, frontDoors, false) // an integrated panel, opening at the top
 	case "washer":
-		b.washer(o, f, p)
+		b.washer(o, f, p, depth+k.Base.Front)
 	case "hob":
 		if oven, ok := plan.Also(b.cat, p.Module, "oven"); ok && oven.Place == "under_hob" {
 			ovenHeight := oven.Height
@@ -405,51 +503,47 @@ func (b *builder) base(f Frame, p plan.Placed, id, label string) {
 	default:
 		switch {
 		case p.Kind.Corner:
-			// The door is the usable part; a fixed panel closes the blind part behind the run round the corner.
-			usable, blind := geom.Interval{Lo: s0, Hi: s1 - k.Worktop.Depth}, geom.Interval{Lo: s1 - k.Worktop.Depth, Hi: s1}
-			if b.a.BlindAtStart(p) {
-				usable, blind = geom.Interval{Lo: s0 + k.Worktop.Depth, Hi: s1}, geom.Interval{Lo: s0, Hi: s0 + k.Worktop.Depth}
+			// A door, and a fixed panel over the part behind the run round the corner.
+			blind, usable := b.a.Corner(b.cat, p)
+			if usable.Len() > 2*k.Base.Gap {
+				b.fronts(o, "fronts", f, p, usable.Lo, usable.Hi, depth, plinth, carcassTop, frontDoors, false)
 			}
-			b.fronts(o, "fronts", f, p, usable.Lo, usable.Hi, depth, plinth, carcassTop, frontDoors, false)
-			b.fronts(o, "fronts", f, p, blind.Lo, blind.Hi, depth, plinth, carcassTop, frontPanel, false)
+			if blind.Len() > 2*k.Base.Gap {
+				b.fronts(o, "fronts", f, p, blind.Lo, blind.Hi, depth, plinth, carcassTop, frontPanel, false)
+			}
 		case p.Kind.Front == "drawers":
 			b.fronts(o, "fronts", f, p, s0, s1, depth, plinth, carcassTop, frontDrawers, false)
 		case p.Kind.Front == "doors":
 			b.fronts(o, "fronts", f, p, s0, s1, depth, plinth, carcassTop, frontDoors, false)
 		}
 	}
-	b.worktop(f, p, id, hiddenSides)
+	b.worktop(f, p, id)
 }
 
-// worktop: the worktop over a base module, cut out for a sink.
-func (b *builder) worktop(f Frame, p plan.Placed, id string, hiddenSides int) {
-	k := b.k
-	o := b.object(id+":worktop", "worktop", "Worktop", p.Run, p.Index, "worktop")
-	z0, z1 := k.Base.Plinth+k.Base.Carcass, k.WorktopTop()
-	t0, t1 := k.Worktop.WallGap, k.Worktop.Depth
-	back := FaceBack
-	if p.Line.Wall == plan.Island {
-		t0, back = -plan.IslandBack(b.cat), 0
+// worktop: the worktop over a base module, cut out for a sink. Its underside shows where no body is under it:
+// over the seats of an island, and behind a unit standing off its wall.
+func (b *builder) worktop(f Frame, p plan.Placed, id string) {
+	o, slab := b.object(id+":worktop", "worktop", "Worktop", p.Run, p.Index, "worktop"), p.Slab()
+	t0, t1, z0, z1, skip := slab.Back, slab.Front, slab.Z0, slab.Z1, FaceBottom
+	sides := b.ends(p) | sides(b.a.Placed, p, func(other plan.Placed) bool {
+		return other.Slab().Back <= t0+plan.Touching && other.Depth >= p.Depth-plan.Touching
+	})
+	hidden := sides
+	if p.Line.Wall != plan.Island && t0 < plan.Touching {
+		hidden |= FaceBack
+	}
+	if p.Gap-t0 > plan.Touching {
+		o.mesh("worktop").Box(f, p.S0, p.S1, t0, p.Gap, z0, z1, allFaces&^FaceBottom)
 	}
 	if p.Holds() != "sink" {
-		o.box("worktop", f, p.S0, p.S1, t0, t1, z0, z1, FaceBottom, back|hiddenSides)
+		o.box("worktop", f, p.S0, p.S1, t0, t1, z0, z1, skip, hidden)
 		return
 	}
-	hole := b.sinkHole(p)
-	o.box("worktop", f, p.S0, p.S1, t0, hole.t0, z0, z1, FaceBottom, back|hiddenSides)
-	o.box("worktop", f, p.S0, p.S1, hole.t1, t1, z0, z1, FaceBottom, hiddenSides)
-	o.box("worktop", f, p.S0, hole.s0, hole.t0, hole.t1, z0, z1, FaceBottom|FaceBack|FaceFront, hiddenSides&FaceLeft)
-	o.box("worktop", f, hole.s1, p.S1, hole.t0, hole.t1, z0, z1, FaceBottom|FaceBack|FaceFront, hiddenSides&FaceRight)
-}
-
-type rect struct{ s0, s1, t0, t1 float64 }
-
-// sinkHole is where the sink sits in the worktop of its module.
-func (b *builder) sinkHole(p plan.Placed) rect {
-	sink := plan.Model(b.cat, p.Module)
-	width := math.Min(sink.Width, p.S1-p.S0-0.04)
-	centre, middle := (p.S0+p.S1)/2, b.k.Worktop.Depth/2+0.02
-	return rect{centre - width/2, centre + width/2, middle - sink.Depth/2, middle + sink.Depth/2}
+	hole := plan.OnTop(b.cat, p)
+	o.box("worktop", f, p.S0, p.S1, t0, hole.T0, z0, z1, skip, hidden)
+	o.box("worktop", f, p.S0, p.S1, hole.T1, t1, z0, z1, FaceBottom, sides)
+	o.box("worktop", f, p.S0, hole.S0, hole.T0, hole.T1, z0, z1, FaceBottom|FaceBack|FaceFront, sides&FaceLeft)
+	o.box("worktop", f, hole.S1, p.S1, hole.T0, hole.T1, z0, z1, FaceBottom|FaceBack|FaceFront, sides&FaceRight)
 }
 
 // sink: the bowls in the worktop, their rim and the tap.
@@ -457,24 +551,23 @@ func (b *builder) sink(f Frame, p plan.Placed, top float64, id string) {
 	o := b.object(id+":sink", "sink", "Sink", p.Run, p.Index, "")
 	steel := o.mesh("steel")
 	sink := plan.Model(b.cat, p.Module)
-	hole := b.sinkHole(p)
-	const rim, deck, divider = 0.02, 0.004, 0.04
-	steel.Box(f, hole.s0-rim, hole.s1+rim, hole.t0-rim, hole.t0, top, top+deck, FaceBottom)
-	steel.Box(f, hole.s0-rim, hole.s1+rim, hole.t1, hole.t1+rim, top, top+deck, FaceBottom)
-	steel.Box(f, hole.s0-rim, hole.s0, hole.t0, hole.t1, top, top+deck, FaceBottom|FaceFront|FaceBack)
-	steel.Box(f, hole.s1, hole.s1+rim, hole.t0, hole.t1, top, top+deck, FaceBottom|FaceFront|FaceBack)
-	bowls := []rect{hole}
-	if sink.Bowls == 2 {
-		mid := (hole.s0 + hole.s1) / 2
-		bowls = []rect{{hole.s0, mid - divider/2, hole.t0, hole.t1}, {mid + divider/2, hole.s1, hole.t0, hole.t1}}
-		steel.Box(f, mid-divider/2, mid+divider/2, hole.t0, hole.t1, top-sink.Height, top+deck, FaceBack|FaceFront|FaceBottom)
+	hole := plan.OnTop(b.cat, p)
+	const rim, deck = plan.SinkRim, 0.004
+	steel.Box(f, hole.S0-rim, hole.S1+rim, hole.T0-rim, hole.T0, top, top+deck, FaceBottom)
+	steel.Box(f, hole.S0-rim, hole.S1+rim, hole.T1, hole.T1+rim, top, top+deck, FaceBottom)
+	steel.Box(f, hole.S0-rim, hole.S0, hole.T0, hole.T1, top, top+deck, FaceBottom|FaceFront|FaceBack)
+	steel.Box(f, hole.S1, hole.S1+rim, hole.T0, hole.T1, top, top+deck, FaceBottom|FaceFront|FaceBack)
+	end := hole.S0
+	for _, bowl := range hole.Bowls(sink.Bowls) {
+		if bowl.S0 > end {
+			steel.Box(f, end, bowl.S0, hole.T0, hole.T1, top-sink.Height, top+deck, FaceBack|FaceFront|FaceBottom)
+		}
+		steel.bowl(f, bowl.S0, bowl.S1, bowl.T0, bowl.T1, top-sink.Height, top)
+		end = bowl.S1
 	}
-	for _, bowl := range bowls {
-		steel.bowl(f, bowl.s0, bowl.s1, bowl.t0, bowl.t1, top-sink.Height, top)
-	}
-	tap := f.Plan((hole.s0+hole.s1)/2, hole.t0-0.035)
-	steel.Cylinder(tap, 0.018, top+deck, top+0.30, 20, FaceBottom)
-	steel.Box(f, (hole.s0+hole.s1)/2-0.012, (hole.s0+hole.s1)/2+0.012, hole.t0-0.035, hole.t0+0.16, top+0.28, top+0.305, 0)
+	ts, tt := hole.Tap()
+	steel.Cylinder(f.Plan(ts, tt), plan.TapRadius, top+deck, top+0.30, 20, FaceBottom)
+	steel.Box(f, ts-0.012, ts+0.012, tt, hole.T0+0.16, top+0.28, top+0.305, 0)
 }
 
 // bowl adds an open box seen from inside: its bottom and four walls facing in.
@@ -488,59 +581,68 @@ func (m *Mesh) bowl(f Frame, s0, s1, t0, t1, z0, z1 float64) {
 	m.quad(p(s1, t0, z0), p(s1, t1, z0), p(s1, t1, z1), p(s1, t0, z1), u.Scale(-1), t0, z0)
 }
 
-// hob: the cooktop on the worktop: black glass with zones, or a steel top with burners and grates.
-func (b *builder) hob(f Frame, p plan.Placed, top float64, id string) {
-	hob := plan.Model(b.cat, p.Module)
-	o := b.object(id+":hob", "hob", "Hob", p.Run, p.Index, "")
-	centre, middle := (p.S0+p.S1)/2, b.k.Worktop.Depth/2+0.02
-	width := math.Min(hob.Width, p.S1-p.S0-0.01)
-	s0, s1 := centre-width/2, centre+width/2
-	t0, t1 := middle-hob.Depth/2, middle+hob.Depth/2
-	b.cooktop(o, f, s0, s1, t0, t1, top, hob)
-}
+// cooktop is how thick the top of a hob is, and of a cooker.
+const cooktop = 0.006
 
-// cooktop draws a hob's top on a surface at height z.
-func (b *builder) cooktop(o *Object, f Frame, s0, s1, t0, t1, z float64, hob catalog.Appliance) {
+// hob: the cooktop on a surface at height z: black glass with zones, or a steel top with burners and grates.
+func (b *builder) hob(f Frame, p plan.Placed, z float64, id string) {
+	o, hob, at := b.object(id+":hob", "hob", "Hob", p.Run, p.Index, ""), plan.Model(b.cat, p.Module), plan.OnTop(b.cat, p)
 	gas := hob.Fuel == "gas"
 	slab := "black_glass"
 	if gas {
 		slab = "steel"
 	}
-	const glass = 0.006
-	o.mesh(slab).Box(f, s0, s1, t0, t1, z, z+glass, FaceBottom)
-	zones := ZonePositions(hob.Zones)
-	for i, zone := range zones {
-		at := f.Plan(s0+zone[0]*(s1-s0), t0+zone[1]*(t1-t0))
-		r := 0.085
-		if hob.Zones == 5 && i == 4 || hob.Zones == 2 && i == 0 {
-			r = 0.11
-		}
-		r = math.Min(r, (s1-s0)/4.4)
+	o.mesh(slab).Box(f, at.S0, at.S1, at.T0, at.T1, z, z+cooktop, FaceBottom)
+	for _, zone := range Zones(hob, at) {
+		centre, r := f.Plan(zone.S, zone.T), zone.R
 		if !gas {
-			o.mesh("steel").Disc(at, r-0.006, r, z+glass+0.0005, 40, true)
+			o.mesh("steel").Disc(centre, r-0.006, r, z+cooktop+0.0005, 40, true)
 			continue
 		}
-		o.mesh("black_glass").Cylinder(at, r*0.55, z+glass, z+glass+0.02, 24, FaceBottom)
-		grate := r * 1.15
-		zg := z + glass + 0.025
-		gf := Frame{Origin: at, U: f.U}
+		o.mesh("black_glass").Cylinder(centre, r*0.55, z+cooktop, z+cooktop+0.02, 24, FaceBottom)
+		grate := r * grateOver
+		zg := z + cooktop + 0.025
+		gf := Frame{Origin: centre, U: f.U}
 		o.mesh("black_glass").Box(gf, -grate, grate, -0.006, 0.006, zg, zg+0.01, 0)
 		o.mesh("black_glass").Box(gf, -0.006, 0.006, -grate, grate, zg, zg+0.01, 0)
 	}
 }
 
-// ZonePositions are where a hob's zones are, as shares of its width (along the run) and depth.
-func ZonePositions(zones int) [][2]float64 {
-	switch zones {
+// Zone is a cooking zone of a hob: its middle along its module's line and off it, and its radius.
+type Zone struct{ S, T, R float64 }
+
+// grateOver is how much larger a burner's grate is than its zone.
+const grateOver = 1.15
+
+// Zones are the zones of a hob in its place, each inside its top and clear of the others. The middle one of
+// five is the large one, and the back one of two.
+func Zones(hob catalog.Appliance, at plan.Cut) []Zone {
+	shares, large := [][2]float64{{0.27, 0.3}, {0.27, 0.72}, {0.73, 0.3}, {0.73, 0.72}}, -1
+	switch hob.Zones {
 	case 2:
-		return [][2]float64{{0.5, 0.3}, {0.5, 0.72}}
+		shares, large = [][2]float64{{0.5, 0.3}, {0.5, 0.72}}, 0
 	case 3:
-		return [][2]float64{{0.28, 0.3}, {0.28, 0.72}, {0.72, 0.5}}
+		shares = [][2]float64{{0.28, 0.3}, {0.28, 0.72}, {0.72, 0.5}}
 	case 5:
-		return [][2]float64{{0.18, 0.3}, {0.18, 0.72}, {0.82, 0.3}, {0.82, 0.72}, {0.5, 0.5}}
-	default:
-		return [][2]float64{{0.27, 0.3}, {0.27, 0.72}, {0.73, 0.3}, {0.73, 0.72}}
+		shares, large = [][2]float64{{0.18, 0.3}, {0.18, 0.72}, {0.82, 0.3}, {0.82, 0.72}, {0.5, 0.5}}, 4
 	}
+	width, depth := at.S1-at.S0, at.T1-at.T0
+	out := make([]Zone, len(shares))
+	for i, share := range shares {
+		r := 0.085
+		if i == large {
+			r = 0.11
+		}
+		s, t := share[0]*width, share[1]*depth
+		room := math.Min(math.Min(s, width-s), math.Min(t, depth-t))
+		for k, other := range shares {
+			if k != i {
+				room = math.Min(room, math.Hypot(s-other[0]*width, t-other[1]*depth)/2)
+			}
+		}
+		out[i] = Zone{at.S0 + s, at.T0 + t, math.Min(r, room/grateOver)}
+	}
+	return out
 }
 
 // oven: a built-in oven's front between z0 and z1 at t.
@@ -554,22 +656,22 @@ func (b *builder) oven(f Frame, p plan.Placed, s0, s1, t, z0, z1 float64, id str
 	o.box("black_glass", f, s0+gap, s1-gap, t-k.Base.Front, t+0.006, z0+gap, z1-strip-gap, FaceBack, ends)
 	mid := (s0 + s1) / 2
 	o.mesh("steel").Box(f, mid-(s1-s0)*0.36, mid+(s1-s0)*0.36, t+0.006, t+0.036, z1-strip-0.04, z1-strip-0.025, FaceBack)
-	for _, knob := range []float64{-0.18, 0.18} {
+	out := math.Min(0.18, (s1-s0)*0.3)
+	for _, knob := range []float64{-out, out} {
 		o.mesh("black_glass").Box(f, mid+knob-0.018, mid+knob+0.018, t+0.004, t+0.022, z1-strip/2-0.018, z1-strip/2+0.018, FaceBack)
 	}
 }
 
-// washer: a front-loading washing machine under the worktop.
-func (b *builder) washer(o *Object, f Frame, p plan.Placed) {
-	k := b.k
+// washer: a front-loading washing machine under the worktop, its front at front.
+func (b *builder) washer(o *Object, f Frame, p plan.Placed, front float64) {
 	washer := plan.Model(b.cat, p.Module)
-	front := k.Base.Depth + k.Base.Front
-	height := math.Min(washer.Height, k.Base.Plinth+k.Base.Carcass-0.005)
-	o.box("enamel", f, p.S0+0.003, p.S1-0.003, front-washer.Depth, front, 0, height, FaceBottom, FaceBack|b.ends(p))
+	height := math.Min(washer.Height, p.Slab().Z0-0.005)
+	o.box("enamel", f, p.S0+0.003, p.S1-0.003, math.Max(p.Gap, front-washer.Depth), front, 0, height, FaceBottom, b.hidden(b.a.Placed, p)&FaceBack|b.ends(p))
 	door := Frame{Origin: f.Plan((p.S0+p.S1)/2, front+0.001), U: f.U}
 	centreZ := height * 0.5
-	o.mesh("steel").vring(door, centreZ, 0.17, 0.215)
-	o.mesh("black_glass").vring(door, centreZ, 0, 0.17)
+	ring := math.Min(0.215, (p.S1-p.S0)*0.42)
+	o.mesh("steel").vring(door, centreZ, ring*0.8, ring)
+	o.mesh("black_glass").vring(door, centreZ, 0, ring*0.8)
 	o.mesh("steel").Box(f, p.S0+0.04, p.S1-0.04, front, front+0.004, height-0.11, height-0.04, FaceBack)
 }
 
@@ -594,36 +696,38 @@ func (m *Mesh) vring(f Frame, z, r0, r1 float64) {
 // tall: a tall unit: a pantry, an oven column or a built-in fridge.
 func (b *builder) tall(f Frame, p plan.Placed, id string) {
 	k := b.k
-	top, plinth := k.TopLine(), k.Base.Plinth
-	depth := k.Tall.Depth - k.Base.Front
-	before, after := neighbours(b.a.Placed, p, catalog.RowTall)
-	hiddenSides := sides(before, after) | b.ends(p)
+	top, plinth := p.Z1, k.Base.Plinth
+	depth := plan.CarcassFront(b.cat, p)
+	hidden := b.hidden(b.a.Placed, p)
 	o := b.object(id, p.Kind.Class, p.Name, p.Run, p.Index, "fronts")
-	back := FaceBack
-	if p.Line.Wall == plan.Island {
-		back = 0
-	}
-	o.box("plinth", f, p.S0, p.S1, 0, depth+k.Base.Front-k.Base.PlinthSetback, 0, plinth, FaceBottom|FaceTop, back|hiddenSides)
-	o.box("carcass", f, p.S0, p.S1, 0, depth, plinth, top, FaceFront|FaceBottom, back|hiddenSides)
+	o.box("plinth", f, p.S0, p.S1, p.Gap, depth+k.Base.Front-k.Base.PlinthSetback, 0, plinth, FaceBottom|FaceTop, hidden)
+	o.box("carcass", f, p.S0, p.S1, p.Gap, depth, plinth, top, FaceFront|FaceBottom, hidden)
 	switch p.Holds() {
 	case "oven":
 		oven := plan.Model(b.cat, p.Module)
-		z := math.Max(plinth+0.6, k.WorktopTop()-0.1)
-		b.fronts(o, "fronts", f, p, p.S0, p.S1, depth, plinth, z, frontDrawers, false)
-		b.oven(f, p, p.S0, p.S1, depth+k.Base.Front, z, z+oven.Height, id)
-		z += oven.Height
-		if micro, ok := plan.Also(b.cat, p.Module, "microwave"); ok {
-			mo := b.object(id+":microwave", "microwave", "Microwave", p.Run, p.Index, "")
-			gap := k.Base.Gap
-			mo.box("steel", f, p.S0+gap, p.S1-gap, depth, depth+k.Base.Front+0.004, z+gap, z+micro.Height-gap, FaceBack, b.ends(p))
-			mo.mesh("black_glass").Box(f, p.S0+0.03, p.S1-0.14, depth+k.Base.Front+0.004, depth+k.Base.Front+0.008, z+0.04, z+micro.Height-0.05, FaceBack)
-			z += micro.Height
+		// close puts fronts of a kind over what is left of the unit, or a panel where it is too low for them.
+		close := func(z0, z1 float64, kind frontKind) {
+			switch {
+			case z1-z0 > 0.1:
+				b.fronts(o, "fronts", f, p, p.S0, p.S1, depth, z0, z1, kind, true)
+			case z1-z0 > 2*k.Base.Gap:
+				b.fronts(o, "fronts", f, p, p.S0, p.S1, depth, z0, z1, frontPanel, false)
+			}
 		}
-		if top-z > 0.1 {
-			b.fronts(o, "fronts", f, p, p.S0, p.S1, depth, z, top, frontTallDoors, true)
+		z := plan.OvenAt(b.cat, p)
+		close(plinth, z, frontDrawers)
+		// In a unit too low for them they end at its top.
+		end := math.Min(z+oven.Height, top)
+		b.oven(f, p, p.S0, p.S1, depth+k.Base.Front, z, end, id)
+		z = end
+		if micro, ok := plan.Also(b.cat, p.Module, "microwave"); ok && top-z > 0.1 {
+			end = math.Min(z+micro.Height, top)
+			b.microwave(f, p, depth, z, end, id)
+			z = end
 		}
+		close(z, top, frontTallDoors)
 	case "fridge":
-		split := plinth + 0.72
+		split := plinth + math.Min(0.72, (top-plinth)/2)
 		b.fronts(o, "fronts", f, p, p.S0, p.S1, depth, plinth, split, frontTallDoors, false)
 		b.fronts(o, "fronts", f, p, p.S0, p.S1, depth, split, top, frontTallDoors, true)
 	default:
@@ -633,16 +737,25 @@ func (b *builder) tall(f Frame, p plan.Placed, id string) {
 	}
 }
 
+// microwave: a built-in microwave's front between z0 and z1, on a carcass that ends at t.
+func (b *builder) microwave(f Frame, p plan.Placed, t, z0, z1 float64, id string) {
+	o := b.object(id+":microwave", "microwave", "Microwave", p.Run, p.Index, "")
+	gap, front := b.k.Base.Gap, t+b.k.Base.Front+0.004
+	o.box("steel", f, p.S0+gap, p.S1-gap, t, front, z0+gap, z1-gap, FaceBack, b.ends(p))
+	o.mesh("black_glass").Box(f, p.S0+0.03, p.S1-math.Min(0.14, (p.S1-p.S0)*0.24), front, front+0.004, z0+0.04, z1-0.05, FaceBack)
+}
+
 // free: a freestanding fridge or cooker.
 func (b *builder) free(f Frame, p plan.Placed, id string) {
-	const backGap, door = 0.03, 0.045
+	const door = 0.045
+	back, depth, height := p.Gap, p.Depth, p.Z1
+	s0, s1 := p.S0+plan.Aside, p.S1-plan.Aside
+	hidden := b.ends(p) | b.hidden(b.a.Placed, p)&FaceBack
 	if p.Holds() == "fridge" {
 		fridge := plan.Model(b.cat, p.Module)
 		o := b.object(id, "fridge", "Fridge", p.Run, p.Index, "")
-		s0, s1 := p.S0+0.005, p.S1-0.005
-		depth, height := fridge.Depth, fridge.Height
 		ends := b.ends(p)
-		o.box("steel", f, s0, s1, backGap, depth-door, 0.02, height, 0, FaceBack|ends)
+		o.box("steel", f, s0, s1, back, depth-door, 0.02, height, 0, hidden)
 		handle := func(s, z0, z1 float64) {
 			o.mesh("black_glass").Box(f, s-0.01, s+0.01, depth, depth+0.035, z0, z1, FaceBack)
 		}
@@ -657,65 +770,80 @@ func (b *builder) free(f Frame, p plan.Placed, id string) {
 		split := height * 0.36
 		o.box("steel", f, s0, s1, depth-door, depth, 0.02, split-0.003, FaceBack, ends)
 		o.box("steel", f, s0, s1, depth-door, depth, split+0.003, height, FaceBack, ends)
-		handle(s1-0.05, split-0.3, split-0.06)
-		handle(s1-0.05, split+0.08, split+0.5)
+		handle(s1-0.05, math.Max(0.06, split-0.3), split-0.06)
+		handle(s1-0.05, split+0.08, math.Min(split+0.5, height-0.06))
 		return
 	}
-	hob := plan.Model(b.cat, p.Module)
 	o := b.object(id, "oven", "Cooker", p.Run, p.Index, "")
-	s0, s1 := p.S0+0.005, p.S1-0.005
-	height := hob.Height
-	o.box("enamel", f, s0, s1, backGap, hob.Depth, 0, height-0.006, FaceBottom, FaceBack|b.ends(p))
-	o.mesh("black_glass").Box(f, s0+0.04, s1-0.04, hob.Depth, hob.Depth+0.006, 0.14, height-0.16, FaceBack)
-	o.mesh("steel").Box(f, s0+0.06, s1-0.06, hob.Depth+0.006, hob.Depth+0.036, height-0.2, height-0.185, FaceBack)
-	top := b.object(id+":hob", "hob", "Hob", p.Run, p.Index, "")
-	b.cooktop(top, f, s0, s1, backGap, hob.Depth, height-0.006, hob)
+	o.box("enamel", f, s0, s1, back, depth, 0, height-cooktop, FaceBottom, hidden)
+	o.mesh("black_glass").Box(f, s0+0.04, s1-0.04, depth, depth+0.006, 0.14, height-0.16, FaceBack)
+	o.mesh("steel").Box(f, s0+0.06, s1-0.06, depth+0.006, depth+0.036, height-0.2, height-0.185, FaceBack)
+	b.hob(f, p, height-cooktop, id)
 }
 
-// uppers: the wall modules: wall cabinets, open shelves, hoods.
+// boiler: a wall-hung gas boiler: its casing, the panel, the pipes under it, the flue up and out of the wall.
+func (b *builder) boiler(f Frame, p plan.Placed, id string) {
+	o := b.object(id, p.Kind.Class, p.Name, p.Run, p.Index, "")
+	hidden := b.hidden(b.a.Uppers, p)
+	width, middle := p.S1-p.S0, (p.S0+p.S1)/2
+	const front, panel = 0.012, 0.11
+	o.box("enamel", f, p.S0, p.S1, p.Gap, p.Depth-front, p.Z0, p.Z1, 0, hidden)
+	o.box("enamel", f, p.S0+0.004, p.S1-0.004, p.Depth-front, p.Depth, p.Z0+panel, p.Z1-0.004, FaceBack, 0)
+	o.mesh("black_glass").Box(f, middle-width*0.18, middle+width*0.18, p.Depth-front, p.Depth-front+0.004, p.Z0+0.03, p.Z0+0.08, FaceBack)
+	depth := p.Gap + 0.08
+	for _, share := range []float64{-0.32, -0.16, 0, 0.16, 0.32} {
+		o.mesh("pipe").Cylinder(f.Plan(middle+share*width, depth), 0.011, p.Z0-p.Kind.Below, p.Z0, 12, FaceTop)
+	}
+	const flue = 0.05
+	elbow := p.Z1 + p.Kind.Above - flue
+	if p.Kind.Above < 2*flue || elbow+flue > b.spec.Room.Height {
+		return // no room over it: the flue goes out behind
+	}
+	out := p.Gap + (p.Depth-p.Gap)/2
+	o.mesh("pipe").Cylinder(f.Plan(middle, out), flue, p.Z1, elbow+flue, 24, FaceBottom)
+	o.mesh("pipe").Box(f, middle-flue, middle+flue, 0, out, elbow-flue, elbow+flue, FaceBack|FaceFront)
+}
+
+// uppers: the wall modules: wall cabinets, open shelves, hoods, the boiler.
 func (b *builder) uppers() {
 	k := b.k
-	bottom, top := k.WallBottom(), k.TopLine()
-	depth := k.WallCabinet.Depth - k.Base.Front
 	for _, unit := range b.a.Uppers {
 		f := Frame{Origin: unit.Line.Origin, U: unit.Line.Dir}
 		id := fmt.Sprintf("module:%d:%d", unit.Run, unit.Index)
-		shelf, hood := unit.Kind.Front == "none" && unit.Holds() == "", unit.Holds() == "hood"
-		if shelf {
+		bottom, top, depth, hidden := unit.Z0, unit.Z1, plan.CarcassFront(b.cat, unit), b.hidden(b.a.Uppers, unit)
+		switch {
+		case unit.Kind.Shelf():
 			o := b.object(id, unit.Kind.Class, unit.Name, unit.Run, unit.Index, "wall_fronts")
-			z := bottom + k.WallCabinet.Height*0.45
-			o.box("wall_fronts", f, unit.S0, unit.S1, 0, k.WallCabinet.Depth, z, z+k.WallCabinet.Shelf, 0, FaceBack|b.ends(unit))
+			z := bottom + (top-bottom)*0.45
+			o.box("wall_fronts", f, unit.S0, unit.S1, unit.Gap, unit.Depth, z, z+k.WallCabinet.Shelf, 0, hidden&FaceBack|b.ends(unit))
 			continue
-		}
-		if hood && unit.Kind.Front == "none" {
+		case unit.Kind.Chimney():
 			b.chimneyHood(f, unit, id)
 			continue
-		}
-		var before, after bool
-		for _, other := range b.a.Uppers {
-			if other.Run == unit.Run && other.Index != unit.Index && other.Kind.Front != "none" {
-				before = before || math.Abs(other.S1-unit.S0) < plan.Touching
-				after = after || math.Abs(other.S0-unit.S1) < plan.Touching
-			}
+		case unit.Holds() == "boiler":
+			b.boiler(f, unit, id)
+			continue
 		}
 		o := b.object(id, unit.Kind.Class, unit.Name, unit.Run, unit.Index, "wall_fronts")
-		o.box("carcass", f, unit.S0, unit.S1, 0, depth, bottom, top, FaceFront, FaceBack|sides(before, after)|b.ends(unit))
+		o.box("carcass", f, unit.S0, unit.S1, unit.Gap, depth, bottom, top, FaceFront, hidden)
 		low := bottom
 		switch unit.Holds() {
 		case "hood":
-			low = bottom + 0.1
+			low = math.Min(bottom+0.1, (bottom+top)/2)
 			h := b.object(id+":hood", "hood", "Hood", unit.Run, unit.Index, "")
-			h.box("steel", f, unit.S0+0.01, unit.S1-0.01, 0, k.WallCabinet.Depth+0.02, bottom, low, 0, FaceBack)
+			h.box("steel", f, unit.S0+0.01, unit.S1-0.01, unit.Gap, unit.Depth+0.02, bottom, low, 0, hidden&FaceBack)
 		case "microwave":
 			// The microwave fills the cabinet's bottom, a door above it.
 			micro := plan.Model(b.cat, unit.Module)
-			low = math.Min(bottom+micro.Height+0.04, top-0.1)
-			mo := b.object(id+":microwave", "microwave", "Microwave", unit.Run, unit.Index, "")
-			gap := k.Base.Gap
-			mo.box("steel", f, unit.S0+gap, unit.S1-gap, depth, depth+k.Base.Front+0.004, bottom+gap, low-gap, FaceBack, b.ends(unit))
-			mo.mesh("black_glass").Box(f, unit.S0+0.03, unit.S1-0.14, depth+k.Base.Front+0.004, depth+k.Base.Front+0.008, bottom+0.04, low-0.05, FaceBack)
+			low = math.Min(bottom+micro.Height+0.04, top)
+			if top-low < 0.1 {
+				low = top // no room for a door
+			}
+			b.microwave(f, unit, depth, bottom, low, id)
 		}
-		b.fronts(o, "wall_fronts", f, unit, unit.S0, unit.S1, depth, low, top, frontDoors, true)
+		if top > low {
+			b.fronts(o, "wall_fronts", f, unit, unit.S0, unit.S1, depth, low, top, frontDoors, true)
+		}
 	}
 }
 
@@ -724,47 +852,27 @@ func (b *builder) chimneyHood(f Frame, unit plan.Placed, id string) {
 	k := b.k
 	o := b.object(id, unit.Kind.Class, unit.Name, unit.Run, unit.Index, "")
 	centre, width := (unit.S0+unit.S1)/2, unit.S1-unit.S0
-	z := k.WorktopTop() + b.hoodAbove(unit)
-	o.box("steel", f, centre-width/2, centre+width/2, 0, k.Hood.Depth, z, z+0.05, 0, FaceBack)
-	o.box("steel", f, centre-width/2+0.03, centre+width/2-0.03, 0, k.Hood.Depth*0.8, z+0.05, z+k.Hood.Height*0.4, FaceBottom, FaceBack)
-	o.box("steel", f, centre-0.14, centre+0.14, 0, 0.25, z+k.Hood.Height*0.4, b.spec.Room.Height, FaceBottom|FaceTop, FaceBack)
-}
-
-// hoodAbove is how high above the worktop a chimney hood's lower edge hangs over a stretch of a run: higher
-// over a gas hob there.
-func (b *builder) hoodAbove(over plan.Placed) float64 {
-	for _, p := range b.a.Placed {
-		if p.Run == over.Run && p.Holds() == "hob" && p.S0 < over.S1-plan.Touching && p.S1 > over.S0+plan.Touching && plan.Model(b.cat, p.Module).Fuel == "gas" {
-			return b.k.Hood.AboveGas
-		}
-	}
-	return b.k.Hood.AboveElectric
-}
-
-// chimneyOver says whether a chimney hood hangs over a base module.
-func (b *builder) chimneyOver(p plan.Placed) bool {
-	for _, unit := range b.a.Uppers {
-		if unit.Run == p.Run && unit.Holds() == "hood" && unit.Kind.Front == "none" && unit.S0 < p.S1-plan.Touching && unit.S1 > p.S0+plan.Touching {
-			return true
-		}
-	}
-	return false
+	z, back, deep, hidden := unit.Z0, unit.Gap, unit.Depth-unit.Gap, b.hidden(b.a.Uppers, unit)&FaceBack
+	neck, chimney := math.Max(width/2-0.03, width*0.3), math.Min(0.14, width*0.3)
+	o.box("steel", f, unit.S0, unit.S1, back, unit.Depth, z, z+0.05, 0, hidden)
+	o.box("steel", f, centre-neck, centre+neck, back, back+deep*0.8, z+0.05, z+k.Hood.Height*0.4, FaceBottom, hidden)
+	o.box("steel", f, centre-chimney, centre+chimney, back, back+deep*0.5, z+k.Hood.Height*0.4, unit.Z1, FaceBottom|FaceTop, hidden)
 }
 
 // backsplash: the wall between the worktop and the wall cabinets of the wall runs.
 func (b *builder) backsplash() {
-	k := b.k
-	worktop := k.WorktopTop()
 	for _, p := range b.a.Placed {
 		if p.Line.Wall == plan.Island || p.Kind.Row != catalog.RowBase {
 			continue
 		}
-		top := k.WallBottom()
-		if b.chimneyOver(p) {
-			top = worktop + b.hoodAbove(p)
+		worktop, top := p.Slab().Z1, b.k.WallBottom()
+		for _, unit := range b.a.Uppers {
+			if unit.Line.Wall == p.Line.Wall && unit.Kind.Chimney() && unit.S0 < p.S1-plan.Touching && unit.S1 > p.S0+plan.Touching {
+				top = unit.Z0 // up to the hood
+			}
 		}
 		for _, opening := range b.spec.Room.Openings {
-			if opening.Wall == p.Line.Wall && (opening.Kind == "window" || opening.Kind == "door") && p.S1 > opening.Offset && p.S0 < opening.Offset+opening.Width {
+			if opening.Wall == p.Line.Wall && b.cat.Openings[opening.Kind].Through() && p.S1 > opening.Offset && p.S0 < opening.Offset+opening.Width {
 				top = math.Min(top, math.Max(worktop, opening.Sill))
 			}
 		}
@@ -777,30 +885,33 @@ func (b *builder) backsplash() {
 	}
 }
 
-// dining: the table and the chairs.
+// dining: the tables with their chairs.
 func (b *builder) dining() {
 	k := b.k
 	for _, d := range b.a.Dining {
-		option := plan.Table(b.cat, b.spec.Items[d.Item])
-		o := b.object(fmt.Sprintf("table:%d", d.Item), "table", "Table", -1, -1, "table")
+		option := plan.Furniture(b.cat, b.spec.Items[d.Item])
+		o := b.object(fmt.Sprintf("table:%d", d.Item), "table", b.cat.Class("table").Name, -1, -1, "table")
+		o.Item = d.Item
 		wood := o.mesh("table")
 		height := option.Height
-		const top, leg = 0.03, 0.05
-		if d.Round {
-			centre := d.Table.Centre()
-			wood.Cylinder(centre, d.Table.Length/2, height-top, height, 48, 0)
-			wood.Cylinder(centre, 0.04, 0.02, height-top, 16, FaceTop|FaceBottom)
-			wood.Cylinder(centre, 0.25, 0, 0.02, 32, FaceBottom)
+		top, leg, inset := k.Table.Top, k.Table.Leg, k.Table.Under
+		if d.Shape != catalog.ShapeRectangle {
+			// One leg in the middle on a foot of the top's own shape.
+			f := Frame{Origin: d.Table.Centre(), U: d.Table.Dir}
+			along, across := d.Table.Length/2, d.Table.Depth/2
+			wood.Column(f, along, across, height-top, height, geom.EllipseCorners, 0)
+			wood.Cylinder(f.Origin, 0.04, 0.02, height-top, 16, FaceTop|FaceBottom)
+			wood.Column(f, along*0.5, across*0.5, 0, 0.02, 32, FaceBottom)
 		} else {
 			f := Frame{Origin: d.Table.Origin, U: d.Table.Dir}
 			wood.Box(f, 0, d.Table.Length, 0, d.Table.Depth, height-top, height, 0)
-			const inset = 0.04
 			for _, corner := range [][2]float64{{inset, inset}, {d.Table.Length - inset - leg, inset}, {inset, d.Table.Depth - inset - leg}, {d.Table.Length - inset - leg, d.Table.Depth - inset - leg}} {
 				wood.Box(f, corner[0], corner[0]+leg, corner[1], corner[1]+leg, 0, height-top, FaceTop|FaceBottom)
 			}
 		}
 		for c, chair := range d.Chairs {
-			co := b.object(fmt.Sprintf("chair:%d:%d", d.Item, c), "chair", "Chair", -1, -1, "")
+			co := b.object(fmt.Sprintf("chair:%d:%d", d.Item, c), "chair", b.cat.Class("chair").Name, -1, -1, "")
+			co.Item, co.Chair = d.Item, c
 			m := co.mesh("chair")
 			f := Frame{Origin: chair.Origin, U: chair.Dir}
 			w, depth := chair.Length, chair.Depth
@@ -815,12 +926,23 @@ func (b *builder) dining() {
 	}
 }
 
-func cmpFloat(a, b float64) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
+// benches: each corner bench's two seats with their cushions and backs.
+func (b *builder) benches() {
+	for _, bench := range b.a.Benches {
+		height, seat := plan.Furniture(b.cat, b.spec.Items[bench.Item]).Height, b.k.Bench.Seat
+		o := b.object(fmt.Sprintf("bench:%d", bench.Item), "bench", b.cat.Class("bench").Name, -1, -1, "table")
+		o.Item = bench.Item
+		const cushion, back, foot = 0.06, 0.07, 0.05
+		for i, rect := range bench.Seats {
+			f := Frame{Origin: rect.Origin, U: rect.Dir}
+			wood, cushions, length := o.mesh("table"), o.mesh("chair"), rect.Length
+			wood.Box(f, 0, length, 0, rect.Depth-foot, 0, seat-cushion, FaceBottom|FaceTop)
+			cushions.Box(f, 0, length, back/2, rect.Depth, seat-cushion, seat, 0)
+			if i == 1 {
+				length += rect.Depth - back // behind the first seat, up to its back
+			}
+			wood.Box(f, 0, length, 0, back/2, seat-cushion, height, FaceBottom)
+			cushions.Box(f, 0, length, back/2, back, seat+0.04, height-0.03, FaceBack)
+		}
 	}
-	return 0
 }

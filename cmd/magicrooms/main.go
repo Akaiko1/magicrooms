@@ -11,7 +11,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -99,6 +98,9 @@ func loadCatalog(dir string) (*catalog.Catalog, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("%w\nthe planner looks for its catalog folder beside its binary, one folder up from it and in the current folder; name it with -catalog", err)
 	}
+	if err == nil {
+		err = plan.CheckSeats(cat)
+	}
 	return cat, err
 }
 
@@ -156,7 +158,7 @@ func newPlan(args []string) error {
 	fs, catDir, out := flags("new")
 	shape := fs.String("shape", "rectangle", "room shape (kitchen catalog lists them)")
 	layout := fs.String("layout", plan.LayoutL, "layout: "+strings.Join(plan.Layouts, ", "))
-	name := fs.String("name", "kitchen", "name of the plan and its files")
+	name := fs.String("name", plan.DefaultName, "name of the plan and its files")
 	formats := fs.String("formats", "json,glb,svg", "files to write: "+strings.Join(server.Formats, ", "))
 	spacing := fs.String("spacing", "10", "point spacing of a cloud, mm")
 	_ = fs.Parse(args)
@@ -195,14 +197,11 @@ func save(args []string) error {
 	if err != nil {
 		return err
 	}
-	var spec plan.Spec
-	if err := json.Unmarshal(data, &spec); err != nil {
+	spec, err := plan.Read(cat, data)
+	if err != nil {
 		return fmt.Errorf("%s: %w", *planFile, err)
 	}
-	if err := spec.Check(cat); err != nil {
-		return fmt.Errorf("%s: %w", *planFile, err)
-	}
-	return write(cat, &spec, *out, *formats, *spacing)
+	return write(cat, spec, *out, *formats, *spacing)
 }
 
 func write(cat *catalog.Catalog, spec *plan.Spec, out, formats, spacingMM string) error {

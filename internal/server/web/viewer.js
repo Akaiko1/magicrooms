@@ -1,50 +1,44 @@
 // The 3D view: the kitchen as solid shapes or as a point cloud, in its finishes or its class colours,
 // optionally cel-shaded (bands of light and ink outlines from depth and normals), with the walls between
-// the camera and the room cut away. A module pressed is the app's to drag: the view turns the pointer into
-// a point of the floor plan and shows where the module and its neighbours would go.
+// the camera and the room cut away. A thing of the plan pressed is the app's to drag (hands.js): the view turns
+// the pointer into a point of the floor plan and shows where things would go.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { Kept, MAJOR, at, carry, dragged, keyOf, local, middle, partOf, radians, refOf, turnOf } from "./edit.js";
+import { textureURL } from "./finishes.js";
+import { MOVE_GLYPH, MOVE_TITLE } from "./glyphs.js";
 
-const INK = new THREE.Color("#2b2723"); // linear once THREE.Color has read it
-const COPPER = new THREE.Color("#b56236");
-const CHILI = new THREE.Color("#c4453a");
-const GRID = new THREE.Color("#2f2c29"); // graphite: reads on a light floor and a wood one alike
+// The page's colours (style.css), linear once THREE.Color has read them.
+const token = (name) => new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue(name).trim());
+const COPPER = token("--copper");
+const CHILI = token("--chili");
+const GRAPHITE = token("--graphite"); // ink, and the floor's grid: reads on a light floor and a wood one alike
+const HOVER = token("--graphite-2");
+const UNCLASSED = new THREE.Color("#999");
 const MAX_WALLS = 16;
-const DRAG = 4; // pixels before a press becomes a drag
-
-// itemOf is the item (dining table) a mesh belongs to, by its object's id (table:N, chair:N:c); -1 for none.
-export function itemOf(info) {
-  const match = /^(?:table|chair):(\d+)/.exec(info?.id || "");
-  return match ? Number(match[1]) : -1;
-}
-
-// chairOf is the chair a mesh belongs to, by its object's id (chair:N:c), as "N:c"; null for none.
-export function chairOf(info) {
-  const match = /^chair:(\d+):(\d+)$/.exec(info?.id || "");
-  return match ? `${match[1]}:${match[2]}` : null;
-}
-
-// openingOf is the door, window, radiator or riser a mesh belongs to, by its object's id (opening:N); -1 for none.
-export function openingOf(info) {
-  const match = /^opening:(\d+)$/.exec(info?.id || "");
-  return match ? Number(match[1]) : -1;
-}
-
-// pickOf is what a press on a mesh takes hold of: a module ({run, index}), a chair ({chair: "N:c"}), a
-// table with its chairs ({item}) or an opening ({opening}); null for the room itself.
-function pickOf(info) {
-  if (!info) return null;
-  if (info.run >= 0) return { run: info.run, index: info.index };
-  if (chairOf(info)) return { chair: chairOf(info) };
-  if (itemOf(info) >= 0) return { item: itemOf(info) };
-  if (openingOf(info) >= 0) return { opening: openingOf(info) };
-  return null;
-}
 
 function decode(b64, Type) {
   const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
   return new Type(bytes.buffer);
+}
+
+// carried is the move of one frame of the plan to another (edit.js, carry) as a matrix.
+function carried(from, to) {
+  const move = carry(from, to), origin = move({ x: 0, y: 0 });
+  return new THREE.Matrix4().makeRotationZ(radians(turnOf(from, to))).setPosition(origin.x, origin.y, 0);
+}
+
+// unbuild lets the materials made go (Viewer.made: the model's own, or a layer's), for none none.
+function unbuild(built) { for (const material of built?.values() || []) material.dispose(); }
+
+// outlined is a box of one metre each way, or with oval a cylinder, as its edges and its sides.
+function outlined(oval) {
+  const shape = oval ? new THREE.CylinderGeometry(0.5, 0.5, 1, 48).rotateX(Math.PI / 2) : new THREE.BoxGeometry(1, 1, 1);
+  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(shape, 30), new THREE.LineBasicMaterial({ depthTest: false, transparent: true }));
+  const sides = new THREE.Mesh(shape, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.22, depthWrite: false }));
+  for (const part of [edges, sides]) { part.matrixAutoUpdate = false; part.renderOrder = 10; }
+  return [edges, sides];
 }
 
 // Three tones of light for cel shading.
@@ -56,7 +50,8 @@ function toonRamp() {
   return texture;
 }
 
-const pointsVertex = `
+// The points' shader, for class ids below a number.
+const pointsVertex = (ids) => `
   attribute vec3 colour;
   attribute float cls;
   attribute float wall;
@@ -64,7 +59,7 @@ const pointsVertex = `
   uniform float scale;
   uniform float hidden;      // the walls cut away, a bit each
   uniform float ceiling;     // the ceiling's class, -1 to show it
-  uniform vec3 classColours[32];
+  uniform vec3 classColours[${ids}];
   uniform bool useClass;
   varying vec3 vColour;
   varying vec3 vNormal;
@@ -130,13 +125,12 @@ const inkFragment = `
   }`;
 
 export class Viewer {
-  constructor(canvas, { onPick, onHover, onPress, onFinish, onHandle } = {}) {
-    this.canvas = canvas;
-    this.onPick = onPick || (() => {});
-    this.onHover = onHover || (() => {});
-    this.onPress = onPress || (() => false);
-    this.onFinish = onFinish || (() => {});
-    this.onHandle = onHandle || (() => {});
+  // onPress(e, ref, point) is told of a press on a thing of the plan and says whether it takes it; onPick and
+  // onFinish of a click and a double click on what was not taken ({ref, surface, label, clientX, clientY}); onHover
+  // of what the pointer is over, null for nothing; still says whether nothing is moved here now. state is how the
+  // kitchen is shown to begin with (set).
+  constructor(canvas, { onPress, onPick, onFinish, onHover, still }, state) {
+    Object.assign(this, { canvas, onPress, onPick, onFinish, onHover, still });
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -167,33 +161,38 @@ export class Viewer {
     this.scene.add(this.group);
     this.ramp = toonRamp();
     this.textures = new Map();
-    this.state = { display: "model", colour: "finishes", cel: false, cutaway: true, pointSize: 2.5, spacing: 0.01 };
-    this.trial = null;
-    this.outline = [];
+    this.state = { ...state };
+    // Layers of finishes over the model's own materials, each {finishes: surface → the fields of a scene material it
+    // changes (Finishes.material), built: the materials made of them}: the finishes the model shown does not have yet
+    // (aheadFinishes), then the one being tried on (previewFinish).
+    this.ahead = this.trial = null;
+    this.walls = [];
     this.classColours = new Map();
     this.selection = new THREE.Box3Helper(new THREE.Box3(), COPPER);
     this.selection.visible = false;
-    this.hoverBox = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color("#5b5650"));
+    this.hoverBox = new THREE.Box3Helper(new THREE.Box3(), HOVER);
     this.hoverBox.visible = false;
     this.scene.add(this.selection, this.hoverBox);
-    this.moved = [];       // meshes a preview moved
-    // A preview's outline and ghost, made once and only moved, scaled and coloured per pointer move.
+    this.shown = null; // the preview shown
+    this.held = new Set(); // why the camera is held: "press", "shown" (hold)
+    this.moves = [];   // and what is moved, until the plan has it: by drops not answered yet (kept), then by it
+    this.kept = new Kept();
+    // A preview's outlines, made as they are needed and only stretched, moved and coloured per pointer move.
+    this.outlines = { false: [], true: [] };
     this.drag = new THREE.Group();
-    const unit = new THREE.BoxGeometry(1, 1, 1);
-    this.outlineBox = new THREE.LineSegments(new THREE.EdgesGeometry(unit), new THREE.LineBasicMaterial({ color: COPPER, depthTest: false, transparent: true }));
-    this.ghostBox = new THREE.Mesh(unit, new THREE.MeshBasicMaterial({ color: COPPER, transparent: true, opacity: 0.22, depthWrite: false }));
-    for (const box of [this.outlineBox, this.ghostBox]) { box.matrixAutoUpdate = false; box.renderOrder = 10; box.visible = false; }
-    this.drag.add(this.outlineBox, this.ghostBox);
     this.scene.add(this.drag);
-    this.byModule = new Map(); // "run:index" -> its meshes
     this.measures = document.createElement("div");
     this.measures.className = "measures";
     // The handle that moves a whole island, over its middle while one of its units is selected.
-    this.handle = Object.assign(document.createElement("button"), { className: "island-grip", hidden: true, title: "Drag to move the island" });
+    this.handle = Object.assign(document.createElement("button"), { className: "island-grip", hidden: true, title: MOVE_TITLE });
     this.handle.setAttribute("aria-label", "Move the island");
-    this.handle.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h14M10 3v14M5.5 7.5 3 10l2.5 2.5M14.5 7.5 17 10l-2.5 2.5M7.5 5.5 10 3l2.5 2.5M7.5 14.5 10 17l2.5-2.5"/></svg>';
-    this.handle.addEventListener("pointerdown", (e) => { if (e.button === 0) { e.preventDefault(); this.onHandle(e); } });
-    this.handleAt = null;
+    this.handle.innerHTML = `<svg viewBox="0 0 20 20" aria-hidden="true">${MOVE_GLYPH}</svg>`;
+    this.handle.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      if (this.onPress(e, this.handleOf, this.handleAt)) this.pressed(e.pointerId);
+    });
+    this.handleOf = this.handleAt = null;
     canvas.parentElement.append(this.measures, this.handle);
     this.labels = [];
     this.raycaster = new THREE.Raycaster();
@@ -222,7 +221,7 @@ export class Viewer {
       uniforms: {
         colour: { value: this.colourTarget.texture }, depth: { value: this.colourTarget.depthTexture },
         normals: { value: this.normalTarget.texture }, texel: { value: new THREE.Vector2() },
-        near: { value: this.camera.near }, far: { value: this.camera.far }, ink: { value: INK }, sparse: { value: false },
+        near: { value: this.camera.near }, far: { value: this.camera.far }, ink: { value: GRAPHITE }, sparse: { value: false },
       },
       vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
       fragmentShader: inkFragment,
@@ -240,138 +239,209 @@ export class Viewer {
     // A press on something movable is the app's (it drags it); the orbit never sees it. Capture runs
     // before the orbit's own listener on the canvas.
     this.canvas.addEventListener("pointerdown", (e) => {
-      down = { x: e.clientX, y: e.clientY, taken: false };
+      down = { clientX: e.clientX, clientY: e.clientY, taken: false };
       if (e.button !== 0) return;
-      const hit = this.hit(e);
-      if (hit && this.onPress(e, hit.object.userData.info, hit.point)) {
+      const hit = this.hit(e), ref = hit?.object.userData.ref;
+      if (ref && this.onPress(e, ref, hit.point)) {
         down.taken = true;
-        this.controls.enabled = false;
+        this.pressed(e.pointerId, () => { this.canvas.style.cursor = ""; });
         e.stopImmediatePropagation();
-        this.hoverBox.visible = false;
+        this.hover = null;
+        this.mark();
         this.canvas.style.cursor = "grabbing";
-        window.addEventListener("pointerup", () => { this.controls.enabled = true; this.canvas.style.cursor = ""; }, { once: true });
       }
     }, { capture: true });
+    const told = (e, hit) => ({ ref: hit?.object.userData.ref || null, ...hit?.object.userData.info, clientX: e.clientX, clientY: e.clientY });
     this.canvas.addEventListener("pointerup", (e) => {
-      if (!down || down.taken || Math.hypot(e.clientX - down.x, e.clientY - down.y) > DRAG || e.button !== 0) return;
-      const hit = this.hit(e);
-      this.onPick(hit ? { ...hit.object.userData.info, clientX: e.clientX, clientY: e.clientY } : null);
+      if (!down || down.taken || dragged(down, e) || e.button !== 0 || this.state.display !== "model") return;
+      this.onPick(told(e, this.hit(e)));
     });
-    this.canvas.addEventListener("dblclick", (e) => {
-      const hit = this.hit(e);
-      if (hit) this.onFinish({ ...hit.object.userData.info, clientX: e.clientX, clientY: e.clientY });
-    });
+    this.canvas.addEventListener("dblclick", (e) => this.onFinish(told(e, this.hit(e))));
     let pending = false;
     this.canvas.addEventListener("pointermove", (e) => {
       if (pending || e.buttons) return;
       pending = true;
       requestAnimationFrame(() => {
         pending = false;
-        const hit = this.hit(e);
-        const info = hit ? hit.object.userData.info : null;
-        this.onHover(info ? { ...info, clientX: e.clientX, clientY: e.clientY } : null);
-        const pick = pickOf(info);
-        this.canvas.style.cursor = pick ? "grab" : info?.surface ? "pointer" : "";
-        this.boxAround(this.hoverBox, pick);
+        const hit = this.hit(e), pick = told(e, hit);
+        this.onHover(hit ? pick : null);
+        this.canvas.style.cursor = pick.ref ? (this.still() ? "pointer" : "grab") : pick.surface ? "pointer" : "";
+        this.hover = pick.ref;
+        this.mark();
       });
     });
-    this.canvas.addEventListener("pointerleave", () => { this.onHover(null); this.boxAround(this.hoverBox, null); });
+    this.canvas.addEventListener("pointerleave", () => { this.onHover(null); this.hover = null; this.mark(); });
   }
 
-  // boxAround puts a helper round everything of a module ({run, index}), an item ({item}: a table and its
-  // chairs), a chair ({chair: "N:c"}) or an opening ({opening}).
-  boxAround(helper, info) {
-    const box = new THREE.Box3();
-    if (info && this.meshes) {
-      for (const mesh of this.meshes) {
-        const other = mesh.userData.info;
-        const same = info.opening >= 0 ? openingOf(other) === info.opening
-          : info.chair ? chairOf(other) === info.chair
-          : info.item >= 0 ? itemOf(other) === info.item
-          : other.run === info.run && other.index === info.index;
-        if (same && mesh.visible) box.expandByObject(mesh);
-      }
+  // meshesOf are the meshes of a thing of the plan: a unit, an island's units, a table with its chairs, one of
+  // them, an opening.
+  meshesOf(ref) { return ref ? (this.meshes || []).filter((mesh) => partOf(mesh.userData.ref, ref)) : []; }
+
+  // select marks the selection; mark puts the boxes round it, in a wall cut away too, and round what the pointer is
+  // over, neither while something is being moved.
+  select(ref) { this.selected = ref; this.mark(); }
+  mark() {
+    for (const [helper, ref] of [[this.selection, this.selected], [this.hoverBox, this.hover]]) {
+      const box = new THREE.Box3();
+      if (!this.shown && this.state.display === "model") for (const mesh of this.meshesOf(ref)) box.expandByObject(mesh);
+      helper.visible = !box.isEmpty();
+      if (helper.visible) helper.box.copy(box.expandByScalar(0.008));
     }
-    const show = !box.isEmpty();
-    if (show) helper.box.copy(box.expandByScalar(0.008));
-    if (show !== helper.visible || show) this.invalidate();
-    helper.visible = show;
+    this.invalidate();
+  }
+
+  // hold keeps the camera where it is while something is moved in the view, for a reason (why, on or off): a press
+  // that takes a thing, until its pointer is let go (pressed), and a move shown, until its preview ends (preview; a
+  // drag from the tray has no press in the view). The pointer is read through the camera
+  // (planPoint, linePoint), so the orbit takes no turn, pan or zoom meanwhile, and what of one is still coasting ends.
+  hold(why, on) {
+    if (on && !this.held.size) this.stopCoasting();
+    if (on) this.held.add(why);
+    else this.held.delete(why);
+    this.controls.enabled = !this.held.size;
+  }
+
+  // pressed holds the camera from a press that takes a thing (on it, or on the island's handle) until that pointer
+  // is let go; freed is called then.
+  pressed(pointerId, freed = null) {
+    this.hold("press", true);
+    const free = (ev) => {
+      if (ev.pointerId !== pointerId) return;
+      this.hold("press", false);
+      freed?.();
+      for (const type of ["pointerup", "pointercancel"]) window.removeEventListener(type, free);
+    };
+    for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, free);
+  }
+
+  // stopCoasting ends what of a turn or a pan of the orbit is still coasting (its damping), before the camera is held
+  // or put somewhere. The vendored OrbitControls (three.js 0.187) keeps it in _sphericalDelta and _panOffset, and its
+  // update moves the camera by them whether or not it is enabled.
+  stopCoasting() {
+    this.controls._sphericalDelta.set(0, 0, 0);
+    this.controls._panOffset.set(0, 0, 0);
+  }
+
+  // ray is the way the pointer looks from the camera.
+  ray(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    this.raycaster.setFromCamera(new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1), this.camera);
+    return this.raycaster.ray;
   }
 
   // planPoint is the point of the floor plan under the pointer, on the plane at height z; null when the
   // pointer points away from it.
   planPoint(clientX, clientY, z) {
-    const rect = this.canvas.getBoundingClientRect();
-    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
-    this.raycaster.setFromCamera(ndc, this.camera);
-    const point = new THREE.Vector3();
-    if (!this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -z), point)) return null;
-    if (this.box && point.distanceTo(this.box.getCenter(new THREE.Vector3())) > 4 * this.box.getSize(new THREE.Vector3()).length()) return null;
-    return { x: point.x, y: point.y };
+    return this.onPlane(clientX, clientY, new THREE.Plane(new THREE.Vector3(0, 0, 1), -z));
   }
 
-  // wallPoint is the point of the floor plan under the pointer read on the vertical face t in front of a
-  // line (a wall, the front of the units along it); null when the pointer points away from it.
-  wallPoint(clientX, clientY, line, t) {
-    const rect = this.canvas.getBoundingClientRect();
-    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
-    this.raycaster.setFromCamera(ndc, this.camera);
-    const normal = new THREE.Vector3(line.normal.x, line.normal.y, 0);
-    const on = new THREE.Vector3(line.origin.x + line.normal.x * t, line.origin.y + line.normal.y * t, 0);
-    const point = new THREE.Vector3();
-    if (!this.raycaster.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(normal, on), point)) return null;
+  // linePoint is the point of the floor plan under the pointer for something sliding along a line, held t in front
+  // of it at height z: read on the plane through that axis that the camera sees most squarely, the one turned about
+  // the axis towards the camera, as a 3D editor's axis handle does. Seen from anywhere but straight along the line,
+  // a move of the pointer along it is a move along the line. Null when the pointer points away from the plane.
+  linePoint(clientX, clientY, line, t, z) {
+    const axis = at(line, 0, t), dir = new THREE.Vector3(line.dir.x, line.dir.y, 0), on = new THREE.Vector3(axis.x, axis.y, z);
+    const eye = this.camera.position.clone().sub(on), normal = eye.addScaledVector(dir, -eye.dot(dir));
+    return normal.lengthSq() > 1e-12 ? this.onPlane(clientX, clientY, new THREE.Plane().setFromNormalAndCoplanarPoint(normal.normalize(), on)) : null;
+  }
+
+  // onPlane is the point of the floor plan under the pointer on a plane; null when the pointer points away from it
+  // or so far past the room that it means nothing there.
+  onPlane(clientX, clientY, plane) {
+    const point = this.ray(clientX, clientY).intersectPlane(plane, new THREE.Vector3());
+    if (!point || this.box && point.distanceTo(this.box.getCenter(new THREE.Vector3())) > 4 * this.box.getSize(new THREE.Vector3()).length()) return null;
     return { x: point.x, y: point.y };
   }
 
   // metresPerPixel is how much of the plan a pixel covers at a point at height z.
   metresPerPixel(point, z) {
     const distance = this.camera.position.distanceTo(new THREE.Vector3(point.x, point.y, z));
-    return (2 * distance * Math.tan((this.camera.fov * Math.PI) / 360)) / this.canvas.clientHeight;
+    return (distance * this.span) / this.canvas.clientHeight;
   }
 
-  // preview shows a placement: the modules it moves where they would go (from one line's place to
-  // another's), an outline where the module lands (copper, or chili when it does not fit), a ghost for a
-  // new one, the floor grid and the free stretches either side. p is null to show nothing.
-  preview(p) {
-    this.unmove();
-    this.showBoxes(null);
-    if (!p) { this.showGrid(false); this.setLabels([]); this.invalidate(); return; }
-    for (const move of p.moves) {
-      const turn = Math.atan2(move.to.dir.y, move.to.dir.x) - Math.atan2(move.from.dir.y, move.from.dir.x);
-      const a = { x: move.from.origin.x + move.from.dir.x * move.from.s, y: move.from.origin.y + move.from.dir.y * move.from.s };
-      const b = { x: move.to.origin.x + move.to.dir.x * move.to.s, y: move.to.origin.y + move.to.dir.y * move.to.s };
-      const cos = Math.cos(turn), sin = Math.sin(turn);
-      for (const mesh of this.byModule.get(`${move.run}:${move.index}`) || []) {
-        mesh.rotation.set(0, 0, turn);
-        mesh.position.set(b.x - (cos * a.x - sin * a.y), b.y - (sin * a.x + cos * a.y), 0);
-        this.moved.push(mesh);
-      }
+  // span is how high the camera sees at a metre from it.
+  get span() { return 2 * Math.tan(radians(this.camera.fov) / 2); }
+
+  // ---- Where things stand ----------------------------------------------------------------------------------------
+  // A mesh is made where its thing stood when the server made the model (made); turned and moved by its matrix it
+  // stands where the plan has the thing now (stand), or where a preview puts it.
+
+  // stand puts every mesh where its thing stands in the plan (frameAt, of a reference) and ends a preview.
+  stand(frameAt) {
+    const frames = new Map();
+    for (const { userData } of this.meshes || []) {
+      if (!userData.ref) continue;
+      const key = keyOf(userData.ref);
+      if (!frames.has(key)) frames.set(key, frameAt(userData.ref));
+      userData.made ||= frames.get(key);
+      userData.stand = carried(userData.made, frames.get(key));
     }
-    this.showBoxes(p);
-    this.showGrid(true);
-    this.setLabels(p.labels.map((label) => ({
-      at: new THREE.Vector3(p.line.origin.x + p.line.dir.x * label.s + p.line.normal.x * (p.depth + 0.02), p.line.origin.y + p.line.dir.y * label.s + p.line.normal.y * (p.depth + 0.02), p.labelZ),
-      text: String(Math.round(label.length * 1000)),
-    })));
-    this.renderer.shadowMap.needsUpdate = true;
-    this.invalidate();
+    this.clearPreview();
   }
 
-  // showBoxes puts the outline (and for a new unit or one that does not fit, the ghost) where a placement
-  // lands: the unit box scaled to the unit and turned to its line.
-  showBoxes(p) {
-    this.outlineBox.visible = this.ghostBox.visible = !!p;
-    if (!p) return;
-    const colour = p.ok ? COPPER : CHILI;
-    this.outlineBox.material.color.copy(colour);
-    this.ghostBox.material.color.copy(colour);
-    this.ghostBox.visible = p.ghost || !p.ok;
-    const along = new THREE.Vector3(p.line.dir.x, p.line.dir.y, 0).multiplyScalar(p.width);
-    const across = new THREE.Vector3(p.line.normal.x, p.line.normal.y, 0).multiplyScalar(p.depth);
-    const up = new THREE.Vector3(0, 0, p.z1 - p.z0);
-    const centre = new THREE.Vector3(p.line.origin.x + p.line.dir.x * (p.at + p.width / 2) + p.line.normal.x * p.depth / 2,
-      p.line.origin.y + p.line.dir.y * (p.at + p.width / 2) + p.line.normal.y * p.depth / 2, (p.z0 + p.z1) / 2);
-    for (const box of [this.outlineBox, this.ghostBox]) box.matrix.makeBasis(along, across, up).setPosition(centre);
+  // follow gives the meshes the references their things have in a new plan (moved), until its model comes. What is gone
+  // from it goes at once; in a plan made anew all is gone, and stays in sight until its own is here.
+  follow(moved, frameAt, anew) {
+    this.kept.follow(moved, frameAt);
+    for (const mesh of this.meshes || []) {
+      const { userData } = mesh;
+      if (!userData.ref) continue;
+      userData.ref = moved(userData.ref);
+      userData.gone = !userData.ref;
+      if (userData.gone && !anew) this.group.remove(mesh);
+    }
+    this.stand(frameAt);
+  }
+
+  // preview shows something being moved or put down: the things it moves where they would stand (moves: {ref,
+  // from, to}, the frames as Layout.frameAt has them), the outlines of what is moved itself (shapes), copper, or
+  // chili and filled when it does not fit, filled too when it is new (ghost), the floor grid and the measures
+  // (labels: {at, out, text}, over the floor at labelZ). p is null to show nothing. Something shown moved holds the
+  // camera until the preview ends (hold).
+  preview(p) {
+    this.hold("shown", !!p);
+    this.shown = p;
+    this.place(p);
+    this.showShapes(p);
+    this.showGrid(!!p);
+    this.setLabels((p?.labels || []).map(({ at, out, text }) => ({ at: new THREE.Vector3(at.x + out.x * 0.02, at.y + out.y * 0.02, p.labelZ), text })));
+    this.mark();
+  }
+
+  // place puts the meshes where the plan has their things, those drops not answered yet move (kept) and those a
+  // preview moves where they say.
+  place(p) {
+    const put = (mesh, matrix) => { mesh.matrix.copy(matrix); mesh.matrixWorldNeedsUpdate = true; };
+    this.moves = [...this.kept.moves, ...(p?.moves || [])];
+    for (const mesh of this.meshes || []) if (mesh.userData.stand) put(mesh, mesh.userData.stand);
+    for (const { ref, from, to } of this.moves) {
+      const move = carried(from, to);
+      for (const mesh of this.meshesOf(ref)) put(mesh, move.clone().multiply(mesh.userData.stand));
+    }
+    this.group.updateMatrixWorld();
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+
+  clearPreview() { this.preview(null); }
+
+  // showShapes outlines the boxes of what is moved: each a unit box or cylinder stretched to its corners.
+  showShapes(p) {
+    const colour = p?.ok ? COPPER : CHILI, filled = p && (p.ghost || !p.ok);
+    const boxes = { false: 0, true: 0 };
+    for (const { corners, oval = false, z0, z1 } of p?.shapes || []) {
+      const [a, b, , d] = corners, centre = middle(corners);
+      const pool = this.outlines[oval], i = boxes[oval]++;
+      if (!pool[i]) this.drag.add(...(pool[i] = outlined(oval)));
+      const matrix = new THREE.Matrix4().makeBasis(new THREE.Vector3(b.x - a.x, b.y - a.y, 0), new THREE.Vector3(d.x - a.x, d.y - a.y, 0), new THREE.Vector3(0, 0, z1 - z0)).setPosition(centre.x, centre.y, (z0 + z1) / 2);
+      pool[i].forEach((part, k) => {
+        part.matrix.copy(matrix);
+        part.matrixWorldNeedsUpdate = true;
+        part.material.color.copy(colour);
+        part.visible = !k || filled;
+      });
+    }
+    for (const [oval, used] of Object.entries(boxes)) for (const part of this.outlines[oval].slice(used).flat()) part.visible = false;
   }
 
   showGrid(on) { if (this.grid) this.grid.visible = on; }
@@ -385,67 +455,22 @@ export class Viewer {
     for (let i = labels.length; i < nodes.length; i++) nodes[i].hidden = true;
   }
 
-  // settle ends a preview whose placement is being applied: the modules stay where it put them until the
-  // new model replaces them.
-  settle() {
-    this.showBoxes(null);
-    this.showGrid(false);
-    this.setLabels([]);
-    this.moved = [];
+  // setHandle puts the handle of an island (ref) over a point of the room, null for none.
+  setHandle(ref, point) {
+    this.handleOf = ref;
+    this.handleAt = ref && new THREE.Vector3(point.x, point.y, point.z);
+    this.showHandle();
+  }
+
+  showHandle() {
+    this.handle.hidden = !this.handleOf || this.still();
     this.invalidate();
   }
 
-  clearPreview() { this.preview(null); }
-
-  // shift shows the meshes a test picks moved by delta on the floor (null: back where they stand), over
-  // the room's grid; the selection box follows, chili when the move would not fit.
-  shift(test, delta, ok) {
-    this.unmove();
-    if (delta) {
-      for (const mesh of this.meshes || []) {
-        if (!test(mesh.userData.info)) continue;
-        mesh.position.set(delta.x, delta.y, 0);
-        this.moved.push(mesh);
-      }
-    }
-    this.showGrid(!!delta);
-    this.selection.material.color.copy(ok === false ? CHILI : COPPER);
-    if (this.selection.visible && this.moved.length) {
-      const box = new THREE.Box3();
-      for (const mesh of this.moved) box.expandByObject(mesh);
-      this.selection.box.copy(box.expandByScalar(0.008));
-    }
-    this.renderer.shadowMap.needsUpdate = true;
-    this.invalidate();
-  }
-
-  // shiftItem shows a table and its chairs moved by delta, chili when it would not fit there.
-  shiftItem(item, delta, ok = true) { this.shift((info) => itemOf(info) === item, delta, ok); }
-
-  // shiftChair shows one chair moved by delta, chili when it would not fit there.
-  shiftChair(item, chair, delta, ok = true) { this.shift((info) => chairOf(info) === `${item}:${chair}`, delta, ok); }
-
-  // shiftRun shows a whole island moved by delta, chili when it would not fit there.
-  shiftRun(run, delta, ok = true) { this.shift((info) => info.run === run, delta, ok); }
-
-  // setHandle puts the island's handle over a point of the room (null: no handle).
-  setHandle(point) {
-    this.handleAt = point ? new THREE.Vector3(point.x, point.y, point.z) : null;
-    this.handle.hidden = !point || this.state.display !== "model";
-    this.invalidate();
-  }
-
-  unmove() {
-    for (const mesh of this.moved) { mesh.position.set(0, 0, 0); mesh.rotation.set(0, 0, 0); }
-    if (this.moved.length) this.renderer.shadowMap.needsUpdate = true;
-    this.moved = [];
-  }
-
-  // setGrid makes the floor grid a drag shows: cells of step, a darker line every major. It is made again
+  // setGrid makes the floor grid a drag shows: cells of step, every MAJOR line darker. It is made again
   // only when the room or the step changed.
-  setGrid(step, major) {
-    if (!this.box) return;
-    const key = `${this.box.min.toArray()}|${this.box.max.toArray()}|${step}|${major}`;
+  setGrid(step) {
+    const key = `${this.box.min.toArray()}|${this.box.max.toArray()}|${step}`;
     if (this.grid && this.gridKey === key) return;
     if (this.grid) {
       this.drag.remove(this.grid);
@@ -460,10 +485,10 @@ export class Viewer {
       for (let y = y0; y <= max.y + 1e-9; y += every) points.push(min.x, y, 0.002, max.x, y, 0.002);
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
-      return new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: GRID, transparent: true, opacity, depthWrite: false }));
+      return new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: GRAPHITE, transparent: true, opacity, depthWrite: false }));
     };
     this.grid = new THREE.Group();
-    this.grid.add(lines(step, 0.22), lines(major, 0.5));
+    this.grid.add(lines(step, 0.22), lines(step * MAJOR, 0.5));
     this.grid.visible = false;
     this.drag.add(this.grid);
   }
@@ -472,7 +497,8 @@ export class Viewer {
   placeHandle() {
     const rect = this.canvas.getBoundingClientRect();
     const at = this.handleAt.clone();
-    if (this.moved.length) at.add(this.moved[0].position);
+    const move = this.moves.find(({ ref }) => keyOf(ref) === keyOf(this.handleOf));
+    if (move) at.applyMatrix4(carried(move.from, move.to));
     const p = at.project(this.camera);
     this.handle.style.transform = `translate(${((p.x + 1) / 2) * rect.width}px, ${((1 - p.y) / 2) * rect.height}px) translate(-50%, -50%)`;
   }
@@ -490,10 +516,8 @@ export class Viewer {
 
   hit(e) {
     if (this.state.display !== "model" || !this.meshes) return null;
-    const rect = this.canvas.getBoundingClientRect();
-    const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
-    this.raycaster.setFromCamera(ndc, this.camera);
-    const hits = this.raycaster.intersectObjects(this.meshes.filter((m) => m.visible), false);
+    this.ray(e.clientX, e.clientY);
+    const hits = this.raycaster.intersectObjects(this.meshes.filter((m) => m.visible && !m.userData.gone), false);
     return hits.find((h) => h.object.userData.info.class !== "ceiling") || null;
   }
 
@@ -502,12 +526,14 @@ export class Viewer {
     if (!w || !h) return;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    // The middle of the view is left of the inspector's place (style.css, --aside).
+    this.aside = parseFloat(getComputedStyle(this.canvas).getPropertyValue("--aside")) || 0;
+    this.camera.setViewOffset(w, h, this.aside / 2, 0, w, h);
     const ratio = this.renderer.getPixelRatio();
     this.colourTarget.setSize(w * ratio, h * ratio);
     this.normalTarget.setSize(w * ratio, h * ratio);
     this.inkMaterial.uniforms.texel.value.set(1 / (w * ratio), 1 / (h * ratio));
-    if (this.pointsMaterial) this.pointsMaterial.uniforms.scale.value = (h * ratio) / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
+    if (this.pointsMaterial) this.pointsMaterial.uniforms.scale.value = (h * ratio) / this.span;
     this.invalidate();
   }
 
@@ -516,10 +542,11 @@ export class Viewer {
     this.classById = classes;
   }
 
-  // The room's outline on the plan: its walls for the cutaway and its size for the camera.
-  setOutline(outline, height) {
-    const first = !this.outline.length;
-    this.outline = outline;
+  // setRoom is the room of a plan (its layout): its walls for the cutaway, its size for the camera, which keeps its angle
+  // and stands as near to a room of another size as it did, and the floor's grid, of cells of step.
+  setRoom({ outline, walls, spec: { room: { height } } }, step) {
+    const was = this.box;
+    this.walls = walls;
     this.height = height;
     const box = new THREE.Box3();
     for (const p of outline) box.expandByPoint(new THREE.Vector3(p.x, p.y, 0));
@@ -536,7 +563,16 @@ export class Viewer {
     cam.near = 0.1;
     cam.far = size * 4;
     cam.updateProjectionMatrix();
-    if (first) this.resetView();
+    if (!was) this.resetView();
+    else if (!was.equals(box)) {
+      this.stopCoasting();
+      const { target } = this.controls, before = was.getCenter(new THREE.Vector3());
+      const away = this.camera.position.clone().sub(target).multiplyScalar(size / was.getSize(new THREE.Vector3()).length());
+      target.add(centre).sub(before);
+      this.camera.position.copy(target).add(away);
+    }
+    this.setGrid(step);
+    this.invalidate();
   }
 
   resetView() {
@@ -544,6 +580,7 @@ export class Viewer {
     const centre = this.box.getCenter(new THREE.Vector3());
     const size = this.box.getSize(new THREE.Vector3());
     const reach = Math.max(size.x, size.y) * 1.55 + 1.5;
+    this.stopCoasting();
     this.controls.target.set(centre.x, centre.y, 0.9);
     this.camera.position.set(centre.x - reach * 0.55, centre.y - reach * 0.85, reach * 0.9 + 1);
     this.controls.update();
@@ -554,24 +591,43 @@ export class Viewer {
     if (!this.box) return;
     const centre = this.box.getCenter(new THREE.Vector3());
     const size = this.box.getSize(new THREE.Vector3());
-    const fit = Math.max(size.x / this.camera.aspect, size.y) / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    const fit = Math.max((size.x * h) / (w - this.aside), size.y) / this.span;
+    this.stopCoasting();
     this.controls.target.set(centre.x, centre.y, 0);
     this.camera.position.set(centre.x, centre.y - 0.001, fit * 1.15 + this.height);
     this.controls.update();
     this.invalidate();
   }
 
-  texture(file, size) {
-    const key = `${file}|${size}`;
+  // textured gives a material the image of a texture once it is here; until then it has its flat colour.
+  textured(material, m) {
+    const key = `${textureURL(m)}|${m.size}`;
     if (!this.textures.has(key)) {
-      const texture = new THREE.TextureLoader().load("/" + file, () => this.invalidate());
+      const texture = new THREE.Texture();
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-      texture.repeat.set(1 / size[0], 1 / size[1]);
+      texture.repeat.set(1 / m.size[0], 1 / m.size[1]);
       texture.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
-      this.textures.set(key, texture);
+      const ready = new THREE.ImageLoader().loadAsync(textureURL(m)).then((image) => { texture.image = image; texture.needsUpdate = true; }, () => this.textures.delete(key));
+      this.textures.set(key, { texture, ready, tinted: !!m.tint });
     }
-    return this.textures.get(key);
+    material.userData.texture = key;
+    const entry = this.textures.get(key), show = () => {
+      material.map = entry.texture;
+      material.color.set(0xffffff);
+      material.needsUpdate = true;
+      this.invalidate();
+    };
+    if (entry.texture.image) show();
+    else entry.ready.then(() => { if (entry.texture.image) show(); });
+    return material;
+  }
+
+  // forget drops the recoloured images no material has any more: every colour tried would stay otherwise.
+  forget() {
+    const used = new Set([this.built, ...this.layers.map((layer) => layer?.built)].flatMap((built) => [...(built?.values() || [])]).map((material) => material.userData.texture));
+    for (const [key, { texture, tinted }] of this.textures) if (tinted && !used.has(key)) { texture.dispose(); this.textures.delete(key); }
   }
 
   // material makes a three.js material of a scene material, cel-shaded or not, or of a class colour.
@@ -579,63 +635,85 @@ export class Viewer {
     const cel = this.state.cel;
     const params = { color: new THREE.Color(m.colour), transparent: m.opacity < 1, opacity: m.opacity };
     if (this.state.colour === "classes") {
-      params.color = this.classColours.get(classKey) || new THREE.Color("#999");
+      params.color = this.classColours.get(classKey) || UNCLASSED;
       params.transparent = false;
       params.opacity = 1;
-    } else if (m.file) {
-      params.map = this.texture(m.file, m.size);
-      params.color = new THREE.Color(0xffffff);
     }
-    if (cel) return new THREE.MeshToonMaterial({ ...params, gradientMap: this.ramp });
-    return new THREE.MeshStandardMaterial({ ...params, metalness: m.metallic, roughness: m.roughness });
+    const material = cel ? new THREE.MeshToonMaterial({ ...params, gradientMap: this.ramp }) : new THREE.MeshStandardMaterial({ ...params, metalness: m.metallic, roughness: m.roughness });
+    return m.file && this.state.colour !== "classes" ? this.textured(material, m) : material;
   }
 
-  setModel(model) {
+  // setModel shows a model the server made of the plan as it is, whose things stand as frameAt says.
+  setModel(model, frameAt) {
+    for (const mesh of this.meshes || []) { this.group.remove(mesh); mesh.geometry.dispose(); }
     this.model = model;
-    this.buildMeshes();
-  }
-
-  buildMeshes() {
-    if (this.meshes) for (const mesh of this.meshes) { this.group.remove(mesh); mesh.geometry.dispose(); }
-    for (const material of this.built || []) material.dispose();
     this.meshes = [];
-    this.built = [];
-    this.byModule = new Map();
-    this.moved = [];
-    this.hoverBox.visible = false;
-    this.renderer.shadowMap.needsUpdate = true;
-    if (!this.model) return;
-    const cache = new Map();
-    const materials = this.model.materials;
-    for (const o of this.model.objects) {
+    for (const o of model.objects) {
       for (const m of o.meshes || []) {
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute("position", new THREE.BufferAttribute(decode(m.positions, Float32Array), 3));
         geometry.setAttribute("normal", new THREE.BufferAttribute(decode(m.normals, Float32Array), 3));
         geometry.setAttribute("uv", new THREE.BufferAttribute(decode(m.uvs, Float32Array), 2));
         geometry.setIndex(new THREE.BufferAttribute(decode(m.indices, Uint32Array), 1));
-        const source = this.trial && materials[m.material].surface === this.trial.surface ? { ...materials[m.material], ...this.trial.material } : materials[m.material];
-        const key = `${m.material}|${o.class}|${this.trial?.surface === source.surface ? "p" : ""}`;
-        if (!cache.has(key)) { cache.set(key, this.material(source, o.class)); this.built.push(cache.get(key)); }
-        const mesh = new THREE.Mesh(geometry, cache.get(key));
-        mesh.userData.info = { id: o.id, class: o.class, label: o.label, run: o.run, index: o.index, surface: o.surface, wall: o.wall, material: m.material };
-        const glass = materials[m.material].opacity < 1;
+        const mesh = new THREE.Mesh(geometry);
+        mesh.matrixAutoUpdate = false;
+        mesh.userData = { ref: refOf(o), info: { class: o.class, label: o.label, surface: o.surface, wall: o.wall }, material: m.material };
+        const glass = model.materials[m.material].opacity < 1;
         mesh.castShadow = !glass && o.class !== "ceiling" && o.wall < 0;
         mesh.receiveShadow = !glass;
         this.group.add(mesh);
         this.meshes.push(mesh);
-        if (o.run >= 0) {
-          const key = `${o.run}:${o.index}`;
-          if (!this.byModule.has(key)) this.byModule.set(key, []);
-          this.byModule.get(key).push(mesh);
-        }
       }
     }
+    this.dress();
     this.applyVisibility();
+    // What is being dragged meanwhile stays where the pointer has it.
+    const { shown } = this;
+    this.stand(frameAt);
+    if (shown) this.preview(shown);
+  }
+
+  // dress gives the meshes their materials: the model's own, and the layers over them (tryOn), all made anew.
+  dress() {
+    const old = this.built;
+    this.built = new Map();
+    for (const mesh of this.meshes || []) mesh.material = mesh.userData.own = this.made(this.built, mesh);
+    unbuild(old);
+    for (const layer of this.layers) if (layer) { unbuild(layer.built); layer.built = new Map(); }
+    this.tryOn();
+    this.forget();
     this.invalidate();
   }
 
-  // The cloud as the server sends it: a count, then positions, normals, colours, classes and walls.
+  // tryOn puts the layers on the meshes of their surfaces, the last over the first, each finish in a material of the
+  // mesh's own kind.
+  tryOn() {
+    for (const mesh of this.meshes || []) {
+      const { surface } = this.model.materials[mesh.userData.material];
+      mesh.material = mesh.userData.own;
+      for (const layer of this.layers) {
+        const fields = surface && layer?.finishes[surface];
+        if (fields) mesh.material = this.made(layer.built, mesh, fields);
+      }
+    }
+  }
+
+  // made is the material a mesh of the model has, made once for all meshes of its kind (its scene material and its
+  // class) in built: of its scene material, or of the finish fields of a layer in place of its own.
+  made(built, { userData: { material, info } }, fields = null) {
+    const key = `${material}|${info.class}`, source = this.model.materials[material];
+    if (!built.has(key)) built.set(key, this.material(fields ? { ...source, file: undefined, texture: undefined, tint: undefined, ...fields } : source, info.class));
+    return built.get(key);
+  }
+
+  // classes are the keys of the classes what is shown has: the model's, or the cloud's.
+  classes() {
+    if (this.state.display === "model") return new Set((this.model?.objects || []).map((o) => o.class));
+    return new Set(this.classById.filter((c) => this.pointClasses?.has(c.id)).map((c) => c.key));
+  }
+
+  // setCloud shows the cloud as the server sends it: a count, then positions, normals, colours, classes and walls. It
+  // returns the count.
   setCloud(buffer, spacing) {
     if (this.points) { this.group.remove(this.points); this.points.geometry.dispose(); }
     const view = new DataView(buffer);
@@ -648,6 +726,7 @@ export class Viewer {
     };
     const positions = take(Float32Array, n * 3), normals = take(Int8Array, n * 3), colours = take(Uint8Array, n * 3);
     const classes = take(Uint8Array, n), walls = take(Int8Array, n);
+    this.pointClasses = new Set(classes);
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3, true));
@@ -655,15 +734,15 @@ export class Viewer {
     geometry.setAttribute("cls", new THREE.BufferAttribute(new Float32Array(classes), 1));
     geometry.setAttribute("wall", new THREE.BufferAttribute(new Float32Array(walls), 1));
     if (!this.pointsMaterial) {
-      const classColours = Array.from({ length: 32 }, () => new THREE.Color("#999"));
-      for (const c of this.classById || []) if (c.id < 32) classColours[c.id] = new THREE.Color(c.colour);
+      const ids = Math.max(...this.classById.map((c) => c.id)) + 1;
+      const classColours = Array.from({ length: ids }, (_, id) => this.classColours.get(this.classById.find((c) => c.id === id)?.key) || UNCLASSED);
       this.pointsMaterial = new THREE.ShaderMaterial({
         uniforms: {
           size: { value: 1 }, scale: { value: 1 }, hidden: { value: 0 }, ceiling: { value: -1 },
           classColours: { value: classColours }, useClass: { value: false }, cel: { value: false },
           normalPass: { value: false }, light: { value: new THREE.Vector3(-0.35, -0.6, 0.72).normalize() },
         },
-        vertexShader: pointsVertex,
+        vertexShader: pointsVertex(ids),
         fragmentShader: pointsFragment,
       });
       this.resize();
@@ -674,37 +753,49 @@ export class Viewer {
     this.group.add(this.points);
     this.applyVisibility();
     this.invalidate();
+    return n;
   }
 
   set(options) {
     const before = { ...this.state };
     Object.assign(this.state, options);
-    if (before.cel !== this.state.cel || before.colour !== this.state.colour) this.buildMeshes();
-    this.handle.hidden = !this.handleAt || this.state.display !== "model";
+    if (before.cel !== this.state.cel || before.colour !== this.state.colour) {
+      this.previewFinish(null, null);
+      this.dress();
+    }
+    this.showHandle();
     this.applyVisibility();
-    this.invalidate();
+    this.mark();
   }
 
   // previewFinish shows a finish on a surface until the preview ends: material is the scene material's
-  // fields it changes ({colour} or {colour, file, size}), null to end it.
-  previewFinish(surface, material) {
-    this.trial = material ? { surface, material: { file: undefined, size: undefined, ...material } } : null;
-    this.buildMeshes();
+  // fields it changes (Finishes.material), null to end it.
+  previewFinish(surface, material) { this.layer("trial", material && { [surface]: material }); }
+
+  // aheadFinishes shows finishes on surfaces whose finish in the model shown is not the one to show (surface → the
+  // fields of a scene material, Finishes.material): Finishes.ahead says which, as the plan and the model change.
+  aheadFinishes(finishes) { this.layer("ahead", Object.keys(finishes).length ? finishes : null); }
+
+  // layers are the layers of finishes over the model's own materials, the last over the first.
+  get layers() { return [this.ahead, this.trial]; }
+
+  // layer puts a layer of finishes in place of the one of that name (ahead, trial); null takes it off.
+  layer(name, finishes) {
+    const old = this[name];
+    if (JSON.stringify(finishes) === JSON.stringify(old?.finishes ?? null)) return;
+    this[name] = finishes && { finishes, built: new Map() };
+    this.tryOn();
+    unbuild(old?.built);
+    this.forget();
+    this.invalidate();
   }
 
   hiddenWalls() {
     const hidden = new Array(MAX_WALLS).fill(0);
     if (!this.state.cutaway) return hidden;
-    const eye = this.camera.position;
-    const n = this.outline.length;
-    for (let i = 0; i < n && i < MAX_WALLS; i++) {
-      const a = this.outline[i], b = this.outline[(i + 1) % n];
-      const dx = b.x - a.x, dy = b.y - a.y;
-      const length = Math.hypot(dx, dy);
-      const normal = { x: -dy / length, y: dx / length };
-      // Whatever the camera's height: from above a wall still hides the units in front of it.
-      if ((eye.x - a.x) * normal.x + (eye.y - a.y) * normal.y < 0) hidden[i] = 1;
-    }
+    // Whatever the camera's height: from above a wall still hides the units in front of it.
+    const { x, y } = this.camera.position;
+    this.walls.slice(0, MAX_WALLS).forEach((wall, i) => { if (local(wall, { x, y }).t < 0) hidden[i] = 1; });
     return hidden;
   }
 
@@ -721,23 +812,12 @@ export class Viewer {
       this.points.visible = !model;
       const u = this.pointsMaterial.uniforms;
       u.hidden.value = hidden.reduce((mask, on, i) => mask + (on ? 2 ** i : 0), 0);
-      u.ceiling.value = this.state.cutaway ? this.classById?.find((c) => c.key === "ceiling")?.id ?? -1 : -1;
+      u.ceiling.value = this.state.cutaway ? this.classById.find((c) => c.key === "ceiling")?.id ?? -1 : -1;
       u.useClass.value = this.state.colour === "classes";
       u.cel.value = this.state.cel;
-      u.size.value = this.state.pointSize * (this.spacing || 0.01) * 0.8;
+      u.size.value = this.state.pointSize * this.spacing * 0.8;
     }
     this.hidden = hidden.join("");
-  }
-
-  // select marks the selection: a module ({type: "module", run, index}), a table ({type: "item", item}), a
-  // chair ({type: "chair", item, chair}) or an opening ({type: "opening", index}).
-  select(s) {
-    const pick = s?.type === "module" ? { run: s.run, index: s.index }
-      : s?.type === "item" ? { item: s.item }
-      : s?.type === "chair" ? { chair: `${s.item}:${s.chair}` }
-      : s?.type === "opening" ? { opening: s.index }
-      : null;
-    this.boxAround(this.selection, pick);
   }
 
   draw() {

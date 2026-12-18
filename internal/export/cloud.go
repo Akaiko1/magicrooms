@@ -5,17 +5,13 @@ import (
 	"encoding/binary"
 	"fmt"
 	"image"
-	"image/draw"
-	_ "image/jpeg" // the catalog's textures
 	"io"
 	"math"
 	"math/rand/v2"
-	"os"
-	"path/filepath"
-	"sync"
 
 	"github.com/Akaiko1/magicrooms/internal/catalog"
 	"github.com/Akaiko1/magicrooms/internal/scene"
+	"github.com/Akaiko1/magicrooms/internal/texture"
 )
 
 // Cloud is the kitchen as points: where, facing which way, of what colour and class, and which wall of
@@ -30,36 +26,6 @@ type Cloud struct {
 
 // Len is the number of points.
 func (c *Cloud) Len() int { return len(c.Classes) }
-
-// textures caches decoded texture images by file.
-type textures struct {
-	mu     sync.Mutex
-	images map[string]*image.NRGBA
-}
-
-var cache = textures{images: map[string]*image.NRGBA{}}
-
-func (t *textures) get(cat *catalog.Catalog, file string) (*image.NRGBA, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	path := filepath.Join(cat.Dir, file)
-	if img, ok := t.images[path]; ok {
-		return img, nil
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	decoded, _, err := image.Decode(f)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	img := image.NewNRGBA(decoded.Bounds())
-	draw.Draw(img, img.Bounds(), decoded, decoded.Bounds().Min, draw.Src)
-	t.images[path] = img
-	return img, nil
-}
 
 // at is the texture's colour at UV metres, tiled every size metres, the image's top row at the tile's top
 // (as the 3D view and the GLB file map it).
@@ -106,7 +72,7 @@ func Sample(cat *catalog.Catalog, sc *scene.Scene, spacing float64, seed uint64)
 			var img *image.NRGBA
 			if material.File != "" {
 				var err error
-				if img, err = cache.get(cat, material.File); err != nil {
+				if img, err = texture.Image(cat.Dir, material.File, material.Tint); err != nil {
 					return nil, err
 				}
 			}
@@ -177,7 +143,7 @@ func PLY(cat *catalog.Catalog, cloud *Cloud, out io.Writer) error {
 	return w.Flush()
 }
 
-// XYZ writes the cloud as text, a point a line: x y z r g b class, millimetre coordinates.
+// XYZ writes the cloud as text, a point a line: x y z r g b class, the coordinates in metres to a millimetre.
 func XYZ(cloud *Cloud, out io.Writer) error {
 	w := bufio.NewWriter(out)
 	for i := range cloud.Len() {

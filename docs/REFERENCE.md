@@ -31,19 +31,20 @@ How the planner behaves in detail, what it writes, and what you can change in it
 | JSON | JavaScript Object Notation: the plan files and the API's data |
 | MIT | the MIT Licence of three.js |
 | NKBA | National Kitchen & Bath Association (United States): the planning rules come from its guidelines |
-| OFL | SIL Open Font Licence of the IBM Plex fonts |
+| SIL OFL | the Open Font Licence of SIL International: the IBM Plex fonts carry it |
 | PLY | Polygon File Format: the binary point cloud with normals, colours and classes |
 | RGB | red, green, blue: a point's colour |
 | SVG | Scalable Vector Graphics: the plan and the elevations |
 | UV | texture coordinates of a surface; here in metres, so a texture keeps its real size |
+| SP | Svod Pravil, a Russian code of practice: the source of one boiler distance |
 | WM | washing machine, as the plan labels it |
 | XYZ | the point cloud as text, a point per line |
 | YAML | YAML Ain't Markup Language: the catalog's files |
 | Elevation | a wall drawn as seen from inside the room, with what stands and hangs on it |
 | Landing | free worktop beside the sink, the hob or the fridge |
-| Opening | a door, a window, a radiator or the water riser: what stands in a wall |
+| Opening | a door, an arch, a window, a radiator or the water riser: what stands in a wall |
 | Run | the units along one wall, or an island |
-| Module, unit | one cabinet, appliance or shelf of a run, in the widths it comes in, standing where it starts along its wall |
+| Module, unit | one cabinet, appliance or shelf of a run, standing where it starts along its wall |
 | Floor unit | a base unit, a tall unit or a freestanding appliance: it stands on the floor |
 | Wall unit | a wall cabinet, an open shelf or a hood: it hangs on the wall above the worktop |
 | Work triangle | the sink, the hob and the fridge, and the walk between them |
@@ -78,85 +79,137 @@ The CLI also writes plans without the browser:
 list is `catalog/spaces.yaml`.
 
 **Room** (the first tab on the left). Choose a shape: Rectangle, L-shaped, Niche, or Cut corner. Then
-set its sizes and the ceiling height in millimetres. The walls are lettered A, B, C… counter-clockwise
-from the bottom-left corner. The plan prints the letters beside the walls.
+set its sizes and the ceiling height in whole millimetres; a cut-out that does not fit the room is refused.
+The walls are lettered A, B, C… counter-clockwise from the bottom-left corner. The plan prints the
+letters beside the walls.
 
-Doors, windows, radiators and the water riser stand in a wall, from an offset along it. A door keeps
-its opening and its swing clear. A window keeps wall units and tall units clear, and base units too
-when its sill is lower than the worktop. A radiator keeps base and tall units clear. The sink goes
-near the riser.
+Doors, arches, windows, radiators and the water riser stand in a wall, from an offset along it, each in
+its own sizes. *Opens* is how a door opens, drawn as the plan draws it: into the room or out of it,
+with its hinges on one side or the other. An arch has a *rise*: how high its curve goes over its
+straight sides, 0 for a flat top.
+
+A door keeps its opening and its swing clear, an arch its opening. A window keeps what is higher than
+its sill from standing in front of its glass. A radiator keeps its own room: a unit can stand before it
+when it is set off the wall far enough. One stretch of a wall takes one opening through it; a radiator
+may hang under a window, but not in a door's swing or before an arch, round the corner either. A door
+that opens into the room needs room for its leaf to swing: by a corner cut off, a wall past it may lean
+over the door. A new door goes where its leaf clears the walls, unless that would put it before a unit or
+furniture. The sink goes near the riser.
+
+A size that cannot be taken stays in its field with the reason under it, until you change it or press
+`Esc`.
 
 **Kitchen** (the second tab).
 - *Start from a layout*: Straight, L, U, Galley or Island. The planner tries every way to share the
   sink, the hob and the tall units (fridge, oven column) between the walls, hangs wall cabinets over
-  the base units and the hood over the hob, and keeps the arrangement that breaks the fewest rules.
+  the base units and the hood over the hob. It keeps one without an error where there is one, the best
+  by its warnings (how many, how far off) and the length of its work triangle weighed together. Where
+  each has an error it keeps one with the most of the appliances.
   Which units it places, and as which models, is `kitchen.yaml`, `arrange.units` and `arrange.table`.
   When the room cannot take the layout, it says so and uses the next best one. *Empty* takes every
-  unit off the walls, to start from nothing.
-- *Add units*: base units, tall units, appliances and wall units, each at the width it comes in; the
-  appliances by the kitchen's work zones (cooking, washing, cooling), every hood and microwave among
-  them; and under *Furniture* the dining table and a chair. Drag one onto a wall in 3D or on the plan,
-  or click it: it goes beside the unit selected (a wall unit over it if that is free, a hood over the
-  hob), else into the first free stretch of the walls. A floor unit dropped on open floor, far from
-  the walls' units, starts an island there (see *Islands*). The table goes where it is dropped, or
-  where there is room nearest the middle of the room. A chair joins the table nearest where it is
-  dropped; clicked, it goes to the table selected, where there is room at it.
+  unit away, at the walls and standing free, to start from nothing; tables, chairs and benches stay.
+- *Add units and furniture*: base units, tall units, appliances and wall units, each at the width it
+  comes in; the appliances by the kitchen's work zones (cooking, washing, cooling, heating), every hood
+  and microwave among them; and under *Furniture* tables, a corner bench, with a small table or
+  without, and a chair. Drag one into the room in 3D or on the plan, or click it: a hood goes over a
+  hob (the one selected first), a wall unit over the unit selected, each where some wall over it is
+  free and nothing has to move; else it goes beside the unit selected, else into the first free stretch
+  of the walls. A floor unit dropped on open floor, far from the walls' units, stands free
+  there (see *Units standing free and islands*). A table goes where it is dropped, or where there is
+  room nearest the middle of the room; a bench, clicked, into a free corner. A chair joins the table
+  whose edge is nearest where it is dropped; clicked, it goes to the table selected, where there is room
+  at it.
 
-**An appliance's model** is the unit's own: select the unit, and the inspector's *Model* lists the
-models it takes (an induction or a gas hob, 60 or 80 cm; a 60 or 70 cm fridge or a side by side; a
-single or a double sink…). A wider model widens the unit, the neighbours stepping aside. A dining
-table's model (its size, round or not) is chosen the same way, and comes with its own chairs.
+**Sizes.** A unit's width, depth and height are any you type in, within limits (`kitchen.yaml`,
+`sizes`): a fridge of 800 × 730 mm stands on the plan as one. The widths a unit comes in are beside
+them, one press each. A base unit is as high as the worktop. When the others leave no room for a width,
+the reason says how much there is.
 
-A change of the room lays the kitchen out anew until you place a unit by hand. After that, your
-kitchen stays until you press *Arrange*. Every change can be undone.
+**At the wall.** *From its start* is where the unit begins along its wall; the units beside it make
+room for it there, on its other side if they have to. *Off the wall* is the gap behind it, up to 300
+mm: what a fridge needs when there is a radiator or a pipe behind it.
+
+**An appliance's model** is the unit's own: select the unit, and the second list under *Kind and model*
+has the models it takes (an induction or a gas hob, 60 or 80 cm; a 60 or 70 cm fridge or a side by
+side; a single or a double sink…). A wider model widens the unit, the neighbours stepping aside. A
+table's model is chosen the same way, and comes with its own chairs.
+
+A change of the room lays the kitchen out anew until you change a unit or the furniture by hand. After
+that, your kitchen stays until you press *Arrange*, choose a layout or give the room another shape. The
+last 100 changes can be undone, *New* too.
 
 **Placing a unit.** A unit dragged moves along its wall in cells of 50 mm from the wall's start; near a
 neighbour's edge, a wall's end or a door's or window's edge it lines up with it. Hold `Alt` for 10 mm
-steps without lining up. Units in its way step aside along the wall while there is room; dropped onto
-a neighbour in a packed row, the two swap. Where it does not fit, its outline turns red and the drop
-is refused. It never goes in front of a door, over another run's corner unit or onto the table or a
-chair, and a wall unit never in front of a window or into a tall unit: a unit, an island, the table or
-a chair cannot be dragged to where the planning rules would call it an error. (Moving a door or a
-window can still leave units in its way; the issues then say so.) While you drag, the floor shows its
-grid and the free stretches either side of the unit are measured.
+steps without lining up. Units in its way step aside along the wall while there is room; dropped onto a
+neighbour in a packed row, the two swap. Where it does not fit, its outline turns red and the drop is
+refused. It never goes in front of a door, over another run's corner unit or onto furniture, and a wall
+unit never in front of a window or into a tall unit: a unit, an island or furniture cannot be dragged,
+turned or given a size to where the planning rules would call it an error. (Moving a door or a window
+can still leave units in its way; the issues then say so.) While you drag, the floor shows its grid and
+the free stretches either side of the unit are measured.
 
 In 3D a unit slides along its own wall, and goes over to another wall when the pointer is over that
 wall's row of units. On the plan, *Floor units* or *Wall units* above the drawing chooses which the
 pointer takes; the other kind is drawn back.
 
-**Islands.** A floor unit dropped on open floor (at least 900 mm from every wall's units and every
-island) starts an island there, its front facing the nearest wall and a seating overhang behind it. The
-island's units move along it as a wall's do, and more units go beside them. Select any of its units:
-the ✥ handle over the island's middle (in 3D and on the plan) moves the whole island over the floor in
-cells of 50 mm, red where it would leave the room or stand on other units or the table; *Turn 90°* (or
-`R`) turns it round its middle; *Delete island* takes it away with its units. *Start from a layout*,
-*Island* arranges one by itself in a room large enough.
+**Rotate** (or `R`) turns what is selected a quarter round its middle: a unit or an island round its
+cabinets, the worktop's overhang left out. A unit leaving a wall keeps its middle where it was along the
+wall and its side as far from the wall as its back was. A unit that turns its back to a wall, the one it
+left or the next one at a corner, goes to it the other way round where there is room: its back as far
+from the wall as its side was, when that is no more than *Off the wall* allows. A unit whose back comes
+that close to a wall, either way, stands at that wall from then on; elsewhere it stands free, facing the
+way you turned it. So four turns bring a unit back where it began, unless one had to move it in from a
+wall or aside from what stood in its way, or took it to a wall its side was farther from than *Off the
+wall* allows.
+What hangs on a wall faces the room.
 
-**The table and its chairs.** The table moves over the floor in cells of 50 mm and turns by 90°, its
-chairs with it. Each chair also moves on its own: dragged beside the table (within a chair's depth of
-it) it turns to face it, elsewhere it keeps the way it faced, and `R` turns it. Neither goes outside
-the room, onto the units or onto other furniture, and a chair may stand under its own table only as far
-as a chair pushed in. The table's inspector adds a chair where there is room at it; a chair's
-duplicates it the same way.
+**Units standing free and islands.** A floor unit dropped on open floor (at least 900 mm from every
+wall's units, from where it would stand at a wall itself and from every island) stands free there: a
+base unit with its front to the nearest wall, where the worktops are, anything else with its front to
+the side with the most room. One that stood free already keeps the way it faces. It moves over the
+floor as furniture does. A unit put beside it makes the two an island, with a seating overhang behind
+base units. The island's units move along it as a wall's do. Select any of them: the ✥ handle over
+the island's middle (in 3D and on the plan) moves the whole island in cells of 50 mm, red where it
+would leave the room or stand on something; *Rotate* turns all of it; *Delete the island* takes it
+away with its units. *Start from a layout*, *Island* arranges one by itself in a room large enough.
 
-**Doors, windows, radiators and the riser** slide along their wall, in 3D and on the plan, in cells of
-50 mm (10 mm with `Alt`), lining up with the wall's ends and the other openings' edges; in 3D the
-outline shows where it lands and how far that is from the wall's ends. Selected, the inspector has its
-wall, its position and its sizes.
+**Tables and their chairs.** A table is rectangular, oval or round (*Shape*), in any size you type. It
+moves over the floor in cells of 50 mm and turns by 90°, its chairs with it. Each chair also moves on its
+own: dragged beside the table (within a chair's depth of its edge) it turns to the nearest point of the
+edge, elsewhere it keeps the way it faced, and `R` turns it. Nothing goes outside the room, onto the
+units or onto other furniture, and a chair may stand under its own table only as far as its middle. *Add
+a chair* puts one more where there is room at the table. When a table changes its shape or size, a chair
+with no room left beside it goes to the next free place.
 
-**The inspector** (on the right, for what is selected): a unit's *Duplicate*, *Delete*, model, width,
-place from the wall's start in millimetres, another unit of its kind in its place, and its finishes; a
-table's model, turn, one more chair and delete; a chair's turn, one more and delete; an opening's wall,
-position and sizes, and delete. Rules the selection breaks are listed under it.
+**The corner bench** stands in a corner of the room, two seats along the two walls, each side any length.
+*Add its table* puts a small table into its corner, its edge a little over the seats. The two move on
+their own.
+
+**The gas boiler** hangs on a wall. Nothing stands in its pipes and its flue; it warns when a hob is
+closer than 100 mm sideways and when less than 700 mm is free in front of it. These are planning
+distances: the boiler's manual and the local gas rules decide.
+
+**Doors, arches, windows, radiators and the riser** slide along their wall, in 3D and on the plan, in
+cells of 50 mm (10 mm with `Alt`), lining up with the wall's ends and the other openings' edges, with the
+distance to the wall's ends beside them. Their fields are the same in the *Room* tab and in the
+inspector.
+
+**The inspector** (on the right, for what is selected) has what can be done with it, its sizes, its place,
+its model and its finishes. Rules the selection breaks are listed under them.
 
 **Finishes.** Double-click a surface in 3D, click a wall or the floor, use a unit's finish in the
-inspector, or the *Finishes* tab. A board of samples opens: textures for that surface and plain
-colours, and any other colour typed in. Hovering over a sample tries it on the 3D view; clicking it
-applies it.
+inspector, or the *Finishes* tab. A board of samples opens: textures for that surface, colours, and any
+other colour typed in. With a texture chosen a colour does one of two things, as the switch over them
+says: *Recolour the texture* keeps its grain, joints and pattern in the new colour, *Plain colour* takes
+the texture away. Hovering over a sample tries it on the 3D view; clicking it applies it. The files saved
+have the recoloured texture too.
 
 **Views.**
 - **3D**: *Model* (solid shapes) or *Points* (the cloud at 5, 10 or 20 mm). Colours show the
-  *Finishes* or the point *Classes*.
+  *Finishes* or the point *Classes*. Points are only to look at: nothing is moved or put down in them.
+- *Lock* keeps everything where it is in 3D: a drag anywhere turns the room, the keys move and delete
+  nothing, nothing new can be dropped there, a click still selects. Undo, redo and the inspector work as
+  before. It stays on until you press it again.
 - *Cel shading* draws flat bands of light and ink outlines.
 - *Cutaway* hides the walls between you and the room, from any height, with their doors and windows,
   and nothing else: the units standing against them stay, closed from behind.
@@ -168,13 +221,13 @@ applies it.
 |---|---|
 | drag a unit | move it along the walls (see *Placing a unit*) |
 | drag something from *Add units* | put a new one in the room |
-| click a unit, the table, a chair, a door, a window, a radiator or the riser | select it |
-| click a face on an elevation | select its unit, door or window |
-| drag the ● at a selected unit's edge (plan) | its width, snapping to the widths it comes in |
+| click a unit, a table, a bench, a chair or anything in a wall | select it |
+| click a face on an elevation | select what it is of |
+| drag the ● at a selected unit's edge (plan) | its width, snapping to the widths it comes in; any in 10 mm steps with `Alt` |
 | drag the ✥ over an island | move the whole island, in 50 mm cells |
-| drag the table | move it with its chairs, in 50 mm cells |
+| drag a table or a bench | move it over the floor, a table with its chairs, in 50 mm cells |
 | drag a chair | move it on its own, in 50 mm cells |
-| drag a door, window, radiator or riser | slide it along its wall |
+| drag a door, an arch, a window, a radiator or the riser | slide it along its wall |
 | drag the room (3D), right-drag, scroll | turn, pan, zoom |
 | drag the paper, scroll (plan) | pan, zoom |
 | double-click a surface (3D) | its finishes |
@@ -182,30 +235,38 @@ applies it.
 
 | Keys | |
 |---|---|
-| `←` `→` | move the selected unit, door, window, radiator or riser 50 mm along its wall |
+| `←` `→` | move the selected unit or opening 50 mm along its wall, 10 mm with `Alt` |
+| arrows | move a table, a bench, a chair or a unit standing free over the floor |
 | `⇧` + `←` `→` | the selected unit's next width down or up |
-| `D`, `⌫` | duplicate, delete the unit |
-| `R` | turn the island of the unit selected 90° |
-| arrows, `R`, `⌫` | the table: move it 50 mm, turn it 90° with its chairs, delete it |
-| arrows, `R`, `D`, `⌫` | a chair: move it 50 mm, turn it 90°, one more at its table, delete it |
-| `⌫` | an opening: delete it |
+| `R` | turn what is selected 90°: a unit, its whole island, a table with its chairs, a bench, a chair |
+| `D` | duplicate the unit; one more chair at the table |
+| `⌫` | delete what is selected |
 | `⌘Z`, `⇧⌘Z` | undo, redo (Ctrl on Windows and Linux) |
 | `Esc` | cancel a drag, close a board, clear the selection |
 
 The **issues** button in the top bar lists every rule the plan breaks. Click one to select what it is
-about.
+about, or to see the work triangle on the plan.
 
 ## Saved files
 
-**Export** writes into `output/<plan name>/`. The *Open* button reads a plan file back.
+**Export** writes into `output/<plan name>/`, the plan as it is once every change asked for is made. The
+dialog closes when the files are saved; opened again, it lists them. The *Open* button reads a plan file
+back. The plan you are working on is also kept in the browser's own storage, and is there when you open
+the planner again; *New* starts another. If a newer planner cannot open the plan kept there, it says why
+and offers it as a file.
 
 | File | What |
 |---|---|
-| `<name>.kitchen.json` | the plan as JSON: what it plans (`space`), room, layout, finishes, the runs (each unit's kind, width, `at`: where it starts along its wall, metres, and `model`: its appliance's), the tables with their models and `chairs` |
+| `<name>.kitchen.json` | the plan as JSON: what it plans (`space`), room, layout, finishes, the runs (each unit's kind, width, `at`: where it starts along its wall, metres, and `model`: its appliance's), the tables with their models and `chairs`, the benches |
 | `<name>.glb` | the 3D model, glTF 2.0, y up, metres. Its nodes are named `<part> (<class>)`, and each node's extras hold the class key and id. Textures are embedded and tile at their real size |
 | `<name>_plan.svg`, `<name>_wall_<A…>.svg` | the plan and the elevations, 1 unit = 1 mm |
 | `<name>.ply` | the point cloud, binary: `x y z` (metres, z up), `nx ny nz`, the colour as RGB (`red green blue`), `class`. The header names the classes; CloudCompare shows `class` as a scalar field |
 | `<name>.xyz` | the same points as text: `x y z r g b class` |
+
+What is left out of a plan file is as it comes: a unit's `depth`, `height` and `gap` (how far its back is
+off the wall), a table's `shape`, `width` and `depth`, a door's `hinge` (`"end"`: at the end of its
+opening along the wall, else at its start) and `swing` (`"out"`: out of the room, else into it). A finish
+is a `texture`, a `colour`, or both for a recoloured texture.
 
 A table's `chairs` lists where each chair stands in the table's own frame, so that they move and turn
 with it: `x` along the table's width and `y` across it from its middle, metres, and `facing`, the way
@@ -218,12 +279,19 @@ outer faces of the walls, and the backs and sides of the units standing against 
 each other (the 3D views draw them, so that a cut-away wall shows the units closed). The same plan
 always gives the same points.
 
-Plan files of the earlier planner (units packed from a run's start, one choice of each appliance for
-the whole kitchen, wall cabinets implied by the base units) are brought up to date when opened: the
-units stand side by side as they did, each appliance unit takes the model the file chose, the table
-its size. Their wall cabinets are not made up: add them from the tray, or press *Arrange*. A
-microwave on the worktop is no longer a unit: microwaves are built into a wall cabinet or above the
-oven in a tall column.
+**Plans saved by earlier versions** open in the planner and with `save -plan`, and are worked on as any
+other. Everything stands where the file has it; only the chairs of a table, when none of them was ever
+moved, stand where the planner puts them now. What a newer rule finds wrong in a plan, such as a wall
+cabinet in the top of a high fridge or a cut-out that does not fit its room, is listed under Issues. A
+thing that stands in another like this is still yours to change, turn and move; only what it would run
+into anew is refused.
+
+Files from before version 0.1.0 (units packed from a run's start, one choice of each appliance for the
+whole kitchen, wall cabinets implied by the base units) are brought up to date when opened: the units
+stand side by side as they did, each appliance unit takes the model the file chose (the first one it
+comes with, when the catalog no longer has that model), the table its size. Their wall cabinets are not
+made up: add them from the tray, or press *Arrange*. A microwave on the worktop is no longer a unit:
+microwaves are built into a wall cabinet or above the oven in a tall column.
 
 ## Point classes
 
@@ -237,8 +305,9 @@ oven in a tall column.
 | 3 | door | 11 | backsplash | 19 | washer |
 | 4 | window | 12 | sink | 20 | table |
 | 5 | radiator | 13 | hob | 21 | chair |
-| 6 | riser | 14 | oven | | |
-| 7 | base_cabinet | 15 | microwave | | |
+| 6 | riser | 14 | oven | 22 | arch |
+| 7 | base_cabinet | 15 | microwave | 23 | boiler |
+| | | | | 24 | bench |
 
 ## The catalog
 
@@ -248,13 +317,13 @@ key, and a test loads the shipped catalog.
 
 | File | What |
 |---|---|
-| `kitchen.yaml` | standard dimensions: plinth, carcass, worktop, wall cabinets, tall units, handles, fillers, hood, chairs (and how far one pushed in stands under the table). How the planner arranges (preferred module width, island lengths, the units and the table it places); how things move by hand (`edit`: the grid, the fine grid with `Alt`, the magnet in pixels, how far from the walls' units a dropped unit starts an island); and the planning rules with their sources |
+| `kitchen.yaml` | standard dimensions: plinth, carcass, worktop, wall cabinets, tall units, handles, fillers, hood, chairs (and how far one pushed in stands under the table, half its depth at most), the tables' legs, the corner bench and the table that comes with it; the sizes a thing can be given by hand (`sizes`). How the planner arranges (preferred module width, island lengths, the units and the table it places); how things move by hand (`edit`: the grid, the fine grid with `Alt`, the magnet in pixels, how far from the walls' units a dropped unit stands free); and the planning rules with their sources |
 | `modules.yaml` | the units: their row (base, tall, freestanding, wall), fronts, the appliance each holds and the models of it it takes (the first it comes with), what else it holds (an oven under a hob), the widths it comes in, the wall unit the arrangement hangs above it |
-| `appliances.yaml` | the models of each appliance kind with their sizes, and the kitchen work zone of each kind; the dining tables with the chairs each comes with |
+| `appliances.yaml` | the models of each appliance kind with their sizes, and the kitchen work zone of each kind; the tables with their shape (one of each shape at least) and the chairs each comes with; the corner benches |
 | `spaces.yaml` | the kinds of room in the switcher, and which of them the planner plans |
 | `materials.yaml` | fixed materials (carcass, steel, glass…), the finished surfaces with their defaults, the plain colour palette |
-| `textures.yaml`, `textures/` | the textures: what each is for, the real size one tile covers, source, author, licence |
-| `rooms.yaml` | the room shapes with their sizes, defaults and ranges; what stands in walls and what it keeps clear |
+| `textures.yaml`, `textures/` | the textures: what each is for, the real size one tile covers, source (a web address), author, licence |
+| `rooms.yaml` | the room shapes with their sizes, defaults and ranges; what stands in walls, how far off the wall, and what it keeps clear |
 | `classes.yaml` | the point classes |
 
 ## Planning rules
@@ -263,8 +332,8 @@ The planner checks every plan against these rules, the same check whether it arr
 edited it. Their numbers are in `kitchen.yaml`, `rules`.
 
 - **Work triangle** (NKBA): each leg 1220–2740 mm, 7920 mm at most in all.
-- **Work aisle** (NKBA): 1070 mm between facing runs, 1220 mm for two cooks. A walkway beside a
-  counter is at least 915 mm.
+- **Work aisle** (NKBA): 1070 mm from the front of a run to the units across from it, 915 mm (a walkway)
+  to a wall. For two cooks NKBA asks 1220 mm, which the planner does not check.
 - **Landings** (NKBA):
   - beside the sink, 600 mm on one side and 450 mm on the other;
   - beside the hob, 300 mm and 380 mm;
@@ -272,19 +341,26 @@ edited it. Their numbers are in `kitchen.yaml`, `rules`.
   - 900 mm to prepare food next to the sink.
 - **Dishwasher** within 900 mm of the sink (NKBA). **Sink** within 3 m of the water riser, for the
   drain's slope.
-- **Hob** not under a window. Nothing in a door's swing.
-- **Seating**: 800 mm from the table's edge to a wall or a cabinet. Every chair inside the room and off
-  the units.
+- **Hob** not under a window. Nothing in a door's swing or in an arch.
+- **Openings**: one through a stretch of a wall; no radiator in a door's swing or before an arch; a door
+  opening into the room swings clear of the walls.
+- **Seating**: every chair inside the room, off the units and the doors' way. Behind one that stands so
+  and faces its table, 800 mm from the table's edge to a wall or a cabinet; behind an island with seats
+  the same.
+- **Gas boiler**: 100 mm sideways to a hob or a cooker (SP 402.1325800.2018 gives 10 cm from a gas
+  cooker), 700 mm free in front to service it. The boiler's manual and the local gas rules decide.
 - **Heights**:
   - worktop at 858 mm (100 mm plinth, 720 mm carcass, 38 mm worktop);
   - wall cabinets 550 mm above it;
-  - hood 650 mm above an electric hob and 750 mm above a gas one.
+  - a chimney hood 650 mm above an electric hob and 750 mm above a gas one.
 
 Sources:
 - [NKBA Kitchen Planning Guidelines](https://kb.nkba.org/uploads/2022/05/Kitchen-Planning-Guidelines.pdf)
 - [IKEA METOD sizes](https://www.ikea.com/sa/en/rooms/kitchen/how-to/how-to-choose-kitchen-cabinets-and-cabinet-interiors-pubde8f91e0)
 - [worktop and wall cabinet heights](https://www.cian.ru/stati-gramotnaja-ergonomika-kuhni-za-8-shagov-343227/)
 - [hood heights, Bosch](https://www.bosch-home.com/za/experience-bosch/kitchen-planning-tips/appliances)
+- [a wall-hung boiler's size and the room it wants, Viessmann](https://res.cloudinary.com/wholesale-plumbing/image/upload/Documents2/Viessmann_B1KA_Specification_Sheet.pdf)
+- [SP 402.1325800.2018, gas in homes](https://meganorm.ru/mega_doc/norm/pravila/0/sp_402_1325800_2018_svod_pravil_zdaniya_zhilye_pravila.html) (in Russian)
 - [niche sizes of built-in appliances](https://www.mediamarkt.nl/en/content/kitchen/refrigerators/niche-sizes-built-in-appliances)
 
 ## Third-party material
@@ -335,7 +411,8 @@ go vet ./... && go test ./...
 | `internal/plan` | the plan: room geometry, what doors and windows keep clear, the arrangement, the planning rules, where the chairs stand |
 | `internal/scene` | the plan in 3D: objects of one class each, meshes per material, UVs in metres |
 | `internal/export` | GLB, the point cloud (PLY, XYZ) and the drawings (SVG); an elevation is the scene's faces seen from the room |
-| `internal/server` | the API and the page (`web/`, embedded into the binary); `web/edit.js` is the placing rule the 3D view and the plan share |
+| `internal/server` | the API and the page (`web/`, embedded into the binary): `edit.js` is where things may go, `session.js` the line of changes the server answers, `edits.js` what a person does to a plan, `hands.js` the pointer, the same in 3D and on the plan |
+| `internal/texture` | a texture's image, recoloured or as it is |
 | `internal/geom` | plane geometry |
 
 The tests cover:
@@ -347,9 +424,15 @@ The tests cover:
   chair outside the room or on the units;
 - the placing rule of the page (`testdata/edit.test.mjs`, run by `go test` through Node when Node is
   installed, skipped otherwise): the grid, lining up, stepping aside, swapping, refusing, doors, corner
-  units, the dining table, wall units and tall units, moving to another wall, adding without dragging,
-  starting an island, turning it, where an island and the table fit, a door sliding along its wall, a
-  chair moving on its own, the table moving and turning with its chairs, where one more chair goes;
+  units, tables and benches, wall units and tall units, sizes and gaps set by hand, moving to another wall,
+  adding without dragging, starting an island, turning it, where an island and furniture fit, a door
+  sliding along its wall, a chair moving on its own, a table moving, turning and changing its shape with
+  its chairs, where one more chair goes;
+- the line of changes (`testdata/session.test.mjs`): each made on the plan the one before it left, refused
+  ones leaving it as it was, undo, redo and a new arrangement finding the same things again;
+- plans saved by earlier versions (`testdata/saves`): each opens as it was saved and is worked on with all
+  there is now;
+- the size field (`testdata/dom.test.mjs`): what is typed is taken, or stays with the reason;
 - the GLB checked against the glTF 2.0 structure;
 - the point cloud, its determinism and its classes, and no points on the faces against a wall;
 - the drawings, a door's and a window's own faces on an elevation among them;

@@ -42,17 +42,27 @@ type candidate struct {
 	drop            []string
 }
 
+// arranged is a plan the arrangement made: its runs, how badly they break the rules, and what they go without.
+type arranged struct {
+	runs    []Run
+	score   float64
+	drop    []string
+	without string
+}
+
 // Arrange lays the plan's runs and dining table out anew for its room and layout with the units the
 // catalog names (kitchen.yaml, arrange.units), keeping the arrangement that breaks the planning rules
-// least. It returns what it could not do.
+// least: without an error where there is a way, else the fullest one. It returns what it could not do.
 func Arrange(cat *catalog.Catalog, spec *Spec) []string {
 	empty := spec.Clone()
 	empty.Runs, empty.Items = nil, nil
 	a := Analyse(cat, empty)
 	sets, fallback, notes := stretchSets(cat, spec, a)
-	var best []Run
-	bestScore := math.Inf(1)
-	try := func(drop []string) {
+	// spare is the best plan with an error in it, of the first try that made one: for a room where all have some.
+	var best, spare arranged
+	without := "" // what the sets go without
+	try := func(drop ...string) {
+		fullest := spare.runs == nil
 		for _, set := range sets {
 			for _, cand := range candidates(set, spec, cat) {
 				cand.drop = drop
@@ -63,43 +73,50 @@ func Arrange(cat *catalog.Catalog, spec *Spec) []string {
 				trial := spec.Clone()
 				trial.Runs, trial.Items = runs, nil
 				analysis := Analyse(cat, trial)
-				score := analysis.Score() + 0.01*analysis.Summary.Triangle
-				if score < bestScore {
-					best, bestScore = runs, score
+				into, score := &best, analysis.Score()+0.01*analysis.Summary.Triangle
+				if analysis.wrong() {
+					into = &spare
+				}
+				if (into == &best || fullest) && (into.runs == nil || score < into.score) {
+					*into = arranged{runs, score, drop, without}
 				}
 			}
 		}
 	}
-	try(nil)
-	if best == nil && fallback != nil {
+	try()
+	if best.runs == nil && fallback != nil {
 		// The island takes the room the appliances need: they come first.
-		sets = fallback
-		try(nil)
-		if best != nil {
-			notes = append(notes, "No room for an island beside all the appliances: laid out without one")
-		}
+		sets, without = fallback, "No room for an island beside all the appliances: laid out without one"
+		try()
 	}
 	// What does not fit is left out, the least needed first.
 	names := map[string]string{"washer": "washing machine", "dishwasher": "dishwasher", "oven_column": "oven column"}
 	units := cat.Kitchen.Arrange.Units
 	placed := map[string]bool{"washer": units.Washer != catalog.None, "dishwasher": units.Dishwasher != catalog.None, "oven_column": units.OvenColumn != catalog.None}
 	for _, drop := range [][]string{{"washer"}, {"washer", "dishwasher"}, {"washer", "dishwasher", "oven_column"}} {
-		if best != nil {
+		if best.runs != nil {
 			break
 		}
-		try(drop)
-		if best != nil {
-			for _, kind := range drop {
-				if placed[kind] {
-					notes = append(notes, fmt.Sprintf("No room for the %s: left out", names[kind]))
-				}
-			}
+		try(drop...)
+	}
+	if best.runs == nil {
+		best = spare
+	}
+	switch {
+	case best.runs == nil:
+		if len(sets) > 0 {
+			notes = nil // it is not laid out so either
+		}
+		notes = append(notes, "The kitchen does not fit this room and layout: the runs are left empty")
+	case best.without != "":
+		notes = append(notes, best.without)
+	}
+	for _, kind := range best.drop {
+		if placed[kind] {
+			notes = append(notes, fmt.Sprintf("No room for the %s: left out", names[kind]))
 		}
 	}
-	if best == nil {
-		notes = append(notes, "The kitchen does not fit this room and layout: the runs are left empty")
-	}
-	spec.Runs, spec.Items, spec.Edited = best, nil, false
+	spec.Runs, spec.Items, spec.Edited = best.runs, nil, false
 	if cat.Kitchen.Arrange.Table != catalog.None {
 		if item, ok := placeDining(cat, spec); ok {
 			spec.Items = []Item{item}
@@ -118,7 +135,7 @@ func stretchSets(cat *catalog.Catalog, spec *Spec, a *Analysis) ([][]stretch, []
 	var straight, corners, us, galleys [][]stretch
 	free := make([][]geom.Interval, len(a.Walls))
 	for i := range a.Walls {
-		for _, interval := range a.Free(i, catalog.RowBase) {
+		for _, interval := range a.Free(a.stand(cat, i, unit(cat, "doors"))) {
 			if interval.Len() >= minRun {
 				free[i] = append(free[i], interval)
 			}
@@ -176,34 +193,50 @@ func stretchSets(cat *catalog.Catalog, spec *Spec, a *Analysis) ([][]stretch, []
 		}
 	}
 	var notes []string
-	// pick is the sets wanted, or the fallback with a note saying why.
-	pick := func(want [][]stretch, why string, fallback [][]stretch) [][]stretch {
+	type other struct {
+		sets [][]stretch
+		as   string
+	}
+	// pick is the sets wanted, or the first of the others there is room for, with a note saying why and as what.
+	pick := func(want [][]stretch, why string, others ...other) [][]stretch {
 		if len(want) > 0 {
 			return want
 		}
-		notes = append(notes, why)
-		return fallback
+		for _, o := range others {
+			if len(o.sets) > 0 {
+				notes = append(notes, why+": laid out "+o.as)
+				return o.sets
+			}
+		}
+		notes = append(notes, "No free wall long enough for a kitchen")
+		return nil
 	}
-	const lInstead, straightInstead = "laid out as an L-shaped kitchen", "laid out along one wall"
+	asL, alongWall := other{corners, "as an L-shaped kitchen"}, other{straight, "along one wall"}
+	cornered := func() [][]stretch { return pick(corners, "No free corner", alongWall) } // an L, and what an island stands by
 	switch spec.Layout {
 	case LayoutStraight:
-		return pick(straight, "No free wall long enough for a kitchen", nil), nil, notes
+		return pick(straight, ""), nil, notes
 	case LayoutU:
-		corner := pick(corners, "No free corner either: "+straightInstead, straight)
-		return pick(us, "No three free walls round two corners: "+lInstead, corner), nil, notes
+		return pick(us, "No three free walls round two corners", asL, alongWall), nil, notes
 	case LayoutGalley:
-		return pick(galleys, "No two facing walls with a work aisle between them: "+straightInstead, straight), nil, notes
+		return pick(galleys, "No two facing walls with a work aisle between them", alongWall), nil, notes
 	case LayoutIsland:
-		base := pick(corners, "No free corner: "+straightInstead, straight)
+		base := cornered()
 		var withIsland [][]stretch
 		for _, set := range base {
 			if island := placeIsland(cat, a, set); island != nil {
 				withIsland = append(withIsland, append(slices.Clone(set), *island))
 			}
 		}
-		return pick(withIsland, "No floor for an island with aisles round it: laid out without one", base), base, notes
+		if len(withIsland) > 0 {
+			return withIsland, base, notes
+		}
+		if len(base) > 0 {
+			notes = append(notes, "No floor for an island with aisles round it: laid out without one")
+		}
+		return base, nil, notes
 	default:
-		return pick(corners, "No free corner: "+straightInstead, straight), nil, notes
+		return cornered(), nil, notes
 	}
 }
 
@@ -220,7 +253,6 @@ func placeIsland(cat *catalog.Catalog, a *Analysis, set []stretch) *stretch {
 	}
 	wall := a.Walls[main.wall]
 	front := k.Worktop.Depth + k.Rules.Aisle
-	back := IslandBack(cat)
 	dir := wall.Dir.Scale(-1) // the island's fronts face the main run
 	angle := math.Atan2(dir.Y, dir.X) * 180 / math.Pi
 	// The other runs keep a work aisle from the island on every side; the main run already does, in front.
@@ -236,15 +268,15 @@ func placeIsland(cat *catalog.Catalog, a *Analysis, set []stretch) *stretch {
 	for _, length := range k.Arrange.IslandLengths {
 		for shift := 0.0; shift <= (main.hi-main.lo)/2; shift += k.Arrange.Grid {
 			for _, centre := range []float64{middle - shift, middle + shift} {
-				island := geom.Rect{Origin: wall.At(centre-length/2, front), Dir: wall.Dir, Length: length, Depth: k.Worktop.Depth + back}
+				origin := wall.At(centre+length/2, front+k.Worktop.Depth)
+				run := Run{Wall: Island, Origin: &Point{X: origin.X, Y: origin.Y}, Angle: angle}
+				island := place(cat, runLine(a.Walls, run), -1, -1, Module{Kind: "doors", Width: length}, a.ceiling)
 				// Room to sit behind it and to pass at its ends.
-				clearance := geom.Rect{Origin: island.Origin.Sub(wall.Dir.Scale(k.Rules.Walkway)), Dir: wall.Dir,
-					Length: length + 2*k.Rules.Walkway, Depth: island.Depth + k.Rules.Seating}
-				if !a.Outline.ContainsRect(clearance, 0) || slices.ContainsFunc(others, func(r geom.Rect) bool { return geom.RectsOverlap(r, island) }) {
+				clearance := island.Line.Rect(-k.Rules.Walkway, length+k.Rules.Walkway, island.Back-k.Rules.Seating, island.Depth)
+				if !a.Outline.ContainsRect(clearance, 0) || a.inWayOf(island) != nil || slices.ContainsFunc(others, func(r geom.Rect) bool { return geom.RectsOverlap(r, island.Footprint()) }) {
 					continue
 				}
-				origin := wall.At(centre+length/2, front+k.Worktop.Depth)
-				return &stretch{wall: Island, hi: length, island: &Run{Wall: Island, Origin: &Point{X: origin.X, Y: origin.Y}, Angle: angle}}
+				return &stretch{wall: Island, hi: length, island: &run}
 			}
 		}
 	}
@@ -286,7 +318,12 @@ func candidates(set []stretch, spec *Spec, cat *catalog.Catalog) []candidate {
 // unit is a unit of a module as it comes: its first model, at the width that takes.
 func unit(cat *catalog.Catalog, id string) Module {
 	kind, _ := cat.Module(id)
-	return Module{Kind: id, Width: kind.UnitWidth}
+	return Module{Kind: id, Width: kind.Size("").Width}
+}
+
+// stand is a module put on a wall before it is in the plan.
+func (a *Analysis) stand(cat *catalog.Catalog, wall int, module Module) Placed {
+	return place(cat, wallLine(a.Walls[wall]), -1, -1, module, a.ceiling)
 }
 
 // tallModules are the fridge and the oven column the arrangement places, the fridge first: it stands at
@@ -409,14 +446,18 @@ func hang(cat *catalog.Catalog, a *Analysis, wall int, modules []Module) []Modul
 			upper = hood
 		}
 		wallKind, ok := cat.Module(upper)
-		if !ok || a.blockedFor(wall, catalog.RowWall, geom.Interval{Lo: module.At, Hi: module.At + module.Width}) != "" {
+		hung := Module{Kind: upper, Width: module.Width, At: module.At}
+		if !ok {
 			continue
 		}
-		width := module.Width
-		if !slices.ContainsFunc(wallKind.Widths, func(w float64) bool { return math.Abs(w-width) < 1e-6 }) {
+		stands := a.stand(cat, wall, hung)
+		if hangHood(cat, &stands, []Placed{a.stand(cat, wall, module)}); a.inWayOf(stands) != nil {
+			continue
+		}
+		if !slices.ContainsFunc(wallKind.Widths, func(w float64) bool { return math.Abs(w-hung.Width) < 1e-6 }) {
 			continue // no wall module of the base module's width
 		}
-		out = append(out, Module{Kind: upper, Width: width, At: module.At})
+		out = append(out, hung)
 	}
 	return out
 }
@@ -590,11 +631,11 @@ func placeTable(cat *catalog.Catalog, spec *Spec, walkway float64) (Item, bool) 
 	option, _ := cat.Appliance("dining", k.Arrange.Table)
 	a := Analyse(cat, spec)
 	var obstacles, footprints []geom.Rect
+	for _, keep := range a.Keepouts {
+		obstacles = append(obstacles, keep.Zone)
+	}
 	for _, placed := range a.Placed {
 		footprint := placed.Footprint()
-		if placed.Line.Wall == Island {
-			footprint = islandFootprint(cat, placed)
-		}
 		footprints = append(footprints, footprint)
 		walk := footprint
 		walk.Depth += walkway
@@ -605,16 +646,17 @@ func placeTable(cat *catalog.Catalog, spec *Spec, walkway float64) (Item, bool) 
 		low = geom.Vec2{X: math.Min(low.X, vertex.X), Y: math.Min(low.Y, vertex.Y)}
 		high = geom.Vec2{X: math.Max(high.X, vertex.X), Y: math.Max(high.Y, vertex.Y)}
 	}
-	chairs := k.Chair.Depth * (1 - k.Chair.Tuck)
+	chairs := 0.0 // how far they stand out round it
+	if option.Seats > 0 {
+		chairs = k.Chair.Depth * (1 - k.Chair.Tuck)
+	}
 	best, bestClear := Item{}, -1.0
 	step := k.Arrange.Grid
 	for x := low.X; x <= high.X; x += step {
 		for y := low.Y; y <= high.Y; y += step {
 			for _, angle := range []float64{0, 90} {
 				item := Item{Kind: ItemDining, Model: option.ID, X: x, Y: y, Angle: angle}
-				dir := geom.FromAngle(angle)
-				centre := geom.Vec2{X: x, Y: y}
-				table := geom.Rect{Origin: centre.Sub(dir.Scale(option.Width / 2)).Sub(dir.Left().Scale(option.Depth / 2)), Dir: dir, Length: option.Width, Depth: option.Depth}
+				table := itemRect(option, item)
 				zone := table.Grow(chairs)
 				if !a.Outline.ContainsRect(zone, 0) || slices.ContainsFunc(obstacles, func(r geom.Rect) bool { return geom.RectsOverlap(r, zone) }) {
 					continue
