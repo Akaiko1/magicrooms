@@ -68,11 +68,17 @@ func place(cat *catalog.Catalog, line Line, run, index int, module Module, ceili
 	if module.Height > 0 && kind.HeightBy == "" {
 		size.Height = module.Height
 	}
+	if module.Bottom > 0 && kind.Lowest > 0 {
+		size.Bottom = module.Bottom
+	}
 	p := Placed{Run: run, Index: index, Kind: kind, Module: module, S0: module.At, S1: module.At + module.Width,
 		Back: module.Gap, Gap: module.Gap, Depth: module.Gap + size.Depth, Z0: size.Bottom, Z1: size.Bottom + size.Height, Line: line, Name: kind.Name}
 	switch {
 	case kind.Chimney():
 		p.Z1 = ceiling
+	case kind.Shelf():
+		// The room over its board for what stands on it ends at the ceiling; the board does not.
+		p.Z1 = math.Max(math.Min(p.Z1, ceiling), cat.Kitchen.BoardTop(p.Z0))
 	case kind.Row == catalog.RowBase:
 		p.slab = Volume{cat.Kitchen.Worktop.WallGap, p.Depth, p.Z1 - cat.Kitchen.Worktop.Thickness, p.Z1}
 		if line.Wall == Island {
@@ -86,6 +92,15 @@ func place(cat *catalog.Catalog, line Line, run, index int, module Module, ceili
 // IslandBack is how far an island's worktop reaches behind its back line: the seating overhang.
 func IslandBack(cat *catalog.Catalog) float64 {
 	return cat.Kitchen.Worktop.IslandDepth - cat.Kitchen.Worktop.Depth
+}
+
+// Top is how high a unit is built: an open shelf's board, under the room kept over it for what stands on it
+// (Kitchen.BoardTop); anything else's top.
+func (p Placed) Top(cat *catalog.Catalog) float64 {
+	if p.Kind.Shelf() {
+		return cat.Kitchen.BoardTop(p.Z0)
+	}
+	return p.Z1
 }
 
 // Footprint is the floor the module takes, its worktop's overhang included.
@@ -110,7 +125,7 @@ type Volume struct{ Back, Front, Z0, Z1 float64 }
 func (p Placed) Slab() Volume { return p.slab }
 
 // volumes are what a module takes: its body, and a base unit's worktop; a boiler's pipes and flue go to the
-// wall behind it. An open shelf takes the room of a cabinet, for what stands on it.
+// wall behind it. An open shelf takes its board and the room over it, for what stands on it.
 func (p Placed) volumes() []Volume {
 	switch {
 	case p.Kind.Row == catalog.RowBase:
@@ -410,7 +425,8 @@ func (a *Analysis) Corner(cat *catalog.Catalog, p Placed) (blind, door geom.Inte
 // Keepout is a part of the room an opening keeps clear of the kitchen: over a zone of the floor, between two
 // heights. Before a door or an arch it is the floor one walks through it on, as deep as a leaf opening into
 // the room sweeps, else as a walkway or as the opening is wide. A radiator keeps its own room. A window keeps
-// its glass, a zone of no depth: in its way are the units of its own wall, however far they stand off it.
+// its glass from its sill up, a zone of no depth: in its way are the units of its own wall, however far they
+// stand off it, but for a base run (Analysis.lets); and its sill, proud of the wall, of what comes round the corner.
 type Keepout struct {
 	Zone geom.Rect `json:"zone"`
 	Wall int       `json:"wall"`
@@ -447,7 +463,7 @@ func keepouts(cat *catalog.Catalog, spec *Spec, walls []Wall) []Keepout {
 			keep.Zone, keep.From, keep.To = before(0, deep), 0, spec.Room.Height
 		case catalog.ClearLight:
 			// All the wall along it, however far a unit stands off; from round the corner, the glass and its sill.
-			keep.Zone, keep.From = before(0, 0), opening.Sill-cat.Kitchen.Rules.WindowSillOverWorktop
+			keep.Zone = before(0, 0)
 			out = append(out, keep)
 			keep.Zone = before(0, Proud)
 		case catalog.ClearBody:
@@ -476,9 +492,23 @@ func Radiator(cat *catalog.Catalog, wall Wall, opening Opening) geom.Rect {
 	return wallLine(wall).Rect(opening.Offset, opening.Offset+opening.Width, kind.Standoff, kind.Standoff+kind.Depth)
 }
 
+// lets says whether a keepout lets a module stand in it, and the clearance the module keeps round it if not: a
+// window lets a base run of its own wall stand before its glass, its worktop warned of instead (checkSills), and
+// asks no clearance round its glass and its sill but their own.
+func (a *Analysis) lets(k Keepout, p Placed) (bool, float64) {
+	if k.Clear != catalog.ClearLight {
+		return false, a.clearance
+	}
+	return k.Wall == p.Line.Wall && p.Kind.Row == catalog.RowBase, 0
+}
+
 // takes is the stretch of a wall a keepout takes from a module as high and as deep as this one, with the
-// clearance round it; false when the two are nowhere in each other's way.
+// clearance round it (lets); false when the two are nowhere in each other's way.
 func (a *Analysis) takes(k Keepout, p Placed) (geom.Interval, bool) {
+	lets, clearance := a.lets(k, p)
+	if lets {
+		return geom.Interval{}, false
+	}
 	low, high := math.Inf(1), math.Inf(-1)
 	for _, v := range p.volumes() {
 		if !geom.Shares(v.Z0, v.Z1, k.From, k.To) {
@@ -488,7 +518,7 @@ func (a *Analysis) takes(k Keepout, p Placed) (geom.Interval, bool) {
 		part := corners[:]
 		if k.Zone.Depth > 0 {
 			part = geom.Clip(part, p.Line.At(0, v.Back+1e-6), p.Line.Normal)
-			part = geom.Clip(part, p.Line.At(0, v.Front+a.clearance-1e-6), p.Line.Normal.Scale(-1))
+			part = geom.Clip(part, p.Line.At(0, v.Front+clearance-1e-6), p.Line.Normal.Scale(-1))
 		} else if k.Wall != p.Line.Wall {
 			continue
 		}
@@ -498,7 +528,7 @@ func (a *Analysis) takes(k Keepout, p Placed) (geom.Interval, bool) {
 		}
 	}
 	start := p.Line.Origin.Dot(p.Line.Dir)
-	return geom.Interval{Lo: low - start - a.clearance, Hi: high - start + a.clearance}, low <= high
+	return geom.Interval{Lo: low - start - clearance, Hi: high - start + clearance}, low <= high
 }
 
 // Free is what of its wall a module as high and as deep as this one may use, in order.

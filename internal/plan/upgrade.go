@@ -34,6 +34,16 @@ func Read(cat *catalog.Catalog, data []byte) (*Spec, error) {
 	return spec, spec.Check(cat)
 }
 
+// FileSuffix ends the name of a plan file: the export's and the page's Save as name theirs so.
+const FileSuffix = ".kitchen.json"
+
+// Write writes the text of a plan file, as Read reads it back: the one writer of plan files.
+func Write(w io.Writer, spec *Spec) error {
+	encoder := json.NewEncoder(w)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(spec)
+}
+
 // Decode reads one JSON value and refuses what the value has no place for and what comes after it: what a plan says is
 // not lost unsaid.
 func Decode(from io.Reader, into any) error {

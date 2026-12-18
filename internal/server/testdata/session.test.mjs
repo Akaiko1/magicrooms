@@ -139,10 +139,10 @@ test("an arranged kitchen laid out anew: the same units where it comes out as it
   await session.run({ plan: () => ({ path: "/api/new", body: { shape: "rectangle" } }) });
   const { width } = session.spec.room.sizes;
   const steps = session.history.length;
-  const { unit: { front }, s0 } = session.layout.units[0];
+  const { unit: { front }, line, s1 } = session.layout.units[0];
   assert.ok(front > 0 && session.spec.runs[0].modules[0].depth === undefined);
   for (const same of [{ gap: 0 }, { depth: front }]) assert.equal(await edits.unit(unit(0, 0), (module) => ({ ...module, ...same })), null);
-  assert.equal(await edits.unitAt(unit(0, 0), s0 + 1e-9), null);
+  assert.equal(await edits.unitAt(unit(0, 0), line.length - s1 + 1e-9), null); // its left side, from the left corner
   assert.deepEqual([session.spec.edited, session.history.length], [false, steps], "what says the same is no change by hand");
   for (const [change, now] of [[(spec) => { spec.room.height += 0.05; }, unit(0, 0)], [(spec) => { spec.room.sizes.width = width + 0.8; }, null]]) {
     assert.equal(await edits.room(change), null);
@@ -162,7 +162,7 @@ test("a new window is no higher than a low ceiling leaves it, the openings there
 });
 
 test("what is refused, and a server that does not answer, leave the plan as it was", async () => {
-  const { session, log } = await open([{ wall: 0, modules: [m("drawers", 0.6, 0), m("doors", 0.6, 0.6)] }]), was = session.result;
+  const { session, log, edits } = await open([{ wall: 0, modules: [m("drawers", 0.6, 0), m("doors", 0.6, 0.6)] }]), was = session.result;
   const onto = (strict) => session.run({ refs: [unit(0, 1)], strict, change: (spec) => { spec.runs[0].modules[1].at = 0.3; } });
   assert.match(await onto(true), /into drawers/);
   assert.match(await session.run({ change: (spec) => { spec.room.sizes.width = 99; } }), /room\.sizes\.width/);
@@ -180,4 +180,18 @@ test("what is refused, and a server that does not answer, leave the plan as it w
   // Nor is another of the same name the same one.
   await session.run({ change: ({ runs: [{ modules }] }) => { modules.find((x) => x.kind === "pantry").kind = "drawers"; } });
   assert.match(await doors(1.3), /into/);
+  // A place before a radiator, asked for by its number, says how far off the wall the unit stands clear of it; so set,
+  // it goes there. The number is from the corner the plan measures from: from the right, where the wall starts, the
+  // unit's right side; from the left, as a plan says by saying nothing, its left side.
+  await session.run({ change: (spec) => { spec.room.openings = [{ kind: "radiator", wall: 0, offset: 2.4, width: 0.6, height: 0.5, sill: 0.12 }]; } });
+  assert.equal(await edits.measureFrom("right"), null);
+  assert.equal(session.spec.measure_from, "right");
+  assert.match(await edits.unitAt(unit(0, 0), 2.4), /radiator is in its way there: 140 mm off the wall/);
+  assert.equal(await edits.unit(unit(0, 0), (module) => ({ ...module, gap: 0.14 })), null);
+  assert.equal(await edits.measureFrom("left"), null);
+  assert.ok(!("measure_from" in session.spec));
+  const length = session.layout.walls[0].length, { width } = session.spec.runs[0].modules[0];
+  assert.match(await edits.unitAt(unit(0, 0), -0.2), /nearest place with room for it is 0 mm from the left/);
+  assert.equal(await edits.unitAt(unit(0, 0), length - 2.4 - width), null);
+  assert.ok(Math.abs(session.spec.runs[0].modules[0].at - 2.4) < 1e-9, `at ${session.spec.runs[0].modules[0].at}`);
 });

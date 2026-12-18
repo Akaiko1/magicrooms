@@ -32,6 +32,7 @@ wall_cabinet:
   depth: 0.32
   above_worktop: 0.55       # from the worktop to the cabinets' bottom; the backsplash fills it
   shelf: 0.025              # an open shelf's board
+  shelf_at: 0.45            # an open shelf's board as it comes: this share of the cabinets' height over their bottom
 
 # Tall units reach the top of the wall cabinets.
 tall:
@@ -135,7 +136,17 @@ rules:
   sink_to_riser: 3.0           # the sink within this of the water riser, for the drain's slope
   door_clearance: 0.10         # nothing of the kitchen this close to a door's opening
   seating: 0.80                # NKBA: from a table's edge to a wall or a counter behind the chairs (32")
-  window_sill_over_worktop: 0.05  # a base run passes under a window whose sill is this much above the worktop
+  window_sill_over_worktop: 0  # a worktop under a window's sill closer to it than this is warned of; 0: only one that runs into the window
   # A gas boiler. These are planning distances: the boiler's manual and the local gas rules decide.
   boiler_to_hob: 0.10          # sideways from a hob or a cooker (SP 402.1325800.2018 gives 10 cm from a gas cooker)
   boiler_front: 0.70           # free in front of it to service it (Viessmann's sheets ask for about this)
+
+# The project's documents, the PDF files of an export: the plan and the walls' elevations to print at scale, and the
+# specification. In mm of paper, not metres.
+documents:
+  drawing_sheet: [420, 297]    # a drawing's sheet, wide by high: A3 lying down
+  list_sheet: [210, 297]       # the specification's: A4 standing
+  margin: 10                   # from a sheet's edge to its frame
+  title_block: 22              # the title block along the frame's foot: the project, the sheet, its scale
+  scales: [10, 20, 25, 40, 50, 75, 100]   # a drawing is drawn at the largest of these, 1:n, it fits its sheet at
+                                          # (the series of GOST 2.302); all the walls' elevations at one

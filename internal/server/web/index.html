@@ -24,6 +24,7 @@
     <button class="secondary" id="newPlan" title="Start a new plan: Undo brings this one back">New</button>
     <button class="secondary" id="openPlan" title="Open a plan file (.kitchen.json)">Open</button>
     <input type="file" id="openFile" accept=".json,application/json" hidden>
+    <button class="secondary" id="saveAs" title="Save the plan file under a name you choose (⇧⌘S)">Save as…</button>
     <button class="primary" id="exportButton">Export</button>
   </div>
   <div class="progress" id="progress" hidden></div>
@@ -120,11 +121,17 @@
           <button data-level="wall" aria-pressed="false" title="The units on the wall above the worktop: wall cabinets, shelves, hoods">Wall units</button>
         </div>
         <label class="check" title="The sink–hob–fridge triangle and its legs"><input type="checkbox" id="showTriangle" checked> Work triangle</label>
+        <label class="check" title="Outside each wall, how far every edge along it is from the corner sizes are measured from"><input type="checkbox" id="showRunning"> Corner sizes</label>
+        <span class="sep"></span>
+        <span data-corners></span>
       </div>
     </div>
 
     <div class="view" id="viewElevations" role="tabpanel" aria-labelledby="tabElevations" hidden inert>
       <div class="elevations" id="elevations"></div>
+      <div class="toolbar">
+        <span data-corners></span>
+      </div>
     </div>
 
     <aside class="inspector" id="inspector" hidden aria-label="Selected"></aside>
@@ -139,6 +146,10 @@
   <form method="dialog" id="exportForm">
     <h2 id="exportTitle">Export the plan</h2>
     <p class="hint">Into the planner's output folder, as <b id="exportName"></b>.</p>
+    <fieldset>
+      <legend>Project</legend>
+      <label class="option"><input type="checkbox" name="format" value="pdf" checked><span><b>Project documents</b> .pdf · the plan and each wall's elevation at a scale, and the specification of units, openings, furniture and finishes</span></label>
+    </fieldset>
     <fieldset>
       <legend>Vector</legend>
       <label class="option"><input type="checkbox" name="format" value="glb" checked><span><b>3D model</b> .glb · glTF 2.0 with textures, a node per part, its class in the node's extras</span></label>
@@ -155,6 +166,19 @@
     <div class="dialog-actions">
       <button value="cancel" class="secondary" formnovalidate>Close</button>
       <button id="saveButton" class="primary" value="default">Save files</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="saveAsDialog" aria-labelledby="saveAsTitle">
+  <form method="dialog" id="saveAsForm">
+    <h2 id="saveAsTitle">Save the plan as</h2>
+    <p class="hint">This browser saves it where it puts its downloads. The plan takes the name.</p>
+    <label class="field file-field"><span>Name</span><span class="file-name"><input name="name" required spellcheck="false" autocomplete="off"><span class="suffix" id="saveAsSuffix"></span></span></label>
+    <p class="field-note" id="saveAsNote" role="alert" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" class="secondary" id="saveAsCancel">Cancel</button>
+      <button class="primary" value="default">Save</button>
     </div>
   </form>
 </dialog>

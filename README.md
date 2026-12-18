@@ -24,6 +24,7 @@ Kitchens work today. Bathrooms, living rooms and bedrooms come next.
 | PLY | Polygon File Format: here the point cloud, with normals, colours and a class per point |
 | XYZ | the point cloud as text, one point per line |
 | SVG | Scalable Vector Graphics: the plan and the wall drawings |
+| PDF | Portable Document Format: the project's documents to print |
 | CC0 | Creative Commons Zero, a public-domain dedication (the textures) |
 | MIT | the MIT Licence (three.js) |
 | SIL OFL | the Open Font Licence of SIL International (the IBM Plex fonts) |
@@ -69,8 +70,10 @@ The builds aren't signed by Apple or Microsoft, so the first start needs one ext
    colour, or recolour the texture you picked. Hovering over a sample tries it on.
 6. **Views.** 3D as solid shapes or, to look at, as a point cloud, with cel shading if you like. Cutaway hides the
    walls between you and the room. Lock keeps everything where it is while you turn the room and look
-   around. Plan is a dimensioned drawing, Elevations draws each wall.
-7. **Export.** Saves the plan file, a GLB model, the drawings as SVG and the point cloud as PLY or
+   around. Plan is a dimensioned drawing, Elevations draws each wall. Every size along a wall is measured
+   from its left or its right corner, as you choose above the drawings.
+7. **Export.** Saves the project's documents as PDF (the plan and each wall at a scale, and the
+   specification), the plan file, a GLB model, the drawings as SVG and the point cloud as PLY or
    XYZ, every point labelled with what it belongs to. The plan you are working on also stays in the
    browser: it is there when you come back, and New starts another.
 

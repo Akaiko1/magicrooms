@@ -61,6 +61,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/model", s.model)
 	mux.HandleFunc("POST /api/cloud", s.cloud)
 	mux.HandleFunc("POST /api/save", s.save)
+	mux.HandleFunc("POST /api/file", s.file)
 	return s.logged(mux)
 }
 
@@ -112,15 +113,16 @@ func (s *Server) catalog(w http.ResponseWriter, _ *http.Request) {
 	}
 	type table struct {
 		Shape string `json:"shape"`
+		Name  string `json:"name"`  // what a table of the shape is called
 		Model string `json:"model"` // the one a new table of the shape is
 	}
 	tables := make([]table, 0, len(catalog.TableShapes))
 	for _, shape := range catalog.TableShapes {
-		tables = append(tables, table{shape, s.cat.Table(shape).ID})
+		tables = append(tables, table{shape, catalog.TableNames[shape], s.cat.Table(shape).ID})
 	}
 	s.reply(w, map[string]any{"catalog": s.cat, "name": plan.DefaultName, "layouts": plan.Layouts, "openings": catalog.OpeningKeys, "tables": tables, "doors": export.DoorWays(), "seats": seats,
 		"inside": map[string]float64{"unit": plan.InsideUnit, "furniture": plan.InsideFurniture}, "ellipse": geom.EllipseCorners, "overhang": plan.IslandBack(s.cat),
-		"cooktop": map[string]float64{"forward": plan.BehindTap, "edge": plan.HobEdge, "aside": plan.Aside}, "proud": plan.Proud})
+		"cooktop": map[string]float64{"forward": plan.BehindTap, "edge": plan.HobEdge, "aside": plan.Aside}, "proud": plan.Proud, "file": plan.FileSuffix})
 }
 
 // tinted is a texture of the catalog, by its id, recoloured to a colour (rrggbb): the image the 3D view
@@ -163,7 +165,7 @@ func (s *Server) result(spec *plan.Spec, notes []string) result {
 	spec.Lists()
 	a := plan.Analyse(s.cat, spec)
 	sc := scene.Build(s.cat, spec, a)
-	out := result{Spec: spec, Notes: notes, Analysis: a, Plan: export.Plan(s.cat, spec, a), PlanTop: export.PlanTop(s.cat, a), Openings: plan.DefaultOpenings(s.cat, spec.Room.Height)}
+	out := result{Spec: spec, Notes: notes, Analysis: a, Plan: export.Plan(s.cat, spec, a, true), PlanTop: export.PlanTop(s.cat, a), Openings: plan.DefaultOpenings(s.cat, spec.Room.Height)}
 	if out.Notes == nil {
 		out.Notes = []string{}
 	}
@@ -361,14 +363,27 @@ func (s *Server) save(w http.ResponseWriter, r *http.Request) {
 	s.reply(w, map[string]any{"files": out, "folder": folder})
 }
 
-// Formats a save writes.
-var Formats = []string{"json", "glb", "svg", "ply", "xyz"}
+// file answers with the text of a plan's file, written nowhere: the page saves it where the person chooses.
+func (s *Server) file(w http.ResponseWriter, r *http.Request) {
+	var spec *plan.Spec
+	if err := s.readSpec(r, &spec, func() *plan.Spec { return spec }); err != nil {
+		s.fail(w, http.StatusBadRequest, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := plan.Write(w, spec); err != nil {
+		s.log.Error("plan file", "err", err)
+	}
+}
 
-// Save writes a plan's files into out/<name>/: the plan itself (json), the 3D model (glb), the drawings
-// (svg), the point cloud (ply, xyz). It returns the files written.
+// Formats a save writes.
+var Formats = []string{"json", "pdf", "glb", "svg", "ply", "xyz"}
+
+// Save writes a plan's files into out/<name>/: the plan itself (json), the project's documents to print (pdf), the 3D
+// model (glb), the drawings (svg), the point cloud (ply, xyz). It returns the files written.
 func Save(cat *catalog.Catalog, spec *plan.Spec, out string, formats []string, spacing float64) ([]string, error) {
 	if len(formats) == 0 {
-		return nil, errors.New("no format to save: json, glb, svg, ply or xyz")
+		return nil, errors.New("no format to save: " + strings.Join(Formats, ", "))
 	}
 	for _, format := range formats {
 		if !slices.Contains(Formats, format) {
@@ -417,15 +432,21 @@ func Save(cat *catalog.Catalog, spec *plan.Spec, out string, formats []string, s
 		var err error
 		switch format {
 		case "json":
-			err = write(spec.Name+".kitchen.json", func(w io.Writer) error {
-				encoder := json.NewEncoder(w)
-				encoder.SetIndent("", "  ")
-				return encoder.Encode(spec)
-			})
+			err = write(spec.Name+plan.FileSuffix, func(w io.Writer) error { return plan.Write(w, spec) })
+		case "pdf":
+			var documents []export.Document
+			if documents, err = export.Documents(cat, spec, a, sc, time.Now()); err != nil {
+				break
+			}
+			for _, document := range documents {
+				if err = write(spec.Name+document.Suffix, document.Doc.Write); err != nil {
+					break
+				}
+			}
 		case "glb":
 			err = write(spec.Name+".glb", func(w io.Writer) error { return export.GLB(cat, sc, w) })
 		case "svg":
-			err = write(spec.Name+"_plan.svg", func(w io.Writer) error { _, e := io.WriteString(w, export.Plan(cat, spec, a)); return e })
+			err = write(spec.Name+"_plan.svg", func(w io.Writer) error { _, e := io.WriteString(w, export.Plan(cat, spec, a, false)); return e })
 			for i := range a.Walls {
 				if err != nil {
 					break

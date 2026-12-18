@@ -240,7 +240,7 @@ func (a *Analysis) checkFurniture(cat *catalog.Catalog, spec *Spec) {
 			what = "on the units"
 		default:
 			if keep := a.blocks(own); keep != nil {
-				what = "in the way of " + theOpening(cat, spec, keep.Opening)
+				what = "in the way of " + a.theOpening(cat, spec, keep.Opening)
 			}
 		}
 		for j, other := range pieces[:i] {

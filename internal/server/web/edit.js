@@ -170,7 +170,9 @@ export class Layout {
   unit(module, free = false) {
     const kind = this.kind(module.kind), comes = this.comes(module), { worktop } = this.catalog.kitchen;
     const gap = module.gap || 0, front = gap + (module.depth || comes.depth);
-    const z0 = comes.bottom, z1 = kind.chimney ? this.spec.room.height : z0 + (!kind.height_by && module.height || comes.height);
+    const z0 = kind.lowest && module.bottom || comes.bottom, top = z0 + (!kind.height_by && module.height || comes.height), ceiling = this.spec.room.height;
+    // plan.place: a chimney hood goes up to the ceiling; the room over a shelf's board for what stands on it ends there.
+    const z1 = kind.chimney ? ceiling : kind.shelf ? Math.max(Math.min(top, ceiling), this.boardTop(z0)) : top;
     const { below = 0, above = 0, floor } = kind, unit = { module, kind, width: module.width, back: gap, gap, front, z0, z1, floor };
     unit.volumes = [{ back: below + above ? 0 : gap, front, z0: z0 - below, z1: z1 + above }];
     if (kind.row === "base") {
@@ -251,11 +253,17 @@ export class Layout {
   options(kind) { return optionsOf(this.catalog, kind); }
   option(kind, id) { return optionOf(this.catalog, kind, id); }
 
+  // boardTop is the top of a shelf's board hung from a height (catalog.Kitchen.BoardTop): what its distance from the
+  // ceiling is measured to.
+  boardTop(bottom) { return bottom + this.catalog.kitchen.wall_cabinet.shelf; }
+
   // limits are the sizes a module may be given, [least, most] each, on a wall or standing free: null for the
-  // height when something else sets it, and for the distance to a wall when there is none.
+  // height when something else sets it, and for the distance to a wall when there is none; how high it may hang
+  // (bottom) for one that may hang at a height of its own, up to its board's top at the ceiling, else null.
   limits(module, free = false) {
     const kind = this.kind(module.kind), of = this.sizes[kind.row], filler = this.catalog.kitchen.filler;
-    return { width: kind.filler ? [filler.min, filler.max] : of.width, depth: of.depth, height: kind.height_by ? null : of.height, gap: free ? null : [0, this.sizes.wall_gap] };
+    return { width: kind.filler ? [filler.min, filler.max] : of.width, depth: of.depth, height: kind.height_by ? null : of.height, gap: free ? null : [0, this.sizes.wall_gap],
+      bottom: kind.lowest ? [kind.lowest, this.spec.room.height - this.boardTop(0)] : null };
   }
 
   // widths are the quick picks of a module's width: those its kind comes in that have room for its model,
@@ -278,7 +286,8 @@ export class Layout {
   // ofKind is a module turned into another kind of its row: as wide as it is where that kind comes so, else
   // as the nearest it comes in, with its model where the kind takes it.
   ofKind(module, id) {
-    const kind = this.kind(id), next = { kind: id, at: module.at, width: module.width, ...(module.gap ? { gap: module.gap } : {}) };
+    const kind = this.kind(id), next = { kind: id, at: module.at, width: module.width, ...(module.gap ? { gap: module.gap } : {}),
+      ...(kind.lowest && module.bottom >= kind.lowest - EPS ? { bottom: module.bottom } : {}) };
     if (kind.models?.includes(module.model)) next.model = module.model;
     return { ...next, width: kind.own ? this.comes(next).width : this.widthAt(next, module.width) };
   }
@@ -387,28 +396,51 @@ export class Layout {
     return out;
   }
 
-  // takes is the stretch of a wall a keepout takes from a unit, with the clearance round it (guarded, cleared), null
-  // when the two are nowhere in each other's way. A window's glass has no depth: in its way are the units of its own wall.
+  // lets says whether what an opening keeps clear lets a unit of a line stand in it, and the clearance the unit keeps
+  // round it if not (plan.Analysis.lets): a window lets a base run of its own wall stand before its glass, its worktop
+  // warned of instead, and asks no clearance round its glass and its sill but their own; the rest rules.door_clearance.
+  lets(keep, line, unit) {
+    if (keep.clear !== "light") return { lets: false, clearance: this.catalog.kitchen.rules.door_clearance };
+    return { lets: keep.wall === line.wall && unit.kind.row === "base", clearance: 0 };
+  }
+
+  // takes is the stretch of a wall a keepout takes from a unit, with the clearance round it (lets: guarded, cleared),
+  // null when the two are nowhere in each other's way. A window's glass has no depth: in its way are the units of its
+  // own wall.
   takes(keep, line, unit) {
-    if (keep.flat && keep.wall !== line.wall) return null;
-    const stretch = this.reach(line, this.guarded(unit, keep.flat), keep.body);
-    return stretch && this.cleared(stretch);
+    const { lets, clearance } = this.lets(keep, line, unit);
+    if (lets || keep.flat && keep.wall !== line.wall) return null;
+    const stretch = this.reach(line, this.guarded(unit, clearance, keep.flat), keep.body);
+    return stretch && this.cleared(stretch, clearance);
   }
 
   // guarded is a unit at a wall as far round it as what an opening keeps clear stays off it (plan.takes): each volume
-  // to the clearance before its front (rules.door_clearance, which cleared keeps at its sides), or, from a window's
-  // glass (flat), however far it stands off its wall. guardOf is that room of a unit where it stands, as bodies.
-  guarded(unit, flat = false) {
-    const clearance = this.catalog.kitchen.rules.door_clearance;
+  // to a clearance before its front (which cleared keeps at its sides), or, from a window's glass (flat), however far
+  // it stands off its wall. guardOf is that room of a unit where it stands, as bodies.
+  guarded(unit, clearance, flat = false) {
     return { ...unit, volumes: unit.volumes.map((v) => (flat ? { ...v, back: -Infinity, front: Infinity } : { ...v, front: v.front + clearance })) };
   }
-  guardOf({ line, s0, s1, unit }) {
-    const { lo, hi } = this.cleared({ lo: s0, hi: s1 });
-    return this.guarded(unit).volumes.map(({ back, front, z0, z1 }) => ({ outline: footprint(line, lo, hi - lo, back, front), z0, z1 }));
+  guardOf({ line, s0, s1, unit }, clearance) {
+    const { lo, hi } = this.cleared({ lo: s0, hi: s1 }, clearance);
+    return this.guarded(unit, clearance).volumes.map(({ back, front, z0, z1 }) => ({ outline: footprint(line, lo, hi - lo, back, front), z0, z1 }));
   }
 
-  // cleared is a stretch of a wall with the clearance units keep from an opening at either side (rules.door_clearance).
-  cleared({ lo, hi }) { const clearance = this.catalog.kitchen.rules.door_clearance; return { lo: lo - clearance, hi: hi + clearance }; }
+  // cleared is a stretch of a wall with a clearance at either side.
+  cleared({ lo, hi }, clearance) { return { lo: lo - clearance, hi: hi + clearance }; }
+
+  // clearOff is how far off its wall a unit on the floor stands clear of a radiator in its way at a place on the wall
+  // (plan.Analysis.clearOff), 0 when none is or no distance it may stand off clears it.
+  clearOff(line, module, x) {
+    const unit = this.unitOn(module, false), inWay = (u) => (keep) => this.inWay(keep, line, u, x, x + u.width);
+    if (line.wall < 0 || !unit.floor) return 0;
+    const keep = this.keepouts.find((k) => k.clear === "body" && k.wall === line.wall && inWay(unit)(k));
+    if (!keep) return 0;
+    const gap = local(line, keep.zone.Origin).t + keep.zone.Depth;
+    return gap <= this.sizes.wall_gap + EPS && !this.keepouts.some(inWay(this.unitOn({ ...module, gap }, false))) ? gap : 0;
+  }
+
+  // inWay says whether a unit at a wall from s0 to s1 is in the way of what an opening keeps clear (plan.inWayOf).
+  inWay(keep, line, unit, s0, s1) { const cut = this.takes(keep, line, unit); return !!cut && shares(s0, s1, cut.lo, cut.hi); }
 
   // keepout is one of what an opening keeps clear (plan.Keepout) as placing reads it: with its name, whether it is
   // flat (a window's glass, of no depth) and the room it takes.
@@ -416,14 +448,13 @@ export class Layout {
 
   // keepoutsOf are what an opening keeps clear where it is (plan.keepouts): a door's or an arch's the floor one walks
   // through it on, from the floor to the ceiling, as deep as a leaf opening into the room sweeps, else as a walkway or as
-  // it is wide; a window's its glass and its sill, proud of the wall, from a little under the sill (span; rules.
-  // window_sill_over_worktop: a worktop passes under it); a radiator's its own room.
+  // it is wide; a window's its glass and its sill, proud of the wall, from the sill up (span); a radiator's its own room.
   keepoutsOf(opening) {
     const { kind, wall, offset, width } = opening, { clear } = this.catalog.openings[kind], { rules } = this.catalog.kitchen;
     const line = this.walls[wall], span = this.span(opening);
     const keep = ([t0, t1], { z0, z1 }) => this.keepout({ zone: { Origin: at(line, offset, t0), Dir: line.dir, Length: width, Depth: t1 - t0 }, wall, from: z0, to: z1, clear });
     if (clear === "passage") return [keep([0, swingsIn(opening) ? width : Math.min(width, rules.walkway)], { z0: 0, z1: this.spec.room.height })];
-    if (clear === "light") { const light = { ...span, z0: span.z0 - rules.window_sill_over_worktop }; return [keep([0, 0], light), keep([0, this.proud], light)]; }
+    if (clear === "light") return [keep([0, 0], span), keep([0, this.proud], span)];
     return clear === "body" ? [keep(this.depthOf(opening), span)] : [];
   }
 
@@ -443,10 +474,10 @@ export class Layout {
   // window's glass, which meets no unit of another wall); where the keepout would reach into the room round a unit of
   // another wall (guardOf), or into the bodies of one standing free or of furniture. null where nowhere.
   keptOff(line, keep, o) {
-    const wall = o.line?.wall >= 0;
-    if (wall && (keep.flat || o.line.wall === line.wall)) return this.takes(keep, o.line, o.unit) && this.cleared({ lo: o.s0, hi: o.s1 });
+    const wall = o.line?.wall >= 0, clearance = wall && this.lets(keep, o.line, o.unit).clearance;
+    if (wall && (keep.flat || o.line.wall === line.wall)) return this.takes(keep, o.line, o.unit) && this.cleared({ lo: o.s0, hi: o.s1 }, clearance);
     const t0 = local(line, keep.zone.Origin).t, opening = { volumes: [{ back: t0, front: t0 + keep.zone.Depth, z0: keep.from, z1: keep.to }] };
-    const stretches = (wall ? this.guardOf(o) : o.bodies).map((body) => this.reach(line, opening, body)).filter(Boolean);
+    const stretches = (wall ? this.guardOf(o, clearance) : o.bodies).map((body) => this.reach(line, opening, body)).filter(Boolean);
     return stretches.length ? { lo: Math.min(...stretches.map((s) => s.lo)), hi: Math.max(...stretches.map((s) => s.hi)) } : null;
   }
 
@@ -493,11 +524,7 @@ export class Layout {
   // meets are the names of what a unit as standing has it runs into: what the openings keep clear, the furniture,
   // and of the units given.
   meets({ line, unit, s0, s1, bodies }, units) {
-    const kept = (keep) => {
-      if (line.wall < 0) return collide(bodies, [keep.body]);
-      const cut = this.takes(keep, line, unit);
-      return cut && shares(s0, s1, cut.lo, cut.hi);
-    };
+    const kept = (keep) => (line.wall < 0 ? collide(bodies, [keep.body]) : this.inWay(keep, line, unit, s0, s1));
     return [...this.keepouts.filter(kept), ...[...this.pieces, ...units].filter((o) => collide(bodies, o.bodies))].map((o) => o.id);
   }
 
@@ -579,6 +606,20 @@ export class Layout {
   // startLimits are the starts a thing so wide may have along a line: within its bounds, a unit standing there (own)
   // as far out as it stands now.
   startLimits(line, width, own = null) { return starts(this.bounds(line, own), width); }
+
+  // corner is the corner of each wall the plan measures along it from, as seen from the room (plan.Spec.Corner): the
+  // left one, unless the plan says the right, where a wall starts.
+  get corner() { return this.spec.measure_from === "right" ? "right" : "left"; }
+
+  // near is how far the nearer end of a stretch from lo to hi along a line is from that corner (plan.Spec.Near); along
+  // an island's line, which has no corners, its start.
+  near(line, lo, hi) { return line.wall >= 0 && this.corner === "left" ? line.length - hi : lo; }
+
+  // startAt is near's inverse: the start of a stretch so wide whose nearer end is a distance from that corner.
+  startAt(line, distance, width) { return line.wall >= 0 && this.corner === "left" ? line.length - distance - width : distance; }
+
+  // nearLimits are the distances from that corner a stretch so wide may be at, of the starts it may have [least, most].
+  nearLimits(line, [lo, hi], width) { return [this.near(line, lo, lo + width), this.near(line, hi, hi + width)].sort((a, b) => a - b); }
 
   // slideOpening is where an opening goes along its wall for a wanted start x: lined up with the wall's ends
   // and the other openings' edges within the magnet, else on the grid, never past the wall's ends; with the

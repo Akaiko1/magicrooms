@@ -1,10 +1,10 @@
 // The planner's page: what it asks the server, what is selected, the views and their tabs, the top bar, the keys.
 // The plan and its changes are session.js and edits.js; what is done with the pointer, hands.js; the panel, the
 // inspector, the finish board and the export have a module each.
-import { $, el, group, mm } from "./dom.js";
+import { $, download, el, group, mm, seg } from "./dom.js";
 import { at, keyOf, refOf } from "./edit.js";
 import { Edits } from "./edits.js";
-import { Exporter } from "./export.js";
+import { Exporter, PlanFile } from "./export.js";
 import { Finishes } from "./finishes.js";
 import { Hands } from "./hands.js";
 import { Inspector } from "./inspector.js";
@@ -18,15 +18,16 @@ import { Viewer } from "./viewer.js";
 function remembered(key) { try { return localStorage.getItem(key); } catch { return null; } }
 function remember(key, value) { try { localStorage.setItem(key, value); return true; } catch { return false; } }
 
-// post asks the server, a text as it is: a Refusal is what it will not take, another error that it does not answer.
-async function post(path, body, binary = false) {
+// post asks the server, a text as it is, and reads its answer as JSON, an arrayBuffer or text: a Refusal is what it will
+// not take, another error that it does not answer.
+async function post(path, body, as = "json") {
   const response = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
   if (!response.ok) {
     let message = await response.text();
     try { message = JSON.parse(message).error; } catch { /* plain text */ }
     throw response.status === 400 ? new Refusal(message) : new Error(message || response.statusText);
   }
-  return binary ? response.arrayBuffer() : response.json();
+  return response[as]();
 }
 
 // spacingOptions are the distances between the points of a cloud to choose from.
@@ -69,6 +70,7 @@ function accepted({ moved, picked, change, anew, replaced }) {
   }
   showStats();
   showChecks();
+  showCorner();
   app.elevationsStale = true;
   if (app.tab === "elevations") showElevations();
   $("undo").disabled = !session.history.length;
@@ -155,13 +157,7 @@ async function restore() {
   const none = await app.session.run({ plan: fresh, unkept: !!kept });
   if (none && none !== NO_ANSWER) unstarted(`A new plan cannot be made: ${none}`);
   if (none || !kept) return;
-  warn(`The plan made here last time cannot be opened: ${why}`, { label: "Save it as a file", act: () => download("last.kitchen.json", kept) });
-}
-
-function download(name, text) {
-  const href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
-  el("a", { href, download: name }).click();
-  setTimeout(() => URL.revokeObjectURL(href), 1000);
+  warn(`The plan made here last time cannot be opened: ${why}`, { label: "Save it as a file", act: () => download(`last${app.served.file}`, kept) });
 }
 
 // ---- What is selected --------------------------------------------------------------------------------------------
@@ -254,6 +250,21 @@ function showTriangle(on) {
   app.plan.showTriangle(on);
 }
 
+// CORNERS are the corners of a wall sizes along it may be measured from, as seen from the room (Edits.measureFrom).
+const CORNERS = ["left", "right"].map((value) => ({ value, name: value[0].toUpperCase() + value.slice(1), title: `Sizes along each wall from its ${value} corner, as seen from the room` }));
+
+// cornerSwitch is the choice of the corner sizes are measured from, one in each view with sizes along the walls: put in
+// the place of each [data-corners], all showing the plan's (showCorner).
+function cornerSwitch() {
+  app.corners = [...document.querySelectorAll("[data-corners]")].map((slot) => {
+    const node = seg({ label: "Measured from", options: CORNERS, pick: (corner) => tell(app.edits.measureFrom(corner)) });
+    slot.replaceWith(el("span", { className: "tool" }, node.label, node));
+    return node;
+  });
+}
+
+function showCorner() { for (const node of app.corners) node.show(app.session.layout.corner); }
+
 // ---- The views --------------------------------------------------------------------------------------------------
 
 const HINTS = {
@@ -334,7 +345,7 @@ async function load3D() {
   const own = loading = { of: result, want }, current = () => loading === own && app.session.result === result;
   busy(true);
   try {
-    const got = await (points ? post("/api/cloud", { spec: result.spec, spacing }, true) : post("/api/model", result.spec));
+    const got = await (points ? post("/api/cloud", { spec: result.spec, spacing }, "arrayBuffer") : post("/api/model", result.spec));
     if (!current()) return;
     if (points) app.cloud = { of: result, spacing, count: viewer.setCloud(got, spacing) };
     else {
@@ -400,7 +411,10 @@ function keyed(e, ref) {
 function onKey(e) {
   const typing = e.target.closest("input, select, textarea"), { session, selection, finishes } = app;
   if (document.querySelector("dialog[open]")) return;
-  if ((e.metaKey || e.ctrlKey) && e.code === "KeyZ" && !typing) {
+  if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.code === "KeyS") {
+    e.preventDefault();
+    app.planFile.saveAs();
+  } else if ((e.metaKey || e.ctrlKey) && e.code === "KeyZ" && !typing) {
     e.preventDefault();
     tell(e.shiftKey ? session.redo() : session.undo());
   } else if (e.key === "Escape") {
@@ -433,6 +447,7 @@ function wire() {
   each("#planFit", () => app.plan.fit());
   each("#bannerClose", () => warn(""));
   each("#openPlan", () => $("openFile").click());
+  each("#saveAs", () => app.planFile.saveAs());
   each("#newPlan", () => tell(app.session.run({ plan: fresh, done: "A new plan" })));
   each("#checksButton", () => { app.checksOpen = !app.checksOpen; showChecks(); });
   $("cel").addEventListener("change", () => setView({ cel: $("cel").checked }));
@@ -440,6 +455,7 @@ function wire() {
   $("pointSize").addEventListener("input", () => setView({ pointSize: Number($("pointSize").value) }));
   $("spacing").addEventListener("change", () => setView({ spacing: Number($("spacing").value) }));
   $("showTriangle").addEventListener("change", () => showTriangle($("showTriangle").checked));
+  $("showRunning").addEventListener("change", () => app.plan.showRunning($("showRunning").checked));
   $("openFile").addEventListener("change", openFile);
   $("elevations").addEventListener("click", (e) => { const ref = thingAt(e.target); if (ref) select(ref); });
   document.addEventListener("pointerdown", (e) => {
@@ -487,8 +503,10 @@ async function start() {
   app.panels = group(document.querySelector(".panel-tabs"), "aria-selected", "panel");
   app.inspector = new Inspector(app);
   app.exporter = new Exporter(app);
+  app.planFile = new PlanFile(app);
   app.panel = new Panel(app);
   showTriangle(true);
+  cornerSwitch();
   wire();
   // A link may open a view: #plan (&wall: the wall units), #elevations, #3d with &cel, &points, &classes;
   // and a panel: &room, &units, &finishes.

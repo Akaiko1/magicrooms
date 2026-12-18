@@ -46,6 +46,8 @@ func TestCatalogErrors(t *testing.T) {
 		{"a table's legs under a bench's seat", KitchenFile, "under: 0.09", "under: 0.05", "kitchen.yaml: table.under: 0.05: from bench.table_over, 0.08"},
 		{"an opening of no known kind", RoomsFile, "  riser: {", "  hatch: {name: Hatch, width: 0.6}\n  riser: {", `rooms.yaml: openings.hatch: "hatch" is not one of door`},
 		{"a quick pick wider than a unit can be", ModulesFile, "widths: [0.3, 0.4, 0.45, 0.5, 0.6, 0.8, 0.9]", "widths: [0.3, 0.4, 0.45, 0.5, 0.6, 0.8, 1.9]", "modules.yaml: modules[0].widths[6]: 1.9: from 0.15 to 1.5, sizes.base.width of kitchen.yaml"},
+		{"scales of the documents smallest first", KitchenFile, "scales: [10, 20, 25, 40, 50, 75, 100]", "scales: [100, 50]", "kitchen.yaml: documents.scales: [100 50]: one or more"},
+		{"a sheet with no room inside its frame", KitchenFile, "list_sheet: [210, 297]", "list_sheet: [40, 297]", "kitchen.yaml: documents.list_sheet: [40 297]: wide and high"},
 		{"a bench shorter than its seat is deep", KitchenFile, "bench: {width: [0.90,", "bench: {width: [0.40,", "kitchen.yaml: sizes.bench: from 0.4 x 0.9"},
 		{"a radiator of no depth", RoomsFile, "depth: 0.10, standoff: 0.04}", "depth: 0, standoff: 0.04}", "rooms.yaml: openings.radiator: standoff 0.04, depth 0: "},
 		{"a riser given a height", RoomsFile, "riser: {name: Water riser, width: 0.10,", "riser: {name: Water riser, width: 0.10, height: 2.7,", "rooms.yaml: openings.riser: height 2.7, sill 0: "},

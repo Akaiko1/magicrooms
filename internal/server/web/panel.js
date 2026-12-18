@@ -15,8 +15,6 @@ const TRAY_GROUPS = [
   ["Appliances", (k) => !!k.holds],
   ["Wall units", (k) => k.row === "wall" && !k.holds],
 ];
-// What a new table of a shape is called.
-const TABLE_NAMES = { round: "Round table", oval: "Oval table", rectangle: "Dining table" };
 
 export class Panel {
   constructor(app) {
@@ -46,7 +44,11 @@ export class Panel {
     $("addOpening").replaceChildren(...app.served.openings.map((kind) => el("button", { type: "button", textContent: `+ ${catalog.openings[kind].name}`, title: `Add one where a wall has room for it`, onclick: () => this.ask((edits) => edits.addOpening(kind)) })));
     $("arrange").addEventListener("click", () => this.arrange(() => {}));
     $("clear").addEventListener("click", () => this.ask((edits) => edits.room((spec) => { spec.runs = []; }, { arrange: false, edited: true, done: "Every unit taken away" })));
-    this.name = entry($("planName"), { read: (text) => ({ value: text.trim() || app.served.name }), commit: (name) => this.ask((edits) => edits.room((spec) => { spec.name = name; }, { arrange: false })) });
+    const named = (text) => ({ value: text.trim() || app.served.name });
+    this.name = entry($("planName"), { read: named, commit: (name) => this.ask((edits) => edits.rename(name)) });
+    // typedName is the name the plan is to have: what its field holds, the plan's own unless a name is being typed there,
+    // which the plan takes when the field is left.
+    this.typedName = () => named($("planName").value).value;
     $("finishes").replaceChildren(...catalog.finishes.map(({ key }) => app.finishes.chip(key, "finish-row", ({ right, top }) => ({ x: right + 8, y: top - 8 }))));
     this.tray();
   }
@@ -94,7 +96,7 @@ export class Panel {
       if (name !== "Appliances") return titled(name, grid(kinds.map(unit)));
       return titled(name, ...catalog.zones.map(({ key, value }) => el("div", { className: "tray-zone" }, el("span", { className: "caption", textContent: value }), grid(kinds.filter((k) => zone(k.holds) === key).map(unit)))));
     }), titled("Furniture", grid([
-      ...app.served.tables.map(({ shape, model }) => item(TABLE_NAMES[shape], UNIT_GLYPHS[`table_${shape}`], "dining", model)),
+      ...app.served.tables.map(({ shape, name, model }) => item(name, UNIT_GLYPHS[`table_${shape}`], "dining", model)),
       item(named("bench"), UNIT_GLYPHS.bench, "bench", bench),
       item("Bench and table", UNIT_GLYPHS.nook, "bench", bench, catalog.kitchen.bench.table),
       this.tile(UNIT_GLYPHS.chair, `${mm(chair.width)}×${mm(chair.depth)}`, { name: named("chair"), chair: true }, "A chair: drag it beside a table, or click to put one more at the table selected", () => app.tell(edits.addChair(edits.tableNear(app.selection)))),
@@ -152,7 +154,7 @@ export class Panel {
     const row = el("div", { className: "opening-row" }, openingIcon(kind), pick,
       el("button", { type: "button", className: "remove icon", title: `Delete the ${name}`, "aria-label": `Delete the ${name}`, textContent: "×", onclick: () => this.ask((edits) => edits.remove(ref())) }),
       el("div", { className: "fields three" }, fields.wall, offset, width, height, Object.values(last),
-        fields.opens && el("div", { className: "field opens" }, el("span", { textContent: fields.opens.label }), fields.opens)), fields.note);
+        fields.form && el("div", { className: "field form" }, el("span", { textContent: fields.form.label }), fields.form)), fields.note);
     return Object.assign(row, { fields, pick });
   }
 }

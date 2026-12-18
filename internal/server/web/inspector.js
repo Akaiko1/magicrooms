@@ -4,7 +4,7 @@ import { $, choice, el, fieldNote, keyed, measure, mm, seg, svgIcon } from "./do
 import { SHOWN, partOf, refsOf } from "./edit.js";
 import { HANGS } from "./edits.js";
 import { TABLE_GLYPHS } from "./glyphs.js";
-import { openingFields } from "./openings.js";
+import { fromCorner, openingFields } from "./openings.js";
 
 const FREE = "It stands free: drag it, or move it with the arrow keys";
 const SHAPE_NAMES = { rectangle: "With sides", oval: "Oval", round: "Round" };
@@ -144,32 +144,41 @@ export class Inspector {
       const { lay, unit } = this, { kind, gap, front, z0, z1 } = lay.placedAt(this.ref).unit, widths = lay.widths(unit);
       fields.width.show(unit.width);
       fields.depth.show(front - gap);
-      fields.height.show(z1 - z0, limits().height ? "" : `Set by ${kind.height_by}`);
+      const own = kind.shelf ? "Its board and the room kept over it for what stands on it, set" : "Set";
+      fields.height.show(z1 - z0, limits().height ? "" : `${own} by ${kind.height_by}`);
       picks.hidden = widths.length < 2;
       keyed(picks, widths.map((width) => ({ key: mm(width), make: () => el("button", { type: "button", textContent: mm(width), title: `${mm(width)} mm wide`, onclick: () => this.ask((edits, ref) => edits.unit(ref, (module) => ({ ...module, width }))) }),
         show: (button) => button.setAttribute("aria-pressed", String(Math.abs(width - unit.width) < SHOWN)) })));
     } };
   }
 
-  // unitPlace is where a unit stands at its wall: how far from the wall's start, and how far off the wall.
+  // unitPlace is where a unit stands at its wall: how far from the corner the plan measures from, and how far off the
+  // wall; for one that may hang at a height of its own (an open shelf), how far its board's top is from the ceiling.
   unitPlace() {
-    const limits = () => this.lay.limits(this.unit, this.spec.runs[this.ref.run].wall < 0);
+    const limits = () => this.lay.limits(this.unit, this.spec.runs[this.ref.run].wall < 0), ceiling = () => this.spec.room.height, line = () => this.lay.lineOf(this.ref.run);
     return { name: "place", make: () => {
       const note = fieldNote(this.app.toast), node = section("At the wall");
       node.fields = [
-        measure({ label: "From its start", name: "at", title: "From the wall's start, its right end as seen from the room", note,
-          range: () => this.lay.startLimits(this.lay.lineOf(this.ref.run), this.unit.width, this.ref), commit: (value) => this.app.edits.unitAt(this.ref, value) }),
+        measure({ label: () => fromCorner(this.lay).label, name: "at", title: () => fromCorner(this.lay).title, note,
+          range: () => this.lay.nearLimits(line(), this.lay.startLimits(line(), this.unit.width, this.ref), this.unit.width), commit: (value) => this.app.edits.unitAt(this.ref, value) }),
         measure({ label: "Off the wall", name: "gap", title: "Between its back and the wall: for a radiator, a pipe or a socket behind it", note,
           range: () => limits().gap || [0, 0], commit: (gap) => this.app.edits.unit(this.ref, (module) => ({ ...module, gap })) }),
       ];
+      // From the ceiling to its board's top, as far as its board may hang: from its top at the ceiling to as low as it may.
+      node.high = measure({ label: "From the ceiling", name: "bottom", title: "From the ceiling down to the top of its board", note,
+        range: () => { const [low, high] = limits().bottom; return [ceiling() - this.lay.boardTop(high), ceiling() - this.lay.boardTop(low)]; },
+        commit: (value) => this.app.edits.unit(this.ref, (module, lay) => ({ ...module, bottom: ceiling() - value - lay.boardTop(0) })) });
+      node.row = el("div", { className: "two" }, node.high);
       node.free = el("p", { className: "hint", textContent: FREE });
-      node.append(el("div", { className: "two" }, node.fields), node.free, note);
+      node.append(el("div", { className: "two" }, node.fields), node.row, node.free, note);
       return node;
-    }, show: ({ fields: [at, gap], free }) => {
+    }, show: ({ fields: [at, gap], high, row, free }) => {
       const off = limits().gap ? "" : FREE;
-      at.show(this.unit.at, off);
+      at.show(this.lay.near(line(), this.unit.at, this.unit.at + this.unit.width), off);
       gap.show(this.unit.gap || 0, off);
       free.hidden = !off;
+      row.hidden = !limits().bottom;
+      if (!row.hidden) high.show(ceiling() - this.lay.boardTop(this.lay.placedAt(this.ref).unit.z0));
     } };
   }
 
@@ -249,7 +258,7 @@ export class Inspector {
     const { kind } = this.opening;
     return [this.actions([remove()]), { name: "opening", make: () => {
       const fields = openingFields(this.app, kind, () => this.ref), { offset, ...sizes } = fields.sizes;
-      const node = el("div", {}, section("Size", el("div", { className: "three" }, Object.values(sizes)), fields.note), section("At the wall", el("div", { className: "two" }, fields.wall, offset)), fields.opens && section(fields.opens.label, fields.opens));
+      const node = el("div", {}, section("Size", el("div", { className: "three" }, Object.values(sizes)), fields.note), section("At the wall", el("div", { className: "two" }, fields.wall, offset)), fields.form && section(fields.form.label, fields.form));
       return Object.assign(node, { fields });
     }, show: ({ fields }) => fields.show(this.opening) }];
   }

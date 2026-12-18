@@ -178,12 +178,13 @@ h3 { margin: 16px 0 8px; font-size: 12px; font-weight: 500; color: var(--graphit
 /* Fields */
 .three, .two { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-items: end; }
 .two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+:is(.two, .three) + :is(.two, .three) { margin-top: 8px; } /* rows of fields, apart as the fields of a row are */
 .stack { display: grid; gap: 8px; }
 .shapes + .three { margin-top: 12px; }
 .field { display: grid; gap: 4px; min-width: 0; }
-.field > span:not(.measure) { font-size: 11px; line-height: 1.25; color: var(--graphite-3); }
+.field > span:not(.measure, .file-name) { font-size: 11px; line-height: 1.25; color: var(--graphite-3); }
 .measure { position: relative; display: block; }
-.measure input, select.input {
+.measure input, select.input, .file-name {
   width: 100%; height: 32px; border: 0; border-radius: var(--r-sm); background: var(--well);
   box-shadow: inset 0 0 0 1px transparent; transition: box-shadow 120ms var(--ease);
 }
@@ -191,8 +192,8 @@ h3 { margin: 16px 0 8px; font-size: 12px; font-weight: 500; color: var(--graphit
 .measure input::-webkit-inner-spin-button, .measure input::-webkit-outer-spin-button { appearance: none; margin: 0; }
 .measure::after { content: "mm"; position: absolute; right: 8px; top: 0; line-height: 32px; font-family: var(--mono); font-size: 11px; color: var(--graphite-3); pointer-events: none; }
 .measure:has(:disabled)::after, .measure input:disabled, select.input:disabled { color: var(--graphite-4); }
-.measure input:hover, select.input:hover { box-shadow: inset 0 0 0 1px var(--rule-strong); }
-.measure input:focus, select.input:focus { outline: none; box-shadow: inset 0 0 0 1.5px var(--copper); }
+.measure input:hover, select.input:hover, .file-name:hover { box-shadow: inset 0 0 0 1px var(--rule-strong); }
+.measure input:focus, select.input:focus, .file-name:focus-within { outline: none; box-shadow: inset 0 0 0 1.5px var(--copper); }
 .measure input[aria-invalid="true"] { box-shadow: inset 0 0 0 1.5px var(--chili); }
 .field-note { margin: 8px 0 0; font-size: 12px; line-height: 1.35; color: var(--chili-ink); text-wrap: pretty; }
 select.input { padding: 0 4px; font-size: 12.5px; }
@@ -214,8 +215,8 @@ select.input { padding: 0 4px; font-size: 12.5px; }
 .opening-row .remove:hover { color: var(--chili); background: rgba(196, 69, 58, 0.08); }
 .opening-row > .fields, .opening-row > .field-note { grid-column: 1 / -1; }
 .opening-row > .field-note { margin: 0; }
-.fields > .opens { grid-column: span 2; }
-/* How a door opens, drawn as the plan draws it. */
+.fields > .form { grid-column: span 2; }
+/* How a door opens, drawn as the plan draws it; an arch's top. */
 .seg.ways { display: flex; }
 .seg.ways button { flex: 1; height: 36px; padding: 0; display: grid; place-items: center; }
 .ways svg { width: 24px; height: 24px; fill: none; stroke: currentColor; }
@@ -372,6 +373,11 @@ select.input { padding: 0 4px; font-size: 12.5px; }
 .opening.selected :is(.line, .thin, .symbol, .overhang) { stroke: var(--copper); }
 .opening.selected .gap { fill: rgba(181, 98, 54, 0.28); }
 .hide-triangle .triangle, .hide-triangle .triangle-text { display: none; }
+/* Outside the walls: the running rows at the plan's asking, and a unit's distances to its wall's ends while it is
+   selected, in the copper of what is selected; while something moves, its measures are those of where it would go. */
+.sheet-wrap svg:not(.show-running) .running, .unit-dims:not(.selected), .show-grid .unit-dims { display: none; }
+.sheet-wrap .unit-dims .dim { stroke: var(--copper); }
+.sheet-wrap .unit-dims .dim-text { fill: var(--copper-press); }
 .ghost { fill: rgba(181, 98, 54, 0.18); stroke: var(--copper); stroke-width: 12; stroke-dasharray: 30 20; pointer-events: none; }
 .ghost.refused { fill: rgba(196, 69, 58, 0.16); stroke: var(--chili); }
 .refused :is(.module, .overhang, .upper, .table, .chair, .chair-back, .line, .thin, .symbol), .refused.upper-group .upper { stroke: var(--chili); }
@@ -397,7 +403,7 @@ select.input { padding: 0 4px; font-size: 12.5px; }
   font: 600 11.5px var(--mono); font-variant-numeric: tabular-nums; box-shadow: 0 0 0 1px rgba(181, 98, 54, 0.35);
 }
 
-.elevations { position: absolute; inset: 0; overflow: auto; padding: 24px var(--aside) 24px 24px; display: grid; gap: 24px; grid-template-columns: repeat(auto-fit, minmax(480px, 1fr)); align-content: start; align-items: start; }
+.elevations { position: absolute; inset: 0; overflow: auto; padding: 64px var(--aside) 24px 24px; scroll-padding-top: 64px; /* clear of its toolbar */ display: grid; gap: 24px; grid-template-columns: repeat(auto-fit, minmax(480px, 1fr)); align-content: start; align-items: start; }
 .elevation { border-radius: var(--r-md); background: var(--paper); box-shadow: 0 0 0 1px var(--rule); padding: 12px; }
 .elevation svg { width: 100%; height: auto; display: block; }
 .elevation.bare { opacity: 0.7; }
@@ -472,6 +478,11 @@ dialog > form > .option { margin-top: 16px; }
 .saved .folder { color: var(--graphite-3); font-family: var(--mono); font-size: 11.5px; }
 .saved.failed { background: rgba(196, 69, 58, 0.1); color: var(--chili-ink); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+/* Save as: a name, the plan file's ending after it. */
+.file-field { margin-top: 16px; }
+.file-name { display: flex; align-items: center; }
+.file-name input { flex: 1; min-width: 0; height: 100%; border: 0; padding: 0 4px 0 8px; background: none; font: 13px var(--sans); color: var(--graphite); outline: none; }
+.file-name .suffix { padding-right: 8px; font: 11px var(--mono); color: var(--graphite-3); }
 
 /* A laptop's width: the spaces to come as icons (named in their titles), then the stats that matter
    least go. */

@@ -68,15 +68,23 @@ export class Edits {
     });
   }
 
-  // unitAt puts a unit so far from the start of its wall, and nowhere else: where others leave no room there it
-  // says how near it could stand.
-  unitAt(ref, at) {
+  // unitAt puts a unit with its nearer side so far from the corner of its wall the plan measures from (Layout.near),
+  // and nowhere else: where others leave no room there it says how near it could stand.
+  unitAt(ref, distance) {
     return this.run([ref], (spec, lay, from) => {
-      const placed = lay.place(lay.lineOf(from.run), lay.moduleAt(from), at, from, true);
-      if (placed.ok && Math.abs(placed.at - at) > SHOWN) throw new Refusal(`The nearest place with room for it is ${mm(placed.at)} mm`);
+      const line = lay.lineOf(from.run), module = lay.moduleAt(from), at = lay.startAt(line, distance, module.width);
+      const placed = lay.place(line, module, at, from, true), gap = lay.clearOff(line, module, at);
+      if (placed.ok && Math.abs(placed.at - at) > SHOWN) {
+        throw new Refusal(gap ? `A radiator is in its way there: ${mm(gap)} mm off the wall it stands clear of it`
+          : `The nearest place with room for it is ${mm(lay.near(line, placed.at, placed.at + module.width))} mm from the ${lay.corner}`);
+      }
       put(spec, placed, from);
     });
   }
+
+  // measureFrom measures every size along a wall from its corner on a side, as seen from the room: "left", which a plan
+  // says by saying nothing, or "right".
+  measureFrom(corner) { return this.room((spec) => { if (corner === "left") delete spec.measure_from; else spec.measure_from = corner; }, { arrange: false }); }
 
   // step moves a thing by a key: delta is its step over the floor, along(line) that along a line (0: not at all). A unit
   // at a wall or of an island goes along it, an opening along its wall, all else over the floor.
@@ -216,6 +224,9 @@ export class Edits {
 
   // room changes the room, the layout or the name: change(spec); an arranged kitchen is laid out anew for it.
   room(change, more) { return this.session.run({ arrange: true, change: (spec) => { change(spec); }, ...more }); }
+
+  // rename gives the plan another name: its files are named after it.
+  rename(name) { return this.room((spec) => { spec.name = name; }, { arrange: false }); }
 
   // opening changes a door, an arch, a window, a radiator or the riser: change(opening, spec, ref, layout).
   opening(ref, change, done) {

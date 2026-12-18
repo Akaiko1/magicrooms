@@ -24,6 +24,38 @@ type Spec struct {
 	// Edited says the runs or the items were changed by hand since the planner arranged them: a change of
 	// the room then keeps them until the plan is arranged again.
 	Edited bool `json:"edited"`
+	// MeasureFrom is the corner of each wall its sizes are measured from, as seen from the room: MeasureLeft (left
+	// out: the left) or MeasureRight. Where a thing is in the plan (At, Offset) is from the wall's start all the same.
+	MeasureFrom string `json:"measure_from,omitempty"`
+}
+
+// The corners a plan measures from (Spec.MeasureFrom).
+const (
+	MeasureLeft  = "left"
+	MeasureRight = "right"
+)
+
+// FromLeft says whether the plan measures its walls from their left corners, as seen from the room: their ends.
+func (s *Spec) FromLeft() bool { return s.MeasureFrom != MeasureRight }
+
+// Corner is the corner of its walls the plan measures from, in words.
+func (s *Spec) Corner() string {
+	if s.FromLeft() {
+		return MeasureLeft
+	}
+	return MeasureRight
+}
+
+// Along is how far a place on a wall so long, at from its start, is from the corner the plan measures from; Near the
+// same of the nearer edge of a stretch of it.
+func (s *Spec) Along(length, at float64) float64 {
+	if s.FromLeft() {
+		return length - at
+	}
+	return at
+}
+func (s *Spec) Near(length, lo, hi float64) float64 {
+	return math.Min(s.Along(length, lo), s.Along(length, hi))
 }
 
 // Room is the room's shape, sizes, ceiling and what stands in its walls.
@@ -89,6 +121,9 @@ type Module struct {
 	Depth  float64 `json:"depth,omitempty"`
 	Height float64 `json:"height,omitempty"`
 	Gap    float64 `json:"gap,omitempty"`
+	// Bottom is how high over the floor a unit that may hang at a height of its own hangs (catalog.Module.Lowest: an
+	// open shelf's board), when not as it comes.
+	Bottom float64 `json:"bottom,omitempty"`
 }
 
 // Item is furniture standing free: a dining table with its chairs, or a corner bench.
@@ -214,6 +249,9 @@ func (s *Spec) Clone() *Spec {
 // room or the layout it leaves to Analyse: a plan saved once has to open, whatever the planner has learnt to find
 // in it since.
 func (s *Spec) Check(cat *catalog.Catalog) error {
+	if s.MeasureFrom != "" && s.MeasureFrom != MeasureLeft && s.MeasureFrom != MeasureRight {
+		return fmt.Errorf("measure_from %q: %q or %q, left out for the left", s.MeasureFrom, MeasureLeft, MeasureRight)
+	}
 	if strings.TrimSpace(s.Name) == "" || strings.ContainsAny(s.Name, `/\:*?"<>|`) || strings.HasPrefix(s.Name, ".") {
 		return fmt.Errorf("name %q: a name for the files, without / \\ : * ? \" < > | and not starting with a dot", s.Name)
 	}
@@ -376,6 +414,13 @@ func checkSizes(cat *catalog.Catalog, kind catalog.Module, module Module, wall i
 	}
 	if module.Gap > 0 && wall == Island {
 		return fmt.Errorf("gap is %g: there is no wall behind an island", module.Gap)
+	}
+	switch {
+	case module.Bottom == 0:
+	case kind.Lowest == 0:
+		return fmt.Errorf("bottom is %g: %s hangs where it comes", module.Bottom, kind.ID)
+	case !(module.Bottom >= kind.Lowest-1e-9 && module.Bottom <= cat.Height.Max):
+		return fmt.Errorf("bottom is %g: from %g to %g", module.Bottom, kind.Lowest, cat.Height.Max)
 	}
 	return nil
 }

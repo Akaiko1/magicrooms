@@ -49,7 +49,7 @@ export class PlanView {
   // the thing selected has on the level shown: {width: a point, edge: the way along the unit's end, island: a point},
   // none of them when it has none.
   constructor(wrap, { onPress, onCheck, onClear, grips }) {
-    Object.assign(this, { wrap, onPress, onCheck, onClear, grips, flat: true, selected: null, shown: null, view: null, level: "floor" });
+    Object.assign(this, { wrap, onPress, onCheck, onClear, grips, flat: true, selected: null, shown: null, view: null, fitted: null, running: false, level: "floor" });
     this.kept = new Kept(); // what drops not answered yet move (Hands.land)
     wrap.classList.add("level-floor");
     new ResizeObserver(() => this.rescaled()).observe(wrap);
@@ -59,20 +59,21 @@ export class PlanView {
 
   // setResult draws a plan the server made, nothing of it selected. A zoom or a pan stays while the room keeps its
   // shape and sizes, which the drawing's coordinates follow, whatever else makes the sheet bigger or smaller (a door
-  // opening out moves its wall's measures off); else, or with none, the whole sheet is shown.
+  // opening out moves its wall's measures off); else, or with none, the whole sheet is shown (whole).
   setResult({ plan, plan_top: top, spec: { room: { shape: form, sizes } } }, { grid }) {
     Object.assign(this, { top, grid });
     this.wrap.innerHTML = plan;
     this.svg = this.wrap.querySelector("svg");
     this.svg.removeAttribute("width");
     this.svg.removeAttribute("height");
-    const sheet = this.svg.getAttribute("viewBox"), room = JSON.stringify([form, sizes]);
-    if (this.view && this.view !== this.sheet && room === this.room) this.svg.setAttribute("viewBox", this.view);
-    else this.view = sheet;
-    Object.assign(this, { sheet, room });
+    const room = JSON.stringify([form, sizes]), zoomed = this.view && this.view !== this.fitted && room === this.room;
+    Object.assign(this, { sheet: this.svg.getAttribute("viewBox"), asked: this.svg.dataset.asked, room });
+    if (zoomed) this.look(this.view);
+    else this.look(this.fitted = this.whole());
     this.addGrid();
     this.overlay = this.svg.appendChild(shape("g", "overlay", {}));
     this.showTriangle(this.triangle);
+    this.svg.classList.toggle("show-running", this.running);
     this.selected = null;
     this.preview(this.shown);
   }
@@ -91,9 +92,12 @@ export class PlanView {
     floor.after(shape("polygon", "grid", { points: floor.getAttribute("points"), fill: "url(#cells-major)" }));
   }
 
+  // whole is the sheet the plan is fitted to: the drawing's, with the running rows shown the one that takes them in too.
+  whole() { return (this.running && this.asked) || this.sheet; }
+
   fit() {
     if (!this.svg) return;
-    this.look(this.sheet);
+    this.look(this.fitted = this.whole());
     this.mark();
   }
 
@@ -105,6 +109,15 @@ export class PlanView {
   showTriangle(on) {
     this.triangle = on;
     this.svg?.classList.toggle("hide-triangle", !on);
+  }
+
+  // showRunning shows the running rows outside the walls, how far each edge along a wall is from the corner sizes are
+  // measured from, or hides them: a plan shown whole is fitted to them.
+  showRunning(on) {
+    const whole = this.view === this.fitted;
+    this.running = on;
+    this.svg?.classList.toggle("show-running", on);
+    if (whole) this.fit();
   }
 
   // setLevel gives the pointer to the floor units or to the wall units.
@@ -120,10 +133,13 @@ export class PlanView {
     this.mark();
   }
 
-  // mark highlights what is selected and gives it its handles, sized in pixels: only on a plan on screen.
+  // mark highlights what is selected, with a unit's distances to its wall's ends, and gives it its handles, sized in
+  // pixels: only on a plan on screen.
   mark() {
     if (!this.svg) return;
     markDrawn(this.svg, this.selected);
+    const { type, run, index } = this.selected || {};
+    if (type === "module") this.svg.querySelector(`.unit-dims[data-dims="${run}:${index}"]`)?.classList.add("selected");
     this.overlay.replaceChildren();
     if (!this.selected || !this.svg.getBoundingClientRect().width) return;
     const { width, edge, island } = this.grips(this.selected, this.level), middle = island && this.paper(island);

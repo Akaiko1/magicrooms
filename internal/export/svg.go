@@ -53,23 +53,45 @@ const drawingStyle = `<style>
 .drawing .title{font:600 110px 'IBM Plex Sans',system-ui,sans-serif;fill:#3a3734}
 </style>`
 
-// svg collects a drawing: its elements in mm, y down the sheet.
-type svg struct {
-	b                      strings.Builder
-	minX, minY, maxX, maxY float64
+// extent is how far elements of a drawing reach, in mm: nothing yet as it comes from none().
+type extent struct{ minX, minY, maxX, maxY float64 }
+
+func none() extent { return extent{math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)} }
+
+func (e *extent) grow(x, y float64) {
+	e.minX, e.minY = math.Min(e.minX, x), math.Min(e.minY, y)
+	e.maxX, e.maxY = math.Max(e.maxX, x), math.Max(e.maxY, y)
 }
 
-func (s *svg) grow(x, y float64) {
-	s.minX, s.minY = math.Min(s.minX, x), math.Min(s.minY, y)
-	s.maxX, s.maxY = math.Max(s.maxX, x), math.Max(s.maxY, y)
+// box is the extent with a margin round it: x, y, width, height.
+func (e extent) box(margin float64) (float64, float64, float64, float64) {
+	return e.minX - margin, e.minY - margin, e.maxX - e.minX + 2*margin, e.maxY - e.minY + 2*margin
+}
+
+// svg collects a drawing: its elements in mm, y down the sheet, and how far they reach. asked is how far what a page
+// shows only when asked to reaches (the plan's running rows), past the drawing's own extent: nil where nothing is so.
+type svg struct {
+	b strings.Builder
+	extent
+	asked *extent
 }
 
 func (s *svg) add(format string, args ...any) { fmt.Fprintf(&s.b, format, args...) }
 
+// done is the drawing, its sheet the extent with a margin round it; with what is shown when asked, data-asked is the
+// sheet that takes that in too.
 func (s *svg) done(margin float64) string {
-	x, y, w, h := s.minX-margin, s.minY-margin, s.maxX-s.minX+2*margin, s.maxY-s.minY+2*margin
-	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" class="drawing" viewBox="%.0f %.0f %.0f %.0f" width="%.0fmm" height="%.0fmm">%s<rect class="paper" x="%.0f" y="%.0f" width="%.0f" height="%.0f"/>%s</svg>`,
-		x, y, w, h, w/10, h/10, drawingStyle, x, y, w, h, s.b.String())
+	x, y, w, h := s.box(margin)
+	asked := ""
+	if s.asked != nil && s.asked.minX <= s.asked.maxX {
+		all := s.extent
+		all.grow(s.asked.minX, s.asked.minY)
+		all.grow(s.asked.maxX, s.asked.maxY)
+		ax, ay, aw, ah := all.box(margin)
+		asked = fmt.Sprintf(` data-asked="%.0f %.0f %.0f %.0f"`, ax, ay, aw, ah)
+	}
+	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" class="drawing" viewBox="%.0f %.0f %.0f %.0f" width="%.0fmm" height="%.0fmm"%s>%s<rect class="paper" x="%.0f" y="%.0f" width="%.0f" height="%.0f"/>%s</svg>`,
+		x, y, w, h, w/10, h/10, asked, drawingStyle, x, y, w, h, s.b.String())
 }
 
 // sheet maps plan metres to the sheet: mm, y flipped.
@@ -106,13 +128,18 @@ func outer(outline geom.Polygon, walls []plan.Wall, thick float64) geom.Polygon 
 
 // Plan is the plan drawing: walls with their openings, the runs, the wall cabinets dashed, the table, the
 // work triangle, the walls' dimensions and the checks. Modules, items and openings are groups with data
-// attributes the planner's page picks them by.
-func Plan(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis) string {
+// attributes the planner's page picks them by; for the page (page) it has the dimensions it shows at its asking
+// too (dimensions).
+func Plan(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, page bool) string {
 	thick := cat.WallThickness
 	walls := a.Walls
 	shell := outer(a.Outline, walls, thick)
 	sh := sheet{top: PlanTop(cat, a)}
-	s := &svg{minX: math.Inf(1), minY: math.Inf(1), maxX: math.Inf(-1), maxY: math.Inf(-1)}
+	s := &svg{extent: none()}
+	if page {
+		asked := none()
+		s.asked = &asked
+	}
 	for _, p := range shell {
 		s.grow(sh.x(p), sh.y(p))
 	}
@@ -213,7 +240,7 @@ func Plan(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis) string {
 			s.add(`<text class="triangle-text" x="%.1f" y="%.1f">%s</text>`, sh.x(size.at), sh.y(size.at)+25, size.text)
 		}
 	}
-	dimensions(s, sh, cat, spec, walls)
+	dimensions(s, sh, cat, spec, a, page)
 	for i, check := range a.Checks {
 		if check.At == nil {
 			continue
@@ -412,11 +439,15 @@ func shortLabel(p plan.Placed) string {
 	return ""
 }
 
-// dimensions draws each wall's length outside it, as a chain through its doors and windows.
-func dimensions(s *svg, sh sheet, cat *catalog.Catalog, spec *plan.Spec, walls []plan.Wall) {
-	const tick, beyond, letterBeyond = 0.05, 0.17, 0.43
+// dimensions draws each wall's length outside it, as a chain through its doors and windows, and its letter. Past the
+// letter, a running row of how far each edge along the wall (of its openings and its units) is from the corner the
+// plan measures from; on the page, for each unit at the wall, its distances to the wall's ends first, each shown when
+// its unit is selected (unit-dims, data-dims "run:index"), the running row farther out and shown at the page's asking
+// (running), outside the sheet: the one that takes it in is the drawing's data-asked.
+func dimensions(s *svg, sh sheet, cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, page bool) {
+	const tick, beyond, letterBeyond, ring, apart = 0.05, 0.17, 0.43, 0.085, 0.32
 	thick := cat.WallThickness
-	for i, wall := range walls {
+	for i, wall := range a.Walls {
 		stops := []float64{0, wall.Length}
 		offset := 0.32
 		for _, opening := range spec.Room.Openings {
@@ -430,20 +461,20 @@ func dimensions(s *svg, sh sheet, cat *catalog.Catalog, spec *plan.Spec, walls [
 		}
 		sort.Float64s(stops)
 		t := -thick - offset
-		a, b := wall.At(0, t), wall.At(wall.Length, t)
-		s.add(`<polyline class="dim" points="%s"/>`, sh.poly(a, b))
-		s.grow(sh.x(a), sh.y(a))
+		a_, b := wall.At(0, t), wall.At(wall.Length, t)
+		s.add(`<polyline class="dim" points="%s"/>`, sh.poly(a_, b))
+		s.grow(sh.x(a_), sh.y(a_))
 		s.grow(sh.x(b), sh.y(b))
+		angle := sheetAngle(wall.Dir)
+		if angle > 90 || angle < -90 {
+			angle += 180
+		}
 		for k, stop := range stops {
 			s.add(`<polyline class="dim" points="%s"/>`, sh.poly(wall.At(stop, t-tick), wall.At(stop, t+tick)))
 			if k == 0 || stop-stops[k-1] < 1e-6 {
 				continue
 			}
 			mid := wall.At((stop+stops[k-1])/2, t-0.09)
-			angle := sheetAngle(wall.Dir)
-			if angle > 90 || angle < -90 {
-				angle += 180
-			}
 			s.add(`<text class="dim-text" x="%.1f" y="%.1f" transform="rotate(%.1f %.1f %.1f)" dominant-baseline="central">%d</text>`,
 				sh.x(mid), sh.y(mid), angle, sh.x(mid), sh.y(mid), int(math.Round((stop-stops[k-1])*1000)))
 		}
@@ -452,6 +483,41 @@ func dimensions(s *svg, sh sheet, cat *catalog.Catalog, spec *plan.Spec, walls [
 		s.grow(sh.x(letter)+90, sh.y(letter)+90)
 		s.add(`<circle class="letter-ring" cx="%.1f" cy="%.1f" r="85"/><text class="letter" x="%.1f" y="%.1f">%s</text>`,
 			sh.x(letter), sh.y(letter), sh.x(letter), sh.y(letter), plan.WallName(i))
+		// out of the wall from a line past the letter, in mm along the wall and out from that line
+		outFrom := func(line float64) func(along, out float64) (float64, float64) {
+			return func(along, out float64) (float64, float64) {
+				p := wall.At(along/1000, line-out/1000)
+				return sh.x(p), sh.y(p)
+			}
+		}
+		line := t - letterBeyond - ring - 0.1
+		var edges []float64
+		for _, opening := range spec.Room.Openings {
+			if opening.Wall == i {
+				edges = append(edges, opening.Offset*1000, (opening.Offset+opening.Width)*1000)
+			}
+		}
+		for _, unit := range slices.Concat(a.Placed, a.Uppers) {
+			if unit.Line.Wall != i {
+				continue
+			}
+			edges = append(edges, unit.S0*1000, unit.S1*1000)
+			if page {
+				ends := []float64{0, unit.S0 * 1000, unit.S1 * 1000, wall.Length * 1000}
+				s.add(`<g class="unit-dims" data-dims="%d:%d">`, unit.Run, unit.Index)
+				row(s, uniq(slices.Clone(ends)), spans(ends), outFrom(line), angle, &s.extent)
+				s.add(`</g>`)
+			}
+		}
+		into := &s.extent
+		if page {
+			line -= apart
+			into = s.asked
+		}
+		s.add(`<g class="running">`)
+		length := wall.Length
+		running(s, append(edges, 0, length*1000), func(along float64) float64 { return spec.Along(length, along/1000) * 1000 }, outFrom(line), angle, into)
+		s.add(`</g>`)
 	}
 }
 
@@ -465,7 +531,8 @@ type face struct {
 }
 
 // Elevation is a wall seen from inside the room: the faces of its openings, its runs and what hangs on it
-// that face the room, nearest drawn last, with the module widths below and the heights at the side.
+// that face the room, nearest drawn last, with the module widths below, under them how far each edge is from the
+// corner the plan measures from, and the heights at the side.
 func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scene.Scene, wall int) string {
 	w := a.Walls[wall]
 	height := spec.Room.Height
@@ -523,7 +590,7 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 		}
 	}
 	sort.SliceStable(faces, func(i, j int) bool { return faces[i].depth < faces[j].depth })
-	s := &svg{minX: 0, minY: 0, maxX: w.Length * 1000, maxY: height * 1000}
+	s := &svg{extent: extent{0, 0, w.Length * 1000, height * 1000}}
 	s.add(`<rect class="thin" x="0" y="0" width="%.0f" height="%.0f"/>`, w.Length*1000, height*1000)
 	open := ""
 	for _, q := range faces {
@@ -562,12 +629,27 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 		}
 	}
 	for _, unit := range a.Uppers {
-		if onWall[unit.Run] {
-			upper = append(upper, (w.Length-unit.S0)*1000, (w.Length-unit.S1)*1000)
+		switch {
+		case !onWall[unit.Run]:
+			continue
+		case unit.Kind.Shelf():
+			heights = append(heights, unit.Top(cat)*1000) // the top of its board: so far from the ceiling
+		default:
 			heights = append(heights, unit.Z0*1000, unit.Z1*1000)
 		}
+		upper = append(upper, (w.Length-unit.S0)*1000, (w.Length-unit.S1)*1000)
 	}
-	chain(s, widths, height*1000+260, height*1000, true)
+	below := height*1000 + 260 + chain(s, widths, height*1000+260, height*1000, true) + 140
+	// Under the widths, how far each edge along the wall is from the corner the plan measures from.
+	edges := append(slices.Clone(widths), upper...)
+	for _, opening := range spec.Room.Openings {
+		if opening.Wall == wall {
+			edges = append(edges, (w.Length-opening.Offset)*1000, (w.Length-opening.Offset-opening.Width)*1000)
+		}
+	}
+	// across the drawing from its left, x is the wall's length less how far along the wall from its start
+	from := func(x float64) float64 { return spec.Along(w.Length, w.Length-x/1000) * 1000 }
+	running(s, append(edges, 0, w.Length*1000), from, func(along, out float64) (float64, float64) { return along, below + out }, 0, &s.extent)
 	chain(s, heights, w.Length*1000+260, height*1000, false)
 	title := -180.0
 	if reach := chain(s, upper, -110, height*1000, true); reach > 0 {
@@ -603,7 +685,8 @@ func chain(s *svg, stops []float64, at, floor float64, across bool) float64 {
 		s.add(`<line class="dim" x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f"/>`, x1, y1, x2, y2)
 	}
 	stroke(stops[0], 0, stops[len(stops)-1], 0)
-	ends, reach := [3]float64{math.Inf(-1), math.Inf(-1), math.Inf(-1)}, 0.0 // where the last text of each line ends
+	var ends []float64 // where the last text of each line ends
+	reach := 0.0
 	for i, stop := range stops {
 		stroke(stop, -tick, stop, tick)
 		if i == 0 {
@@ -614,11 +697,7 @@ func chain(s *svg, stops []float64, at, floor float64, across bool) float64 {
 		if across {
 			half = (float64(len(size)) + 0.5) * digit / 2 // and a space after it
 		}
-		level := 0
-		for level < len(ends)-1 && mid-half < ends[level] {
-			level++
-		}
-		ends[level] = mid + half
+		level := lineFor(&ends, mid-half, mid+half)
 		out, class := 70+column*float64(level), "dim-text side"
 		switch {
 		case across && at < floor:
@@ -639,6 +718,89 @@ func chain(s *svg, stops []float64, at, floor float64, across bool) float64 {
 		s.grow(drawn(stop, math.Max(reach, tick)))
 	}
 	return reach
+}
+
+// lineFor is the first of the lines out from a dimension where a text from lo to hi along it is clear of the last one
+// written there (ends: where the last text of each ends), one more line when none is; it writes the text there.
+func lineFor(ends *[]float64, lo, hi float64) int {
+	level := 0
+	for level < len(*ends) && lo < (*ends)[level] {
+		level++
+	}
+	if level == len(*ends) {
+		*ends = append(*ends, 0)
+	}
+	(*ends)[level] = hi
+	return level
+}
+
+// mark is a size written on a dimension row: centred at a place along it.
+type mark struct {
+	at   float64
+	text string
+}
+
+// row draws a dimension row: its line through stops, a tick at each, and marks written along it, each on the first
+// line out from it where it clears those before it (lineFor). to maps a place along the row and out from it (mm, away
+// from what it measures) to the drawing, angle turns the texts to run along it; into is the extent they are taken into.
+// It returns how far out the texts reach.
+func row(s *svg, stops []float64, marks []mark, to func(along, out float64) (float64, float64), angle float64, into *extent) float64 {
+	const tick, first, line, digit = 40, 60, 90, 50 // half a tick, the first line of texts out from the row, a line, a digit
+	if len(stops) < 2 {
+		return 0
+	}
+	stroke := func(from, outFrom, to_, outTo float64) {
+		x1, y1 := to(from, outFrom)
+		x2, y2 := to(to_, outTo)
+		s.add(`<line class="dim" x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f"/>`, x1, y1, x2, y2)
+	}
+	stroke(stops[0], 0, stops[len(stops)-1], 0)
+	for _, stop := range stops {
+		stroke(stop, -tick, stop, tick)
+	}
+	sort.SliceStable(marks, func(i, j int) bool { return marks[i].at < marks[j].at })
+	var ends []float64
+	reach := float64(tick)
+	for _, m := range marks {
+		half := (float64(len(m.text)) + 0.5) * digit / 2 // and a space after it
+		out := first + line*float64(lineFor(&ends, m.at-half, m.at+half))
+		x, y := to(m.at, out)
+		s.add(`<text class="dim-text" x="%.1f" y="%.1f" transform="rotate(%.1f %.1f %.1f)" dominant-baseline="central">%s</text>`, x, y, angle, x, y, m.text)
+		reach = math.Max(reach, out+line/2)
+	}
+	for _, stop := range []float64{stops[0], stops[len(stops)-1]} {
+		into.grow(to(stop, reach))
+		into.grow(to(stop, -tick))
+	}
+	return reach
+}
+
+// running draws a row of how far each stop is from the corner measured from (from: that distance of a stop, less than
+// nothing past the corner), where a ring marks the corner: the stop that is nearest it.
+func running(s *svg, stops []float64, from func(stop float64) float64, to func(along, out float64) (float64, float64), angle float64, into *extent) float64 {
+	stops = uniq(stops)
+	marks, corner := make([]mark, len(stops)), stops[0]
+	for i, stop := range stops {
+		marks[i] = mark{stop, strconv.Itoa(int(math.Round(from(stop))))}
+		if math.Abs(from(stop)) < math.Abs(from(corner)) {
+			corner = stop
+		}
+	}
+	x, y := to(corner, 0)
+	s.add(`<circle class="dim" cx="%.1f" cy="%.1f" r="22"/>`, x, y)
+	return row(s, stops, marks, to, angle, into)
+}
+
+// spans are the marks of a chain through stops in their order: the size of each stretch from one to the next at its
+// middle, less than nothing where the next is behind it (a unit that runs past its wall's end); none where they meet.
+func spans(stops []float64) []mark {
+	var out []mark
+	for i := 1; i < len(stops); i++ {
+		if size := stops[i] - stops[i-1]; math.Abs(size) > 0.5 {
+			out = append(out, mark{(stops[i] + stops[i-1]) / 2, strconv.Itoa(int(math.Round(size)))})
+		}
+	}
+	return out
 }
 
 func uniq(values []float64) []float64 {

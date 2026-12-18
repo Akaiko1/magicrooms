@@ -17,6 +17,13 @@ export function el(tag, props = {}, ...children) {
   return node;
 }
 
+// download saves a text as a file the browser puts where it keeps its downloads.
+export function download(name, text) {
+  const href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  el("a", { href, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(href), 1000);
+}
+
 export function svgIcon(path, viewBox = "0 0 34 28") {
   const span = document.createElement("span");
   span.innerHTML = `<svg viewBox="${viewBox}" aria-hidden="true">${path}</svg>`;
@@ -117,10 +124,12 @@ export function entry(input, { read, commit, say = () => {}, again = true }) {
 }
 
 // measure is a size in millimetres (entry): range is what the field takes now ([least, most] in metres), commit asks
-// the plan for it. Its show(metres, off) is what the plan has; off is why the size cannot be set here.
+// the plan for it. Its show(metres, off) is what the plan has; off is why the size cannot be set here. Its label and title
+// may be functions, read again each time it is shown: of a size measured from what the plan says (Layout.corner).
 export function measure({ label, name, title = "", range, commit, note }) {
-  const input = el("input", { type: "number", inputMode: "numeric", step: 1, name });
-  const field = el("label", { className: "field", title }, el("span", { textContent: label }), el("span", { className: "measure" }, input));
+  const now = (text) => (typeof text === "function" ? text() : text);
+  const input = el("input", { type: "number", inputMode: "numeric", step: 1, name }), caption = el("span", { textContent: now(label) });
+  const field = el("label", { className: "field", title: now(title) }, caption, el("span", { className: "measure" }, input));
   const bounds = () => { const [least, most] = range(); return [Math.ceil(least * 1000 - 1e-6), Math.floor(most * 1000 + 1e-6)]; };
   const typed = entry(input, {
     read(text) {
@@ -128,7 +137,7 @@ export function measure({ label, name, title = "", range, commit, note }) {
       if (text === "" || value < least || value > most) return { why: `from ${least} to ${most} mm` };
       return Number.isInteger(value) ? { value: value / 1000 } : { why: "whole millimetres" };
     },
-    commit, again: false, say: (why) => note.say(field, why && `${label} ${input.value || "left empty"}: ${why[0].toLowerCase()}${why.slice(1)}`),
+    commit, again: false, say: (why) => note.say(field, why && `${caption.textContent} ${input.value || "left empty"}: ${why[0].toLowerCase()}${why.slice(1)}`),
   });
   input.addEventListener("wheel", () => input.blur(), { passive: true });
   // The arrows go to the next whole centimetre, the size taken once the key is let go.
@@ -141,9 +150,11 @@ export function measure({ label, name, title = "", range, commit, note }) {
   });
   input.addEventListener("keyup", (e) => { if (e.key === "ArrowUp" || e.key === "ArrowDown") typed.take(); });
   field.show = (metres, off = "") => {
+    const tip = off || now(title);
+    caption.textContent = now(label);
     input.disabled = !!off;
-    field.title = off || title;
-    input.setAttribute("aria-description", off || title);
+    field.title = tip;
+    input.setAttribute("aria-description", tip);
     [input.min, input.max] = bounds();
     typed.show(mm(metres));
     if (off) typed.reset();

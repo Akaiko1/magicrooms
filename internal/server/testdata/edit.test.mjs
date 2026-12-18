@@ -68,13 +68,14 @@ for (const c of [
   { name: "clear of the corner unit of the run round the corner", runs: [{ wall: 0, modules: [m("corner", 1.0, 2.6)] }, { wall: 1, modules: [m("doors", 0.6, 1.0)] }], run: 1, from: 0, wall: 1, s: 0.1, at: [0.6] },
   { name: "clear of a deeper one", runs: [{ wall: 0, modules: [m("corner", 1.0, 2.6, { depth: 0.75 })] }, { wall: 1, modules: [m("doors", 0.6, 1.2)] }], run: 1, from: 0, wall: 1, s: 0.1, at: [0.75] },
   { name: "onto the corner unit of the run round the corner, at the end of the wall: beside it", runs: [{ wall: 0, modules: [m("drawers", 0.6, 1.0)] }, { wall: 1, modules: [m("drawers", 0.6, 0)] }], from: 0, s: 3.3, at: [2.4], others: [0] },
-  { name: "a wall cabinet onto a window, a tall unit past it leaving too little room: before the window", openings: [{ kind: "window", wall: 0, offset: 1.4, width: 1.2, height: 1.2, sill: 1.0 }], runs: [{ wall: 0, modules: [m("pantry", 0.6, 3.0), m("wall_cabinet", 0.6, 0)] }], from: 1, s: 2.1, at: [3.0, 1.4 - clearance - 0.6] },
-  { name: "a wall cabinet onto the middle of a window: past it, on the right", openings: [{ kind: "window", wall: 0, offset: 1.0, width: 1.2, height: 1.2, sill: 1.0 }], runs: [{ wall: 0, modules: [m("wall_cabinet", 0.6, 0)] }], from: 0, s: 1.3, at: [2.2 + clearance] },
+  { name: "a wall cabinet onto a window, a tall unit past it leaving too little room: before the window", openings: [{ kind: "window", wall: 0, offset: 1.4, width: 1.2, height: 1.2, sill: 1.0 }], runs: [{ wall: 0, modules: [m("pantry", 0.6, 3.0), m("wall_cabinet", 0.6, 0)] }], from: 1, s: 2.1, at: [3.0, 1.4 - 0.6] },
+  { name: "drawers onto a window whose sill is under the worktop: there, the worktop warned of", openings: [{ kind: "window", wall: 0, offset: 1.0, width: 1.2, height: 1.2, sill: 0.85 }], runs: [{ wall: 0, modules: [m("drawers", 0.6, 0)] }], from: 0, s: 1.3, at: [1.3] },
+  { name: "a wall cabinet onto the middle of a window: past it, on the right", openings: [{ kind: "window", wall: 0, offset: 1.0, width: 1.2, height: 1.2, sill: 1.0 }], runs: [{ wall: 0, modules: [m("wall_cabinet", 0.6, 0)] }], from: 0, s: 1.3, at: [2.2] },
   { name: "onto a fridge round the corner kept off its wall, too little room behind it: before it", runs: [{ wall: 0, modules: [m("drawers", 0.6, 1.0)] }, { wall: 1, modules: [m("fridge", 0.6, 0, { model: "free_60", gap: 0.1 })] }], from: 0, s: 3.0, at: [2.25], others: [0] },
   { name: "a wall cabinet over the base units, beside a tall unit", runs: [{ wall: 0, modules: [m("pantry", 0.6, 0), m("drawers", 0.6, 0.6), m("wall_cabinet", 0.6, 1.8)] }], from: 2, s: 0.3, at: [0, 0.6, 0.6] },
   { name: "a tall unit moves the base units and the wall cabinets out of its way", runs: [{ wall: 0, modules: [m("drawers", 0.6, 1.0), m("wall_cabinet", 0.6, 1.0), m("pantry", 0.6, 0)] }], from: 2, s: 1.1, at: [0.5, 0.5, 1.1] },
   { name: "a boiler over a fridge cut too high for its pipes: beside it", runs: [{ wall: 0, modules: [m("fridge", 0.6, 1.2, { height: 1.4 }), m("boiler", 0.4, 2.4)] }], from: 1, s: 1.3, at: [1.2, 1.8] },
-  { name: "a wall cabinet round the corner from a window: clear of its sill", openings: [{ kind: "window", wall: 0, offset: 2.4, width: 1.2, height: 1.4, sill: 0.9 }], runs: [{ wall: 1, modules: [m("wall_cabinet", 0.6, 1.5)] }], from: 0, wall: 1, s: 0, at: [0.015 + clearance] },
+  { name: "a wall cabinet round the corner from a window: clear of its sill", openings: [{ kind: "window", wall: 0, offset: 2.4, width: 1.2, height: 1.4, sill: 0.9 }], runs: [{ wall: 1, modules: [m("wall_cabinet", 0.6, 1.5)] }], from: 0, wall: 1, s: 0, at: [0.015] },
   { name: "a fridge to drawers that stand half under a window: they stay", openings: [window_], runs: [{ wall: 0, modules: [m("drawers", 0.6, 0.6), m("fridge", 0.6, 2.6)] }], from: 1, s: 2.0, at: [0.6, 2.0] },
   { name: "drawers onto a fridge with a window behind it: the fridge goes the other way", openings: [window_], runs: [{ wall: 0, modules: [m("fridge", 0.6, 1.0), m("drawers", 0.6, 2.6)] }], from: 1, s: 1.1, at: [1.7, 1.1] },
   { name: "past the units of another run of the wall: they step aside", runs: [{ wall: 0, modules: [m("drawers", 0.6, 0.6)] }, { wall: 0, modules: [m("doors", 0.6, 2.4)] }], run: 1, from: 0, s: 1.1, at: [1.1], others: [0.5] },
@@ -141,6 +142,14 @@ test("sizes given to a unit where it stands", async () => {
   const open_ = await open([], { ...big, height: 2.2 }), free = open_.drag({ module: m("fridge", 0.6, 0, { height: 2.3 }), from: null, grab: 0.3, point: { x: 2.6, y: 2.3 }, metresPerPixel: 0.005 });
   assert.ok(free.line.wall < 0 && !free.ok && /higher than the room/.test(free.why), `on open floor too: ${JSON.stringify([free.line.wall, free.why])}`);
   assert.match(low.spot(m("boiler", 0.45, 0, { model: "combi_45" }), null).why, /higher than the room/, "a boiler too high to hang there");
+  // A shelf hung by its board's height hangs there on the page as on the server, the room over its board ending at the
+  // ceiling; made a wall cabinet, it hangs where that comes.
+  const shelves = await open([{ wall: 0, modules: [m("wall_shelf", 0.6, 0.3)] }], { height: 2.7 }), [shelf] = shelves.spec.runs[0].modules;
+  const hung = await put(shelves, shelves.change(from, { ...shelf, bottom: 2.4 }), from), { analysis } = await ask("/api/build", hung.spec);
+  const { z0, z1 } = hung.layout.placedAt({ type: "module", ...from }).unit;
+  assert.deepEqual([hung.unit.bottom, z0, z1], [2.4, analysis.uppers[0].z0, analysis.uppers[0].z1]);
+  assert.ok(near(z1, 2.7), `the room over its board ends at the ceiling: ${z1}`);
+  assert.equal(shelves.ofKind({ ...shelf, bottom: 2.4 }, "wall_cabinet").bottom, undefined);
 });
 
 test("a window leaves a hood over an electric cooker no room: one lower than the hood says, one higher", async () => {
@@ -177,7 +186,7 @@ test("a new unit: above the base unit selected or beside it, a hood over the hob
   // the hob (the one selected).
   const window_ = { kind: "window", wall: 0, offset: 0, width: 1.2, height: 1.2, sill: 1 };
   for (const [name, modules, openings, kind, index, want] of [
-    ["a wall cabinet where a window leaves room over the drawers", [m("drawers", 0.9, 1), m("wall_cabinet", 0.6, 1.9)], [window_], "wall_cabinet", 0, Math.round((1.2 + clearance) * 1000)],
+    ["a wall cabinet where a window leaves room over the drawers", [m("drawers", 0.9, 1), m("wall_cabinet", 0.6, 1.9)], [window_], "wall_cabinet", 0, 1200],
     ["a wall cabinet between two over the drawers", [m("drawers", 0.9, 1), m("wall_cabinet", 0.3, 1), m("wall_cabinet", 0.6, 1.9)], [], "wall_cabinet", 0, 1300],
     ["a hood beside a cabinet over the hob", [m("cooking", 0.6, 1), m("wall_cabinet", 0.6, 0.5)], [], "chimney_hood", 0, 1100],
     ["a hood over the second hob, selected", [m("cooking", 0.6, 0.2), m("drawers", 0.6, 0.8), m("cooking", 0.6, 2)], [], "chimney_hood", 2, 2000],
@@ -332,16 +341,16 @@ test("a door slides along its wall on the grid, lines up with a window, stays on
   const past = await built({ ...structuredClone(room), items: [], runs: [{ wall: 0, modules: [m("drawers", 0.6, 0), m("drawers", 0.9, 0.6), m("fridge", 0.6, 4)] }], room: { ...room.room, openings: [{ ...door, wall: 1 }], sizes: { width: 2.6, depth: 2.8 } } });
   const to = past.openingSpot(past.spec.room.openings[0], [0], 0);
   assert.ok(to.offset > 1.5 - 1e-6 && to.offset + door.width < 2.6 + 1e-6, `at ${to.offset}`);
-  // A new opening goes clear of what it keeps clear: a window not over a run whose worktop is too near its sill, and the
-  // clearance away from a tall unit beside it; a radiator behind units set off the wall farther than it reaches, not
+  // A new opening goes clear of what it keeps clear: a window over a run whose worktop passes under its sill, and up to
+  // a tall unit beside it; a radiator behind units set off the wall farther than it reaches, not
   // into flush ones, and out of the way through a door round the corner; a door clear of the units round the corner, of
   // a bench and of a radiator round the corner, and where its leaf has room to open, by a wall that leans over it, on
   // the fine grid when the grid has no start for that.
   const window_ = { kind: "window", width: 1.2, height: 1.4, sill: 0.9 }, radiator = { kind: "radiator", width: 0.8, height: 0.5, sill: 0.12 };
   const rect = (width) => ({ sizes: { width, depth: 2.8 } }), cut = { shape: "chamfer", sizes: { width: 2.1, depth: 2.1, cut_width: 1.8 } };
   for (const [name, opening, runs, items, openings, shape, walls, wall, offset] of [
-    ["a window off a run", window_, [{ wall: 0, modules: [m("drawers", 0.6, 1.5)] }], [], [], rect(3.6), undefined, 2, 1.2],
-    ["a window beside a tall unit", window_, [{ wall: 0, modules: [m("pantry", 0.65, 0)] }], [], [], rect(2), [0], 0, 0.8],
+    ["a window over a run whose worktop passes under its sill", window_, [{ wall: 0, modules: [m("drawers", 0.6, 1.5)] }], [], [], rect(3.6), undefined, 0, 1.2],
+    ["a window up to a tall unit", window_, [{ wall: 0, modules: [m("pantry", 0.65, 0)] }], [], [], rect(2), [0], 0, 0.7],
     ["a radiator behind units off the wall", radiator, [{ wall: 0, modules: [m("drawers", 0.9, 0, { gap: 0.2 }), m("drawers", 0.6, 1.4)] }], [], [], rect(2), [0], 0, 0.25],
     ["a radiator before a door round the corner", radiator, [], [], [{ ...door, wall: 1, offset: 0.05 }], rect(2), [0], 0, 0.2],
     ["a door beside units round the corner", door, [{ wall: 1, modules: [m("drawers", 0.6, 0)] }], [], [], rect(2), [0], 0, 0.25],

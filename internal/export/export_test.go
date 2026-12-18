@@ -6,12 +6,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/jpeg"
+	"maps"
 	"math"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Akaiko1/magicrooms/internal/catalog"
 	"github.com/Akaiko1/magicrooms/internal/plan"
@@ -330,15 +333,41 @@ func TestDrawings(t *testing.T) {
 
 func checkDrawings(t *testing.T, build func(*testing.T) (*catalog.Catalog, *plan.Spec, *plan.Analysis, *scene.Scene), want []string) {
 	cat, spec, a, sc := build(t)
-	drawing := Plan(cat, spec, a)
+	drawing := Plan(cat, spec, a, true)
 	all, wide := drawing, 0 // the units wide enough for their width
 	for _, placed := range a.Placed {
 		if placed.S1-placed.S0 >= minLabelled {
 			wide++
 		}
 	}
-	if sizes := legible(t, drawing); sizes["0"] == 0 || sizes["90"] == 0 || sizes["width"] != wide || sizes["triangle"] != map[bool]int{true: 3}[a.Triangle != nil] {
+	// A unit's distances to its wall's ends are shown when it is selected, one unit's at a time: each read with the rest.
+	units := unitDims.FindAllString(drawing, -1)
+	rest := unitDims.ReplaceAllString(drawing, "")
+	if sizes := legible(t, rest); sizes["0"] == 0 || sizes["90"] == 0 || sizes["width"] != wide || sizes["triangle"] != map[bool]int{true: 3}[a.Triangle != nil] {
 		t.Errorf("sizes the plan is without: %v", sizes)
+	}
+	walled := 0
+	for _, p := range slices.Concat(a.Placed, a.Uppers) {
+		if p.Line.Wall != plan.Island {
+			walled++
+		}
+	}
+	if len(units) != walled {
+		t.Errorf("%d units' distances to the walls for %d units at the walls", len(units), walled)
+	}
+	for _, unit := range units {
+		legible(t, rest+unit)
+	}
+	sheet := Plan(cat, spec, a, false)
+	legible(t, sheet) // a sheet has the running rows where the page has the units'
+	all += sheet
+	// The page's sheet leaves out its running rows, shown at its asking; the one that takes them in is wider.
+	view, asked := boxOf(drawing, "viewBox"), boxOf(drawing, "data-asked")
+	if len(asked) != 4 || !(asked[0] < view[0] && asked[1] < view[1] && asked[0]+asked[2] > view[0]+view[2] && asked[1]+asked[3] > view[1]+view[3]) {
+		t.Errorf("the sheet with the running rows %v does not take in the page's %v", asked, view)
+	}
+	if strings.Contains(sheet, "data-asked") {
+		t.Error("a sheet for a file shows what it has: nothing at its asking")
 	}
 	if groups := strings.Count(drawing, `class="module-group"`); groups != len(a.Placed) {
 		t.Errorf("%d module groups for %d modules", groups, len(a.Placed))
@@ -362,7 +391,7 @@ func checkDrawings(t *testing.T, build func(*testing.T) (*catalog.Catalog, *plan
 		if run >= 0 && !strings.Contains(elevation, fmt.Sprintf(`class="face-group" data-run="%d"`, run)) {
 			t.Errorf("wall %s has a run but its elevation none of its faces", plan.WallName(i))
 		}
-		if sizes["side"] == 0 || (sizes["0"] == 0) != (run < 0) {
+		if sizes["side"] == 0 || sizes["0"] == 0 { // how far each edge is from the corner, on every wall
 			t.Errorf("sizes the elevation of wall %s is without: %v", plan.WallName(i), sizes)
 		}
 		// The page selects a door or a window clicked on an elevation by its group's id.
@@ -379,7 +408,23 @@ func checkDrawings(t *testing.T, build func(*testing.T) (*catalog.Catalog, *plan
 	}
 }
 
-var text = regexp.MustCompile(`<text class="(dim-text|triangle-text|size)( side)?" x="([-\d.]+)" y="([-\d.]+)"(?: transform="rotate\(([-\d.]+)[^"]*")?[^>]*>(\d+)</text>`)
+var unitDims = regexp.MustCompile(`<g class="unit-dims" data-dims="[^"]*">.*?</g>`)
+
+// boxOf is a box a drawing's root gives in an attribute (x, y, width, height), none when it gives none.
+func boxOf(drawing, attribute string) []float64 {
+	found := regexp.MustCompile(`<svg [^>]*` + attribute + `="([^"]*)"`).FindStringSubmatch(drawing)
+	if found == nil {
+		return nil
+	}
+	var box []float64
+	for _, field := range strings.Fields(found[1]) {
+		v, _ := strconv.ParseFloat(field, 64)
+		box = append(box, v)
+	}
+	return box
+}
+
+var text = regexp.MustCompile(`<text class="(dim-text|triangle-text|size)( side)?" x="([-\d.]+)" y="([-\d.]+)"(?: transform="rotate\(([-\d.]+)[^"]*")?[^>]*>(-?\d+)</text>`)
 
 // legible finds two sizes written one way on a drawing that run into one another: their digits are 0.6 of the text's
 // height wide, and half a digit between them keeps them apart. It returns how many there are of each kind: along the
@@ -462,4 +507,146 @@ func TestClosedAgainstTheWall(t *testing.T) {
 			}
 		}
 	}
+}
+
+// An open shelf's board hangs where the plan says, its top so far from the ceiling as the elevation writes and as
+// thick and as high above the floor as the specification lists it; one of a plan saved before shelves could be hung
+// so hangs where it did then, 1732 mm up.
+func TestShelfBoard(t *testing.T) {
+	cat, spec, _, _ := kitchen(t)
+	spec.Room.Height = 2.7
+	spec.Runs = []plan.Run{{Wall: 0, Modules: []plan.Module{{Kind: "wall_shelf", Width: 0.6, At: 0.3}, {Kind: "wall_shelf", Width: 0.6, At: 1.2, Bottom: 2.375}}}}
+	a := plan.Analyse(cat, spec)
+	sc := scene.Build(cat, spec, a)
+	for i, want := range []float64{1.732, 2.375} {
+		low, high := math.Inf(1), math.Inf(-1)
+		for _, o := range sc.Objects {
+			if o.ID != fmt.Sprintf("module:0:%d", i) {
+				continue
+			}
+			for _, m := range o.Meshes {
+				for k := 2; k < len(m.Positions); k += 3 {
+					low, high = math.Min(low, float64(m.Positions[k])), math.Max(high, float64(m.Positions[k]))
+				}
+			}
+		}
+		if math.Abs(low-want) > 1e-4 || math.Abs(high-want-0.025) > 1e-4 {
+			t.Errorf("shelf %d: its board from %.4f to %.4f, want from %.4f", i, low, high, want)
+		}
+	}
+	if elevation := Elevation(cat, spec, a, sc, 0); !strings.Contains(elevation, ">300</text>") {
+		t.Error("the elevation does not write the board 300 mm from the ceiling")
+	}
+	var listed []string // how high each is and how far above the floor
+	for _, row := range unitRows(cat, spec, a) {
+		listed = append(listed, row[8]+" "+row[9])
+	}
+	if slices.Sort(listed); !slices.Equal(listed, []string{"25 1732", "25 2375"}) {
+		t.Errorf("the specification lists the boards %v high and above the floor", listed)
+	}
+}
+
+// A unit that runs past the end of its wall at the corner the plan measures from is less than nothing from it, the
+// same in each place that says how far: its own distances to the wall's ends, the plan's and the elevation's running
+// rows, the specification; legibly, as every drawing is.
+func TestPastItsWall(t *testing.T) {
+	cat, spec, a, _ := kitchen(t)
+	length := a.Walls[0].Length
+	spec.Items, spec.Runs = nil, []plan.Run{{Wall: 0, Modules: []plan.Module{{Kind: "doors", Width: 0.6, At: length - 0.55}, {Kind: "wall_cabinet", Width: 0.6, At: 0.3}}}}
+	for _, corner := range []string{plan.MeasureLeft, plan.MeasureRight} {
+		spec.MeasureFrom = corner
+		a := plan.Analyse(cat, spec)
+		checkDrawings(t, func(*testing.T) (*catalog.Catalog, *plan.Spec, *plan.Analysis, *scene.Scene) {
+			return cat, spec, a, scene.Build(cat, spec, a)
+		}, nil)
+		want := map[string]string{plan.MeasureLeft: "-50", plan.MeasureRight: mm(length - 0.55)}[corner]
+		page := Plan(cat, spec, a, true)
+		says := map[string]string{
+			"its distances to the wall's ends": regexp.MustCompile(`<g class="unit-dims" data-dims="0:0">.*?</g>`).FindString(page),
+			"the plan's running row":           regexp.MustCompile(`<g class="running">.*?</g>`).FindString(page),
+			"the elevation":                    Elevation(cat, spec, a, scene.Build(cat, spec, a), 0),
+		}
+		for where, drawn := range says {
+			if !strings.Contains(drawn, ">"+want+"</text>") {
+				t.Errorf("measured from the %s, %s does not write %s", corner, where, want)
+			}
+		}
+		if row := unitRows(cat, spec, a)[0]; row[4] != want {
+			t.Errorf("measured from the %s, the specification lists it %s from the corner, want %s", corner, row[4], want)
+		}
+	}
+}
+
+// The project's documents are made and written: the plan on a sheet at a scale, a sheet for each wall, and the
+// specification with each thing in the walls as far from the corner the plan measures from as the plan has it, a unit
+// as far off its wall too, an appliance given sizes of its own and a table as they are now, not as their models
+// came; a name the fonts cannot write all of still makes them.
+func TestDocuments(t *testing.T) {
+	cat, spec, a, sc := furnished(t)
+	spec.Name = "Кухня 厨房"
+	for _, corner := range []string{plan.MeasureLeft, plan.MeasureRight} {
+		spec.MeasureFrom = corner
+		documents, err := Documents(cat, spec, a, sc, time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := map[string]string{}
+		for _, document := range documents {
+			var file bytes.Buffer
+			if err := document.Doc.Write(&file); err != nil {
+				t.Fatalf("%s: %v", document.Suffix, err)
+			}
+			text[document.Suffix] = pdfText(t, file.Bytes())
+		}
+		if suffixes := slices.Sorted(maps.Keys(text)); !slices.Equal(suffixes, []string{"_elevations.pdf", "_plan.pdf", "_specification.pdf"}) {
+			t.Fatalf("documents %v", suffixes)
+		}
+		if text["_plan.pdf"] == "skip" {
+			continue
+		}
+		// The fridge on wall B: 800 wide from 300 along it, 730 deep, 100 off the wall; the small table made oval.
+		fridge := 0.3
+		if corner == plan.MeasureLeft {
+			fridge = a.Walls[1].Length - 0.3 - 0.8
+		}
+		want := []string{"Scale 1:", "Кухня ??", fmt.Sprintf("Sheet %d of %d", len(a.Walls), len(a.Walls)), "From the " + corner, "Corner bench", "Island",
+			fmt.Sprintf("B %d 100 800 730", int(math.Round(fridge*1000))), "Oval table 900 × 600"}
+		for i, o := range spec.Room.Openings {
+			distance := o.Offset // from the wall's start, its right corner as seen from the room
+			if corner == plan.MeasureLeft {
+				distance = a.Walls[o.Wall].Length - o.Offset - o.Width
+			}
+			want = append(want, fmt.Sprintf("%d %s %s %d %d", i+1, cat.Openings[o.Kind].Name, plan.WallName(o.Wall), int(math.Round(distance*1000)), int(math.Round(o.Width*1000))))
+		}
+		all := strings.Join(slices.Collect(maps.Values(text)), "\n")
+		all = regexp.MustCompile(`[ \t]+`).ReplaceAllString(all, " ")
+		for _, s := range want {
+			if !strings.Contains(all, s) {
+				t.Errorf("measured from the %s, the documents have no %q", corner, s)
+			}
+		}
+		if strings.Contains(all, "Small table") {
+			t.Error("the specification names the oval table as its model came")
+		}
+		if n := strings.Count(all, "resized"); n != 1 { // the fridge on wall B, not the one on the island as it comes
+			t.Errorf("%d appliances resized, want the one", n)
+		}
+	}
+}
+
+// pdfText is the text of a PDF file as pdftotext reads it, its lines laid out as on the page; "skip" with no
+// pdftotext to read it.
+func pdfText(t *testing.T, file []byte) string {
+	t.Helper()
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Log("no pdftotext to read the documents back")
+		return "skip"
+	}
+	var text, complaints bytes.Buffer
+	cmd := exec.Command("pdftotext", "-layout", "-enc", "UTF-8", "-", "-")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(file), &text, &complaints
+	if err := cmd.Run(); err != nil || complaints.Len() > 0 {
+		t.Fatalf("pdftotext: %v %s", err, complaints.String())
+	}
+	return text.String()
 }

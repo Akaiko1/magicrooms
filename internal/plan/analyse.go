@@ -114,6 +114,7 @@ func Analyse(cat *catalog.Catalog, spec *Spec) *Analysis {
 	a.checkRoom(cat, spec)
 	a.checkOpenings(cat, spec)
 	a.checkFit(cat, spec)
+	a.checkSills(cat, spec)
 	a.checkAppliances(cat, spec)
 	a.checkTriangle(cat)
 	a.checkLandings(cat)
@@ -180,18 +181,19 @@ func (a *Analysis) of(placed *Placed, check *Check) *Check {
 // blocked adds the check that a thing (what it is and does: "Tall unit stands") is in front of what an opening keeps
 // clear, and returns it for the caller to say what it is about.
 func (a *Analysis) blocked(cat *catalog.Catalog, spec *Spec, thing string, keep Keepout) *Check {
-	return a.note(Error, "blocked", 0.5, "%s in front of %s", thing, theOpening(cat, spec, keep.Opening))
+	return a.note(Error, "blocked", 0.5, "%s in front of %s", thing, a.theOpening(cat, spec, keep.Opening))
 }
 
 // openingNamed is an opening of the plan by its place there in the words of a message, what it is and where, to tell it
-// from another of its kind: "Door 400 mm along wall A"; theOpening the same after a verb.
-func openingNamed(cat *catalog.Catalog, spec *Spec, i int) string {
+// from another of its kind: "Door 400 mm from the left of wall A", from the corner the plan measures from; theOpening
+// the same after a verb.
+func (a *Analysis) openingNamed(cat *catalog.Catalog, spec *Spec, i int) string {
 	o := spec.Room.Openings[i]
-	return fmt.Sprintf("%s %s along wall %s", cat.Openings[o.Kind].Name, mm(o.Offset), WallName(o.Wall))
+	return fmt.Sprintf("%s %s from the %s of wall %s", cat.Openings[o.Kind].Name, mm(spec.Near(a.Walls[o.Wall].Length, o.Offset, o.Offset+o.Width)), spec.Corner(), WallName(o.Wall))
 }
 
-func theOpening(cat *catalog.Catalog, spec *Spec, i int) string {
-	return "the " + lower(openingNamed(cat, spec, i))
+func (a *Analysis) theOpening(cat *catalog.Catalog, spec *Spec, i int) string {
+	return "the " + lower(a.openingNamed(cat, spec, i))
 }
 
 // checkRoom: the walls go round a room, and what is in them has a height and, walked through, stands on the floor.
@@ -203,7 +205,7 @@ func (a *Analysis) checkRoom(cat *catalog.Catalog, spec *Spec) {
 	}
 	for i, opening := range spec.Room.Openings {
 		if wrong := cat.Openings[opening.Kind].Wrong(opening.Sill, opening.Height); wrong != "" {
-			a.about(i, opening, a.note(Error, "room", 0.5, "%s %s", openingNamed(cat, spec, i), wrong))
+			a.about(i, opening, a.note(Error, "room", 0.5, "%s %s", a.openingNamed(cat, spec, i), wrong))
 		}
 	}
 }
@@ -221,14 +223,14 @@ func (a *Analysis) about(i int, opening Opening, check *Check) *Check {
 func (a *Analysis) checkOpenings(cat *catalog.Catalog, spec *Spec) {
 	for i, one := range spec.Room.Openings {
 		if sweep := one.Sweep(a.Walls[one.Wall]); sweep != nil && !a.Outline.ContainsOutline(sweep) {
-			a.about(i, one, a.note(Error, "openings", 0.5, "%s opens into another wall", openingNamed(cat, spec, i)))
+			a.about(i, one, a.note(Error, "openings", 0.5, "%s opens into another wall", a.openingNamed(cat, spec, i)))
 		}
 		for j, other := range spec.Room.Openings[:i] {
 			if one.Wall != other.Wall || !cat.Openings[one.Kind].Through() || !cat.Openings[other.Kind].Through() ||
 				!geom.Shares(one.Offset, one.Offset+one.Width, other.Offset, other.Offset+other.Width) {
 				continue
 			}
-			a.about(i, one, a.note(Error, "openings", 0.5, "%s shares a stretch of its wall with %s", openingNamed(cat, spec, i), theOpening(cat, spec, j))).With = refOpening(j)
+			a.about(i, one, a.note(Error, "openings", 0.5, "%s shares a stretch of its wall with %s", a.openingNamed(cat, spec, i), a.theOpening(cat, spec, j))).With = refOpening(j)
 		}
 	}
 	for _, way := range a.Keepouts {
@@ -237,7 +239,7 @@ func (a *Analysis) checkOpenings(cat *catalog.Catalog, spec *Spec) {
 		}
 		for _, thing := range a.Keepouts {
 			if thing.solid() && collide([]body{thing.body()}, []body{way.body()}) {
-				a.about(thing.Opening, spec.Room.Openings[thing.Opening], a.blocked(cat, spec, openingNamed(cat, spec, thing.Opening)+" stands", way)).With = refOpening(way.Opening)
+				a.about(thing.Opening, spec.Room.Openings[thing.Opening], a.blocked(cat, spec, a.openingNamed(cat, spec, thing.Opening)+" stands", way)).With = refOpening(way.Opening)
 			}
 		}
 	}
@@ -285,7 +287,10 @@ func (a *Analysis) checkFit(cat *catalog.Catalog, spec *Spec) {
 			a.add(Error, "fit", over, unit, "%s is %s too high for the ceiling", unit.Name, mm(over))
 		}
 		if keep := a.inWayOf(*unit); keep != nil {
-			a.of(unit, a.blocked(cat, spec, unit.Name+" "+stands, *keep))
+			check := a.of(unit, a.blocked(cat, spec, unit.Name+" "+stands, *keep))
+			if gap, ok := a.clearOff(cat, spec, *unit, *keep); ok {
+				check.Message += fmt.Sprintf(": %s off the wall it stands clear of it", mm(gap))
+			}
 		}
 		for j, other := range units[:i] {
 			if !collide(bodies[i], bodies[j]) {
@@ -297,6 +302,40 @@ func (a *Analysis) checkFit(cat *catalog.Catalog, spec *Spec) {
 				into = fmt.Sprintf("%s %s into %s", stands, mm(excess), lower(other.Name))
 			}
 			a.add(Error, "overlap", excess, unit, "%s %s", unit.Name, into).With = refUnit(other)
+		}
+	}
+}
+
+// clearOff is how far off its wall a unit on the floor stands clear of a thing standing before the wall in its way
+// (a radiator), false when no distance it may stand off does.
+func (a *Analysis) clearOff(cat *catalog.Catalog, spec *Spec, unit Placed, keep Keepout) (float64, bool) {
+	if !keep.solid() || keep.Wall != unit.Line.Wall || !catalog.OnFloor(unit.Kind.Row) {
+		return 0, false
+	}
+	module := spec.Runs[unit.Run].Modules[unit.Index]
+	module.Gap = keep.Zone.Origin.Sub(unit.Line.Origin).Dot(unit.Line.Normal) + keep.Zone.Depth
+	return module.Gap, module.Gap <= cat.Kitchen.Sizes.WallGap+1e-9 && a.inWayOf(place(cat, unit.Line, unit.Run, unit.Index, module, a.ceiling)) == nil
+}
+
+// checkSills: a base run stands before a window of its wall (Analysis.lets) with its worktop under the window's sill,
+// by rules.window_sill_over_worktop or more: said once for each unit and window.
+func (a *Analysis) checkSills(cat *catalog.Catalog, spec *Spec) {
+	margin := cat.Kitchen.Rules.WindowSillOverWorktop
+	for i := range a.Placed {
+		unit := &a.Placed[i]
+		if unit.Kind.Row != catalog.RowBase {
+			continue
+		}
+		for j, opening := range spec.Room.Openings {
+			if cat.Openings[opening.Kind].Clear != catalog.ClearLight || opening.Wall != unit.Line.Wall || !geom.Shares(unit.S0, unit.S1, opening.Offset, opening.Offset+opening.Width) {
+				continue
+			}
+			switch under := opening.Sill - unit.slab.Z1; {
+			case under < -1e-6:
+				a.add(Warning, "sill", -under, unit, "%s rises %s over the sill of %s: its worktop runs into the window", unit.Name, mm(-under), a.theOpening(cat, spec, j)).With = refOpening(j)
+			case under < margin-1e-6:
+				a.add(Warning, "sill", margin-under, unit, "%s is %s under the sill of %s: %s or more is wanted", unit.Name, mm(under), a.theOpening(cat, spec, j), mm(margin)).With = refOpening(j)
+			}
 		}
 	}
 }

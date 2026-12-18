@@ -27,6 +27,11 @@ export const OPENING_ICONS = {
   radiator: '<path d="M3 6h12v8H3zM6 6v8M9 6v8M12 6v8"/>',
   riser: '<circle cx="9" cy="9" r="4"/><path d="M9 2v3M9 13v3"/>',
 };
+// An arch's top, in a box of 24 by 24 as the door's ways are drawn: round (it rises) and flat.
+export const ARCH_TOPS = {
+  round: '<path class="line" d="M6 21V11a6 6 0 0 1 12 0v10M2 21h4M18 21h4"/>',
+  flat: '<path class="line" d="M6 21V5h12v16M2 21h4M18 21h4"/>',
+};
 export const SPACE_GLYPHS = {
   kitchen: '<path d="M2 9h16M3 9v8h14V9M5 6.5h3M12 6.5h3"/><path d="M8 12h4"/>',
   bathroom: '<path d="M2 10h16v2a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4zM5 10V4a2 2 0 0 1 4 0M6 16l-1 2M14 16l1 2"/>',

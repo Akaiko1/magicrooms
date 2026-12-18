@@ -31,6 +31,10 @@ How the planner behaves in detail, what it writes, and what you can change in it
 | JSON | JavaScript Object Notation: the plan files and the API's data |
 | MIT | the MIT Licence of three.js |
 | NKBA | National Kitchen & Bath Association (United States): the planning rules come from its guidelines |
+| PDF | Portable Document Format: the project's documents to print |
+| A3, A4 | the ISO 216 paper sizes the documents print on: 420 × 297 mm and 210 × 297 mm |
+| GOST | Gosudarstvenny Standart, a Russian state standard: GOST 2.302 gives the series of drawing scales |
+| ISO | International Organization for Standardization |
 | SIL OFL | the Open Font Licence of SIL International: the IBM Plex fonts carry it |
 | PLY | Polygon File Format: the binary point cloud with normals, colours and classes |
 | RGB | red, green, blue: a point's colour |
@@ -83,14 +87,29 @@ set its sizes and the ceiling height in whole millimetres; a cut-out that does n
 The walls are lettered A, B, C… counter-clockwise from the bottom-left corner. The plan prints the
 letters beside the walls.
 
-Doors, arches, windows, radiators and the water riser stand in a wall, from an offset along it, each in
-its own sizes. *Opens* is how a door opens, drawn as the plan draws it: into the room or out of it,
+**Measured from a corner.** Every size along a wall is measured from one of its corners, as seen from the
+room: its left one, or with *Measured from: Right* (above the plan and the elevations) its right one, for
+the whole plan. The fields of where a unit or an opening stands (*From the left*, *From the right*) are
+from that corner to its nearer side, and so are the issues that name a place on a wall. Each elevation has
+a row under its widths of how far each edge along the wall is from that corner, 0 in the corner; *Corner
+sizes* above the plan shows the same rows outside its walls. A unit selected on the plan has its
+distances to its wall's ends drawn outside the wall, as the wall's own length is. A unit that runs past
+the end of its wall is less than nothing from that end, in each of these and in the fields. The plan
+file keeps the corner as `measure_from`: `"right"`, else left out for the left. A plan saved before
+there was a choice opens measured from the left: its units stand where they did, and *Right* gives the
+numbers it showed then.
+
+Doors, arches, windows, radiators and the water riser stand in a wall, at a distance from its corner,
+each in its own sizes. *Opens* is how a door opens, drawn as the plan draws it: into the room or out of it,
 with its hinges on one side or the other. An arch has a *rise*: how high its curve goes over its
 straight sides, 0 for a flat top.
 
-A door keeps its opening and its swing clear, an arch its opening. A window keeps what is higher than
-its sill from standing in front of its glass. A radiator keeps its own room: a unit can stand before it
-when it is set off the wall far enough. One stretch of a wall takes one opening through it; a radiator
+A door keeps its opening and its swing clear, an arch its opening. A window keeps its glass clear from
+the sill up: a tall unit or a wall cabinet stands beside it, up to its edge, not in front of it. A base
+run of its own wall stands under it; where its worktop rises over the sill, the plan warns
+(`rules.window_sill_over_worktop` in `catalog/kitchen.yaml` warns of one nearer the sill than that). A
+radiator keeps its own room: a unit can stand before it when it is set off the wall far enough, and the
+plan says how far. One stretch of a wall takes one opening through it; a radiator
 may hang under a window, but not in a door's swing or before an arch, round the corner either. A door
 that opens into the room needs room for its leaf to swing: by a corner cut off, a wall past it may lean
 over the door. A new door goes where its leaf clears the walls, unless that would put it before a unit or
@@ -125,9 +144,13 @@ A size that cannot be taken stays in its field with the reason under it, until y
 them, one press each. A base unit is as high as the worktop. When the others leave no room for a width,
 the reason says how much there is.
 
-**At the wall.** *From its start* is where the unit begins along its wall; the units beside it make
-room for it there, on its other side if they have to. *Off the wall* is the gap behind it, up to 300
-mm: what a fridge needs when there is a radiator or a pipe behind it.
+**At the wall.** *From the left* (or *the right*: see *Measured from a corner*) is how far the unit's
+nearer side is from its wall's corner; the units beside it make room for it there, on its other side if
+they have to. *Off the wall* is the gap behind it, up to 300
+mm: what a fridge needs when there is a radiator or a pipe behind it. An open shelf has *From the
+ceiling* too: from the ceiling down to the top of its board, as low as the wall cabinets hang. It comes
+45% up the wall cabinets (`wall_cabinet.shelf_at` in `catalog/kitchen.yaml`), and keeps the room over
+its board, up to the ceiling, for what stands on it: its *Height* is the board's and that room's.
 
 **An appliance's model** is the unit's own: select the unit, and the second list under *Kind and model*
 has the models it takes (an induction or a gas hob, 60 or 80 cm; a 60 or 70 cm fridge or a side by
@@ -249,22 +272,24 @@ about, or to see the work triangle on the plan.
 
 ## Saved files
 
-**Export** writes into `output/<plan name>/`, the plan as it is once every change asked for is made. The
-dialog closes when the files are saved; opened again, it lists them. The *Open* button reads a plan file
+**Export** writes into `output/<plan name>/`, the plan as it is once every change asked for is made:
+the project's documents, the model, the drawings and the plan file as they come checked, the point cloud
+when asked for. The dialog closes when the files are saved; opened again, it lists them. The *Open* button reads a plan file
 back. The plan you are working on is also kept in the browser's own storage, and is there when you open
 the planner again; *New* starts another. If a newer planner cannot open the plan kept there, it says why
 and offers it as a file.
 
 | File | What |
 |---|---|
-| `<name>.kitchen.json` | the plan as JSON: what it plans (`space`), room, layout, finishes, the runs (each unit's kind, width, `at`: where it starts along its wall, metres, and `model`: its appliance's), the tables with their models and `chairs`, the benches |
+| `<name>.kitchen.json` | the plan as JSON: what it plans (`space`), room, layout, finishes, the runs (each unit's kind, width, `at`: where it starts along its wall from the wall's start, its right corner as seen from the room, metres, and `model`: its appliance's), the tables with their models and `chairs`, the benches. An opening's `offset` is from the wall's start too, whatever `measure_from` says |
 | `<name>.glb` | the 3D model, glTF 2.0, y up, metres. Its nodes are named `<part> (<class>)`, and each node's extras hold the class key and id. Textures are embedded and tile at their real size |
+| `<name>_plan.pdf`, `<name>_elevations.pdf`, `<name>_specification.pdf` | the project's documents to print: the plan on an A3 sheet and each wall's elevation on one of its own, at the largest scale of the GOST 2.302 series that fits (all the walls at one), with the rows of sizes from the corner; the specification on A4: the room; each unit with what it holds (its appliance, and the one it holds besides, such as an oven under a hob), its wall, its distance from the corner (less than nothing for one that runs past the wall's end), how far off the wall it stands and its sizes, an open shelf as high as its board; what stands in the walls; each table and bench as it is now, its shape, sizes and chairs; the finishes. Each sheet has a title block: the plan's name, the sheet, its scale, the corner the sizes are from, the day it was made. The sheets and scales are `documents` in `catalog/kitchen.yaml` |
 | `<name>_plan.svg`, `<name>_wall_<A…>.svg` | the plan and the elevations, 1 unit = 1 mm |
 | `<name>.ply` | the point cloud, binary: `x y z` (metres, z up), `nx ny nz`, the colour as RGB (`red green blue`), `class`. The header names the classes; CloudCompare shows `class` as a scalar field |
 | `<name>.xyz` | the same points as text: `x y z r g b class` |
 
 What is left out of a plan file is as it comes: a unit's `depth`, `height` and `gap` (how far its back is
-off the wall), a table's `shape`, `width` and `depth`, a door's `hinge` (`"end"`: at the end of its
+off the wall), an open shelf's `bottom` (how high its board hangs, metres), a table's `shape`, `width` and `depth`, a door's `hinge` (`"end"`: at the end of its
 opening along the wall, else at its start) and `swing` (`"out"`: out of the room, else into it). A finish
 is a `texture`, a `colour`, or both for a recoloured texture.
 
@@ -342,6 +367,7 @@ edited it. Their numbers are in `kitchen.yaml`, `rules`.
 - **Dishwasher** within 900 mm of the sink (NKBA). **Sink** within 3 m of the water riser, for the
   drain's slope.
 - **Hob** not under a window. Nothing in a door's swing or in an arch.
+- **Window sill**: a worktop under a window stays under its sill.
 - **Openings**: one through a stretch of a wall; no radiator in a door's swing or before an arch; a door
   opening into the room swings clear of the walls.
 - **Seating**: every chair inside the room, off the units and the doors' way. Behind one that stands so
@@ -410,7 +436,8 @@ go vet ./... && go test ./...
 | `internal/catalog` | loads and checks the catalog |
 | `internal/plan` | the plan: room geometry, what doors and windows keep clear, the arrangement, the planning rules, where the chairs stand |
 | `internal/scene` | the plan in 3D: objects of one class each, meshes per material, UVs in metres |
-| `internal/export` | GLB, the point cloud (PLY, XYZ) and the drawings (SVG); an elevation is the scene's faces seen from the room |
+| `internal/export` | GLB, the point cloud (PLY, XYZ), the drawings (SVG) and the project's documents (PDF); an elevation is the scene's faces seen from the room |
+| `internal/pdf` | a PDF writer of its own: pages in mm, the IBM Plex fonts embedded as subsets, the planner's SVG drawings put on a page as vectors |
 | `internal/server` | the API and the page (`web/`, embedded into the binary): `edit.js` is where things may go, `session.js` the line of changes the server answers, `edits.js` what a person does to a plan, `hands.js` the pointer, the same in 3D and on the plan |
 | `internal/texture` | a texture's image, recoloured or as it is |
 | `internal/geom` | plane geometry |

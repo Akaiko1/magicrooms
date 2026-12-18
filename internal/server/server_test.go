@@ -42,7 +42,8 @@ func post(t *testing.T, server *httptest.Server, path string, body any) (int, []
 }
 
 // The page's path through the API: a new plan, a hand edit built, the model, the cloud, the files saved
-// and served; wrong requests refused with what is wrong.
+// and served, the plan's file made for Save As as a save writes it, which opens as it was; wrong requests
+// refused with what is wrong.
 func TestAPI(t *testing.T) {
 	server, out := start(t)
 	status, reply := post(t, server, "/api/new", map[string]string{"shape": "rectangle"})
@@ -59,6 +60,14 @@ func TestAPI(t *testing.T) {
 	}
 	spec := result.Spec
 	spec["name"] = "kitchen #1, 50% done"
+	// What a plan file keeps that a plan as it comes has not: the other corner, arches flat and round, a shelf hung.
+	spec["measure_from"] = "right"
+	room := spec["room"].(map[string]any)
+	room["openings"] = append(room["openings"].([]any),
+		map[string]any{"kind": "arch", "wall": 2, "offset": 0.2, "width": 0.9, "height": 2.0, "sill": 0, "rise": 0},
+		map[string]any{"kind": "arch", "wall": 2, "offset": 1.4, "width": 0.9, "height": 2.0, "sill": 0, "rise": 0.45})
+	run := spec["runs"].([]any)[0].(map[string]any)
+	run["modules"] = append(run["modules"].([]any), map[string]any{"kind": "wall_shelf", "width": 0.6, "at": 0, "bottom": 2.0})
 	for _, path := range []string{"/api/build", "/api/model", "/api/arrange"} {
 		if status, reply := post(t, server, path, spec); status != http.StatusOK {
 			t.Errorf("%s: %d %s", path, status, reply)
@@ -67,7 +76,7 @@ func TestAPI(t *testing.T) {
 	if status, reply := post(t, server, "/api/cloud", map[string]any{"spec": spec, "spacing": 0.03}); status != http.StatusOK || len(reply) < 1000 {
 		t.Errorf("cloud: %d, %d bytes", status, len(reply))
 	}
-	status, reply = post(t, server, "/api/save", map[string]any{"spec": spec, "formats": []string{"json", "glb", "svg"}})
+	status, reply = post(t, server, "/api/save", map[string]any{"spec": spec, "formats": []string{"json", "pdf", "glb", "svg"}})
 	if status != http.StatusOK {
 		t.Fatalf("save: %d %s", status, reply)
 	}
@@ -75,11 +84,13 @@ func TestAPI(t *testing.T) {
 		Files []struct{ Name, URL string } `json:"files"`
 	}
 	_ = json.Unmarshal(reply, &saved)
-	if len(saved.Files) != 2+4+1 {
+	if len(saved.Files) != 2+3+4+1 { // json and glb, the three documents, the four walls' drawings and the plan's
 		t.Errorf("saved %d files: %+v", len(saved.Files), saved.Files)
 	}
-	if _, err := os.Stat(filepath.Join(out, "kitchen #1, 50% done", "kitchen #1, 50% done.glb")); err != nil {
-		t.Error(err)
+	for _, name := range []string{"kitchen #1, 50% done.glb", "kitchen #1, 50% done_specification.pdf"} {
+		if _, err := os.Stat(filepath.Join(out, "kitchen #1, 50% done", name)); err != nil {
+			t.Error(err)
+		}
 	}
 	for _, file := range saved.Files {
 		response, err := http.Get(server.URL + file.URL)
@@ -87,6 +98,26 @@ func TestAPI(t *testing.T) {
 			t.Errorf("%s is not served: %v", file.URL, err)
 		}
 		response.Body.Close()
+	}
+	written, err := os.ReadFile(filepath.Join(out, "kitchen #1, 50% done", "kitchen #1, 50% done.kitchen.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, file := post(t, server, "/api/file", spec); status != http.StatusOK || !bytes.Equal(file, written) {
+		t.Errorf("file: %d, %d bytes where a save writes %d", status, len(file), len(written))
+	}
+	status, reply = post(t, server, "/api/open", json.RawMessage(written))
+	var opened struct {
+		Spec map[string]any `json:"spec"`
+	}
+	if err := json.Unmarshal(reply, &opened); status != http.StatusOK || err != nil {
+		t.Fatalf("open: %d %v %s", status, err, reply)
+	}
+	openings := opened.Spec["room"].(map[string]any)["openings"].([]any)
+	rises := []any{openings[len(openings)-2].(map[string]any)["rise"], openings[len(openings)-1].(map[string]any)["rise"]}
+	modules := opened.Spec["runs"].([]any)[0].(map[string]any)["modules"].([]any)
+	if shelf := modules[len(modules)-1].(map[string]any); opened.Spec["measure_from"] != "right" || rises[0] != nil || rises[1] != 0.45 || shelf["bottom"] != 2.0 {
+		t.Errorf("opened measured from %v, arches rising %v, the shelf %v", opened.Spec["measure_from"], rises, shelf)
 	}
 	for _, example := range []struct {
 		name, path string
@@ -167,7 +198,7 @@ func TestOldPlans(t *testing.T) {
 		now    string // what of the plan its version wrote another way
 	}{
 		"0.1.0-tangled":  {issues: []string{"The cut-out does not fit the room", "The table stands outside the room"}},
-		"0.1.0-openings": {issues: []string{"Door 429 mm along wall F has no height"}},
+		"0.1.0-openings": {issues: []string{"Door 4071 mm from the left of wall F has no height"}},
 		"before-0.1.0": {now: `{"space": "kitchen", "appliances": null,
 			"runs": [{"wall": 0, "modules": [{"kind": "fridge", "width": 0.7, "at": 0.1, "model": "free_70"}, {"kind": "drawers", "width": 0.6, "at": 0.8},
 				{"kind": "sink", "width": 0.6, "at": 1.4, "model": "single_60"}, {"kind": "dishwasher", "width": 0.6, "at": 2, "model": "built_in_60"},

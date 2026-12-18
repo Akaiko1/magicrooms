@@ -134,20 +134,26 @@ func stretchSets(cat *catalog.Catalog, spec *Spec, a *Analysis) ([][]stretch, []
 	minRun := cat.Kitchen.Arrange.PreferredWidth
 	var straight, corners, us, galleys [][]stretch
 	free := make([][]geom.Interval, len(a.Walls))
+	tall := tallModules(cat, nil)[0]
 	for i := range a.Walls {
+		stands := a.Free(a.stand(cat, i, tall))
 		for _, interval := range a.Free(a.stand(cat, i, unit(cat, "doors"))) {
-			if interval.Len() >= minRun {
-				free[i] = append(free[i], interval)
+			for _, s := range tallEnds(interval, stands, tall.Width) {
+				if s.Len() >= minRun {
+					free[i] = append(free[i], s)
+				}
 			}
 		}
 	}
-	endsAt := func(wall int, at float64) (geom.Interval, bool) {
+	// endingAt are the stretches of a wall that end at a corner of it, the whole one first.
+	endingAt := func(wall int, at float64) []geom.Interval {
+		var out []geom.Interval
 		for _, interval := range free[wall] {
 			if math.Abs(interval.Hi-at) < 1e-6 && at > 0 || at == 0 && interval.Lo < 1e-6 {
-				return interval, true
+				out = append(out, interval)
 			}
 		}
-		return geom.Interval{}, false
+		return out
 	}
 	for i, wall := range a.Walls {
 		for _, interval := range free[i] {
@@ -157,25 +163,36 @@ func stretchSets(cat *catalog.Catalog, spec *Spec, a *Analysis) ([][]stretch, []
 			continue
 		}
 		j := (i + 1) % len(a.Walls)
-		first, ok1 := endsAt(i, wall.Length)
-		second, ok2 := endsAt(j, 0)
-		if !ok1 || !ok2 || first.Len() < depth+minRun || second.Len() < depth+minRun {
-			continue
-		}
-		corners = append(corners,
-			[]stretch{{wall: i, lo: first.Lo, hi: first.Hi, cornerHi: true, ownHi: true}, {wall: j, lo: depth, hi: second.Hi, cornerLo: true}},
-			[]stretch{{wall: i, lo: first.Lo, hi: first.Hi - depth, cornerHi: true}, {wall: j, lo: 0, hi: second.Hi, cornerLo: true, ownLo: true}})
 		k := (j + 1) % len(a.Walls)
-		whole, ok3 := endsAt(j, 0)
-		third, ok4 := endsAt(k, 0)
-		if a.Walls[j].NextConvex90 && ok3 && ok4 && math.Abs(whole.Hi-a.Walls[j].Length) < 1e-6 && third.Len() >= depth+minRun {
-			us = append(us,
-				[]stretch{{wall: i, lo: first.Lo, hi: first.Hi - depth, cornerHi: true},
-					{wall: j, lo: 0, hi: whole.Hi, cornerLo: true, ownLo: true, cornerHi: true, ownHi: true},
-					{wall: k, lo: depth, hi: third.Hi, cornerLo: true}},
-				[]stretch{{wall: i, lo: first.Lo, hi: first.Hi, cornerHi: true, ownHi: true},
-					{wall: j, lo: depth, hi: whole.Hi - depth, cornerLo: true, cornerHi: true},
-					{wall: k, lo: 0, hi: third.Hi, cornerLo: true, ownLo: true}})
+		wholes := endingAt(j, 0)
+		for _, first := range endingAt(i, wall.Length) {
+			for _, second := range wholes {
+				if first.Len() < depth+minRun || second.Len() < depth+minRun {
+					continue
+				}
+				corners = append(corners,
+					[]stretch{{wall: i, lo: first.Lo, hi: first.Hi, cornerHi: true, ownHi: true}, {wall: j, lo: depth, hi: second.Hi, cornerLo: true}},
+					[]stretch{{wall: i, lo: first.Lo, hi: first.Hi - depth, cornerHi: true}, {wall: j, lo: 0, hi: second.Hi, cornerLo: true, ownLo: true}})
+			}
+			if len(wholes) == 0 || !a.Walls[j].NextConvex90 || math.Abs(wholes[0].Hi-a.Walls[j].Length) > 1e-6 || first.Len() < depth+minRun {
+				continue
+			}
+			whole := wholes[0]
+			if whole.Len() < depth+minRun {
+				continue
+			}
+			for _, third := range endingAt(k, 0) {
+				if third.Len() < depth+minRun {
+					continue
+				}
+				us = append(us,
+					[]stretch{{wall: i, lo: first.Lo, hi: first.Hi - depth, cornerHi: true},
+						{wall: j, lo: 0, hi: whole.Hi, cornerLo: true, ownLo: true, cornerHi: true, ownHi: true},
+						{wall: k, lo: depth, hi: third.Hi, cornerLo: true}},
+					[]stretch{{wall: i, lo: first.Lo, hi: first.Hi, cornerHi: true, ownHi: true},
+						{wall: j, lo: depth, hi: whole.Hi - depth, cornerLo: true, cornerHi: true},
+						{wall: k, lo: 0, hi: third.Hi, cornerLo: true, ownLo: true}})
+			}
 		}
 	}
 	for i, wall := range a.Walls {
@@ -281,6 +298,28 @@ func placeIsland(cat *catalog.Catalog, a *Analysis, set []stretch) *stretch {
 		}
 	}
 	return nil
+}
+
+// tallEnds is a stretch a base run may take and, for an end of it where a tall unit as wide may not stand (before a
+// window's glass), the stretch cut back to where one may: the arrangement stands its tall units at an end.
+func tallEnds(stretch geom.Interval, stands []geom.Interval, width float64) []geom.Interval {
+	takes := func(lo, hi float64) bool {
+		return slices.ContainsFunc(stands, func(s geom.Interval) bool { return s.Lo <= lo+1e-6 && hi <= s.Hi+1e-6 })
+	}
+	out := []geom.Interval{stretch}
+	for _, s := range stands {
+		lo, hi := math.Max(stretch.Lo, s.Lo), math.Min(stretch.Hi, s.Hi)
+		if hi-lo < width-1e-6 {
+			continue
+		}
+		if lo > stretch.Lo+1e-6 && !takes(stretch.Lo, stretch.Lo+width) {
+			out = append(out, geom.Interval{Lo: lo, Hi: stretch.Hi})
+		}
+		if hi < stretch.Hi-1e-6 && !takes(stretch.Hi-width, stretch.Hi) {
+			out = append(out, geom.Interval{Lo: stretch.Lo, Hi: hi})
+		}
+	}
+	return out
 }
 
 // candidates are the ways to share the appliances among a set's wall stretches.

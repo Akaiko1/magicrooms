@@ -75,6 +75,7 @@ type Kitchen struct {
 		Depth        float64 `yaml:"depth" json:"depth"`
 		AboveWorktop float64 `yaml:"above_worktop" json:"above_worktop"`
 		Shelf        float64 `yaml:"shelf" json:"shelf"`
+		ShelfAt      float64 `yaml:"shelf_at" json:"shelf_at"`
 	} `yaml:"wall_cabinet" json:"wall_cabinet"`
 	Tall struct {
 		Depth float64 `yaml:"depth" json:"depth"`
@@ -129,7 +130,65 @@ type Kitchen struct {
 		TableOver float64 `yaml:"table_over" json:"table_over"`
 		Table     string  `yaml:"table" json:"table"`
 	} `yaml:"bench" json:"bench"`
-	Rules Rules `yaml:"rules" json:"rules"`
+	Rules     Rules     `yaml:"rules" json:"rules"`
+	Documents Documents `yaml:"documents" json:"-"`
+}
+
+// Documents are the sheets of a plan's project documents, the PDF files of an export (export.Documents): mm of paper.
+type Documents struct {
+	DrawingSheet [2]float64 `yaml:"drawing_sheet"` // a drawing's sheet, wide by high
+	ListSheet    [2]float64 `yaml:"list_sheet"`    // the specification's
+	Margin       float64    `yaml:"margin"`        // from a sheet's edge to its frame
+	TitleBlock   float64    `yaml:"title_block"`   // the title block's height, along the frame's foot
+	Scales       []float64  `yaml:"scales"`        // 1:n a drawing may be drawn at, the larger first
+}
+
+// check says what of the documents' sheets cannot be: each leaves room inside its frame over its title block, and the
+// scales go from the largest down.
+func (d Documents) check() error {
+	for _, value := range []struct {
+		key    string
+		number float64
+	}{{"documents.margin", d.Margin}, {"documents.title_block", d.TitleBlock}} {
+		if err := positive(KitchenFile, value.key, value.number); err != nil {
+			return err
+		}
+	}
+	for _, sheet := range []struct {
+		key  string
+		size [2]float64
+	}{{"documents.drawing_sheet", d.DrawingSheet}, {"documents.list_sheet", d.ListSheet}} {
+		if least := 2*d.Margin + d.TitleBlock; !(sheet.size[0] > least && sheet.size[1] > least) {
+			return fileError(KitchenFile, sheet.key, "%v: wide and high, each more than the margins and the title block, %g", sheet.size, least)
+		}
+	}
+	if len(d.Scales) == 0 || slices.ContainsFunc(d.Scales, func(n float64) bool { return !(n > 0) }) || !slices.IsSorted(d.Scales) {
+		return fileError(KitchenFile, "documents.scales", "%v: one or more, each above 0, the larger scale (the smaller n) first", d.Scales)
+	}
+	return nil
+}
+
+// FinishName is what a finish is called: its texture's name, its colour's, either, or both (finishes.js, name).
+func (cat *Catalog) FinishName(finish Finish) string {
+	var parts []string
+	if finish.Texture != "" {
+		name := finish.Texture
+		if texture, ok := cat.Texture(finish.Texture); ok {
+			name = texture.Name
+		}
+		parts = append(parts, name)
+	}
+	if finish.Colour != "" {
+		shade := strings.ToUpper(finish.Colour)
+		for _, named := range cat.Colours {
+			if strings.EqualFold(named.Colour, finish.Colour) {
+				shade = named.Name
+				break
+			}
+		}
+		parts = append(parts, shade)
+	}
+	return strings.Join(parts, " · ")
 }
 
 // Sizes are the sizes a unit of a row, a table or a bench can be given by hand.
@@ -191,6 +250,13 @@ func (k Kitchen) WallBottom() float64 { return k.WorktopTop() + k.WallCabinet.Ab
 // TopLine is the height of the wall cabinets' and the tall units' tops.
 func (k Kitchen) TopLine() float64 { return k.WallBottom() + k.WallCabinet.Height }
 
+// ShelfBottom is how high an open shelf's board hangs as it comes; BoardTop is the top of a board hung from a height,
+// what its distance from the ceiling is measured to.
+func (k Kitchen) ShelfBottom() float64 {
+	return k.WallBottom() + k.WallCabinet.ShelfAt*k.WallCabinet.Height
+}
+func (k Kitchen) BoardTop(bottom float64) float64 { return bottom + k.WallCabinet.Shelf }
+
 // Rules are the planning rules (kitchen.yaml, rules).
 type Rules struct {
 	Aisle                 float64    `yaml:"aisle" json:"aisle"`
@@ -229,9 +295,11 @@ type Module struct {
 	Below float64 `yaml:"below" json:"below,omitempty"`
 	Above float64 `yaml:"above" json:"above,omitempty"`
 	// Worked out on loading: the size the unit comes in with each of its models ("" for one that holds no
-	// appliance), and what sets its height when it cannot be given by hand.
+	// appliance), what sets its height when it cannot be given by hand, and how low it may hang when it may be
+	// hung at a height of its own (an open shelf: as low as the wall cabinets), else 0.
 	Sizes    map[string]Size `yaml:"-" json:"sizes"`
 	HeightBy string          `yaml:"-" json:"height_by,omitempty"`
+	Lowest   float64         `yaml:"-" json:"lowest,omitempty"`
 }
 
 // Size is how big a unit comes: across its wall, from its back to its front (a worktop included), from its
@@ -252,9 +320,10 @@ func (m Module) MarshalJSON() ([]byte, error) {
 		module
 		Own     bool   `json:"own"`
 		Chimney bool   `json:"chimney"`
+		Shelf   bool   `json:"shelf"`
 		Floor   bool   `json:"floor"`
 		Model   string `json:"model"`
-	}{module(m), m.AsModel(), m.Chimney(), OnFloor(m.Row), m.ModelID("")})
+	}{module(m), m.AsModel(), m.Chimney(), m.Shelf(), OnFloor(m.Row), m.ModelID("")})
 }
 
 // ModelID is the model of what the unit holds: the one named, for "" the one it comes with.
@@ -334,8 +403,12 @@ const (
 	ShapeRound     = "round"
 )
 
-// TableShapes are the shapes of a table, in the order of the form.
-var TableShapes = []string{ShapeRound, ShapeOval, ShapeRectangle}
+// TableShapes are the shapes of a table, in the order of the form; TableNames what a table of each is called, on the
+// page's tray and in the specification.
+var (
+	TableShapes = []string{ShapeRound, ShapeOval, ShapeRectangle}
+	TableNames  = map[string]string{ShapeRound: "Round table", ShapeOval: "Oval table", ShapeRectangle: "Dining table"}
+)
 
 // Material is a material no finish picker chooses (materials.yaml, materials).
 type Material struct {
@@ -697,7 +770,7 @@ func (cat *Catalog) checkKitchen() error {
 		{"base.front", k.Base.Front}, {"base.gap", k.Base.Gap}, {"base.max_door", k.Base.MaxDoor}, {"worktop.thickness", k.Worktop.Thickness},
 		{"worktop.depth", k.Worktop.Depth}, {"worktop.island_depth", k.Worktop.IslandDepth},
 		{"wall_cabinet.height", k.WallCabinet.Height}, {"wall_cabinet.depth", k.WallCabinet.Depth},
-		{"wall_cabinet.above_worktop", k.WallCabinet.AboveWorktop}, {"wall_cabinet.shelf", k.WallCabinet.Shelf},
+		{"wall_cabinet.above_worktop", k.WallCabinet.AboveWorktop}, {"wall_cabinet.shelf", k.WallCabinet.Shelf}, {"wall_cabinet.shelf_at", k.WallCabinet.ShelfAt},
 		{"tall.depth", k.Tall.Depth}, {"handle.length", k.Handle.Length}, {"handle.thickness", k.Handle.Thickness},
 		{"handle.standoff", k.Handle.Standoff}, {"filler.min", k.Filler.Min}, {"filler.max", k.Filler.Max},
 		{"hood.above_electric", k.Hood.AboveElectric}, {"hood.above_gas", k.Hood.AboveGas},
@@ -711,13 +784,15 @@ func (cat *Catalog) checkKitchen() error {
 		{"rules.landing_fridge", k.Rules.LandingFridge}, {"rules.prep", k.Rules.Prep},
 		{"rules.dishwasher_to_sink", k.Rules.DishwasherToSink}, {"rules.sink_to_riser", k.Rules.SinkToRiser},
 		{"rules.door_clearance", k.Rules.DoorClearance}, {"rules.seating", k.Rules.Seating},
-		{"rules.window_sill_over_worktop", k.Rules.WindowSillOverWorktop},
 		{"rules.boiler_to_hob", k.Rules.BoilerToHob}, {"rules.boiler_front", k.Rules.BoilerFront},
 		{"table.top", k.Table.Top}, {"table.under", k.Table.Under}, {"table.leg", k.Table.Leg}, {"bench.seat", k.Bench.Seat}, {"bench.seat_depth", k.Bench.SeatDepth}, {"bench.table_over", k.Bench.TableOver},
 	} {
 		if err := positive(KitchenFile, value.key, value.number); err != nil {
 			return err
 		}
+	}
+	if k.WallCabinet.ShelfAt >= 1 || k.WallCabinet.Shelf >= (1-k.WallCabinet.ShelfAt)*k.WallCabinet.Height {
+		return fileError(KitchenFile, "wall_cabinet.shelf_at", "%g: a share of the wall cabinets' height under 1, leaving room over the shelf's board", k.WallCabinet.ShelfAt)
 	}
 	if k.Chair.Tuck > 0.5 {
 		return fileError(KitchenFile, "chair.tuck", "%g: a share of the chair's depth, up to half: its middle stays before the table", k.Chair.Tuck)
@@ -745,8 +820,19 @@ func (cat *Catalog) checkKitchen() error {
 	if k.Worktop.Depth < k.Base.Depth+k.Base.Front {
 		return fileError(KitchenFile, "worktop.depth", "%g is less than the base cabinets with their fronts, %g", k.Worktop.Depth, k.Base.Depth+k.Base.Front)
 	}
-	if k.Worktop.WallGap < 0 || k.Base.PlinthSetback < 0 || k.Sizes.WallGap < 0 {
-		return fileError(KitchenFile, "worktop.wall_gap, base.plinth_setback, sizes.wall_gap", "0 or more")
+	for _, value := range []struct {
+		key    string
+		number float64
+	}{
+		{"worktop.wall_gap", k.Worktop.WallGap}, {"base.plinth_setback", k.Base.PlinthSetback}, {"sizes.wall_gap", k.Sizes.WallGap},
+		{"rules.window_sill_over_worktop", k.Rules.WindowSillOverWorktop},
+	} {
+		if !(value.number >= 0) {
+			return fileError(KitchenFile, value.key, "is %g: 0 or more", value.number)
+		}
+	}
+	if err := k.Documents.check(); err != nil {
+		return err
 	}
 	if k.Bench.TableOver >= k.Bench.SeatDepth {
 		return fileError(KitchenFile, "bench.table_over", "%g: less than the seat's depth, %g", k.Bench.TableOver, k.Bench.SeatDepth)
@@ -996,6 +1082,9 @@ func (cat *Catalog) checkModels() error {
 			models = []string{""}
 		}
 		module.Sizes, module.HeightBy = map[string]Size{}, heightBy(*module)
+		if module.Shelf() {
+			module.Lowest = cat.Kitchen.WallBottom()
+		}
 		for _, id := range models {
 			model, _ := cat.Appliance(module.Holds, id)
 			size := cat.size(*module, model)
@@ -1051,6 +1140,8 @@ func (cat *Catalog) size(module Module, model Appliance) Size {
 	switch {
 	case module.Chimney():
 		size.Bottom = k.WorktopTop() + math.Min(k.Hood.AboveElectric, k.Hood.AboveGas)
+	case module.Shelf():
+		size.Bottom, size.Height = k.ShelfBottom(), k.TopLine()-k.ShelfBottom() // the board, and room over it for what stands on it
 	case module.Row == RowWall:
 		size.Bottom = k.WallBottom()
 	}

@@ -814,8 +814,7 @@ func (b *builder) uppers() {
 		switch {
 		case unit.Kind.Shelf():
 			o := b.object(id, unit.Kind.Class, unit.Name, unit.Run, unit.Index, "wall_fronts")
-			z := bottom + (top-bottom)*0.45
-			o.box("wall_fronts", f, unit.S0, unit.S1, unit.Gap, unit.Depth, z, z+k.WallCabinet.Shelf, 0, hidden&FaceBack|b.ends(unit))
+			o.box("wall_fronts", f, unit.S0, unit.S1, unit.Gap, unit.Depth, bottom, k.BoardTop(bottom), 0, hidden&FaceBack|b.ends(unit))
 			continue
 		case unit.Kind.Chimney():
 			b.chimneyHood(f, unit, id)

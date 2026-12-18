@@ -1,5 +1,6 @@
-// The export: which files are saved, and those saved last.
-import { $, el } from "./dom.js";
+// The export: which files are saved, and those saved last; and the plan's own file, saved as the person chooses.
+import { $, download, el } from "./dom.js";
+import { Refusal } from "./session.js";
 
 export class Exporter {
   constructor(app) {
@@ -70,3 +71,73 @@ export class Exporter {
 
 const weight = (bytes) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1e3))} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
 const files = ({ files: { length } }) => `${length} ${length === 1 ? "file" : "files"} saved`;
+
+// PlanFile saves the plan's file under a name the person chooses: where they choose through the browser's own Save
+// dialog where it has one (Chrome, Edge), else as a download named in the page's dialog. The plan then takes the name,
+// as a document saved as another does.
+export class PlanFile {
+  constructor(app) {
+    this.app = app;
+    this.form = $("saveAsForm");
+    this.form.addEventListener("submit", (e) => this.named(e));
+    $("saveAsCancel").addEventListener("click", () => $("saveAsDialog").close());
+  }
+
+  // saveAs takes a size or a name being typed first, then asks where, under the name the plan is to have by then. The
+  // browser's dialog only opens straight from the key or the click, before anything is waited for.
+  saveAs() {
+    const { app } = this, suffix = app.served.file, name = app.panel.typedName();
+    document.activeElement?.blur?.();
+    if (!window.showSaveFilePicker) return this.ask(name);
+    window.showSaveFilePicker({ suggestedName: name + suffix, types: [{ description: "Magic Rooms plan", accept: { "application/json": [".json"] } }] }).then(
+      async (handle) => {
+        const write = async (text) => { const out = await handle.createWritable(); await out.write(text); await out.close(); };
+        // A file name the plan cannot have leaves the plan its own.
+        let why = await this.save(stem(handle.name, suffix), write);
+        if (why instanceof Refusal) why = await this.save(app.session.spec.name, write);
+        app.toast(why ? `The plan is not saved: ${why.message || why}` : `Saved as ${handle.name}`);
+      },
+      (error) => { if (error.name !== "AbortError") app.toast(`The plan is not saved: ${error.message}`); });
+  }
+
+  // ask is the page's own dialog for a browser without one: the name, the plan file's ending shown after it. Enter in
+  // the name saves; Cancel and Escape close it.
+  ask(suggested) {
+    const { form, app } = this, { name } = form.elements;
+    $("saveAsSuffix").textContent = app.served.file;
+    this.say("");
+    name.value = suggested;
+    $("saveAsDialog").showModal();
+    name.select();
+  }
+
+  async named(e) {
+    e.preventDefault();
+    const name = this.form.elements.name.value.trim(), file = name + this.app.served.file;
+    const why = await this.save(name, (text) => download(file, text));
+    if (why) return this.say(why.message || why);
+    $("saveAsDialog").close();
+    this.app.toast(`Downloaded ${file}`);
+  }
+
+  say(text) { Object.assign($("saveAsNote"), { textContent: text, hidden: !text }); }
+
+  // save writes the file of the plan as it is once all asked before is done, under a name, and answers null, or why not
+  // (a Refusal for a name the plan cannot have). The plan takes the name once the file is written, so a file that is not
+  // changes nothing; a plan renamed meanwhile keeps its own.
+  async save(name, write) {
+    const { app } = this, { session } = app, settled = await session.settled();
+    if (settled) return settled;
+    const was = session.spec.name;
+    try {
+      await write(await app.post("/api/file", { ...session.spec, name }, "text"));
+    } catch (error) {
+      return error;
+    }
+    if (name !== was && session.spec.name === was) app.tell(app.edits.rename(name));
+    return null;
+  }
+}
+
+// stem is a file's name without the plan file's ending, or a plain .json one.
+const stem = (file, suffix) => file.replace(new RegExp(`(${suffix.replace(/\./g, "\\.")}|\\.json)$`, "i"), "");

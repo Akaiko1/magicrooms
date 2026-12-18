@@ -2,43 +2,53 @@
 // inspector.
 import { choice, el, fieldNote, measure, seg, svgIcon } from "./dom.js";
 import { angleOf } from "./edit.js";
-import { OPENING_ICONS } from "./glyphs.js";
+import { ARCH_TOPS, OPENING_ICONS } from "./glyphs.js";
 
-// SIZES are what an opening has, of those its kind has: a short label, from where it is measured, and why one is
-// not shown, "" for one that is (as all are with no off).
+// fromCorner is how far along its wall a thing is, as a field says: from the corner the plan measures from (Layout.corner)
+// to its nearer side.
+export const fromCorner = (lay) => ({ label: `From the ${lay.corner}`, title: `From the wall's ${lay.corner} corner, as seen from the room, to its nearer side` });
+
+// SIZES are what an opening has, of those its kind has: a short label, from where it is measured (each a function of the
+// layout where that is the plan's to say), and why one is not shown, "" for one that is (as all are with no off). The
+// offset is shown and typed from the corner the plan measures from, its nearer edge (read, write).
 const SIZES = [
-  { key: "offset", label: "Offset", title: "From the wall's start to its near edge", of: () => true },
+  { key: "offset", label: (lay) => fromCorner(lay).label, title: (lay) => fromCorner(lay).title, of: () => true,
+    read: ({ wall, offset, width }, lay) => lay.near(lay.walls[wall], offset, offset + width),
+    write: (opening, value, lay) => { opening.offset = lay.startAt(lay.walls[opening.wall], value, opening.width); } },
   { key: "width", label: "Width", of: () => true },
   { key: "height", label: "Height", of: (kind, { height }) => height > 0 },
   { key: "sill", label: "Sill", title: "Its bottom, above the floor", of: (kind, { height }) => height > 0, off: ({ sill }, { clear }) => (clear !== "passage" || sill > 0 ? "" : "It stands on the floor") }, // one that does not can be put there
-  { key: "rise", label: "Rise", title: "How high its curve rises over its straight sides: 0 for a flat arch, half its width for a round one", of: (kind) => kind === "arch" },
+  { key: "rise", label: "Rise", title: "How high its curve rises over its straight sides: half its width for a half circle", of: (kind) => kind === "arch", off: ({ rise }) => (rise > 0 ? "" : "Its top is flat") },
 ];
 
 // range is what a size of an opening may be in its wall and under the ceiling, the others as they are.
 function range(key, opening, lay) {
   const { wall, offset, width, height, sill, rise = 0 } = opening, { hi } = lay.ends(lay.walls[wall]), ceiling = lay.spec.room.height, least = lay.edit.fine;
-  return { offset: lay.offsets(opening), width: [least, hi - offset], height: [Math.max(least, rise), ceiling - sill], sill: [0, ceiling - height], rise: [0, height] }[key];
+  return { offset: lay.nearLimits(lay.walls[wall], lay.offsets(opening), width), width: [least, hi - offset], height: [Math.max(least, rise), ceiling - sill], sill: [0, ceiling - height], rise: [0, height] }[key];
 }
 
-// openingFields are those of an opening of a kind, ref() its place in the plan now: wall, sizes by key, opens for a
-// door, the note of what was refused, and show(opening), which brings them to the plan.
+// openingFields are those of an opening of a kind, ref() its place in the plan now: wall, sizes by key, the form its kind
+// has to choose (how a door opens, an arch's top), the note of what was refused, and show(opening), which brings them to
+// the plan.
 export function openingFields({ session, edits, catalog, served, tell, toast }, kind, ref) {
   const note = fieldNote(toast), own = () => session.spec.room.openings[ref().index];
   const list = choice({ label: "Wall", pick: (to) => tell(edits.openingTo(ref(), Number(to))) }), wall = el("label", { className: "field" }, el("span", { textContent: list.label }), list);
-  const sizes = Object.fromEntries(SIZES.filter(({ of }) => of(kind, catalog.openings[kind])).map(({ key, label, title }) => [key, measure({
-    label, title, note, name: key, range: () => range(key, own(), session.layout),
-    commit: (value) => edits.opening(ref(), (opening) => { opening[key] = value; }),
+  const laid = (text) => (typeof text === "function" ? () => text(session.layout) : text);
+  const sizes = Object.fromEntries(SIZES.filter(({ of }) => of(kind, catalog.openings[kind])).map(({ key, label, title, write = (opening, value) => { opening[key] = value; } }) => [key, measure({
+    label: laid(label), title: laid(title), note, name: key, range: () => range(key, own(), session.layout),
+    commit: (value) => edits.opening(ref(), (opening, spec, at, lay) => write(opening, value, lay)),
   })]));
-  const opens = kind === "door" && opensSeg(served.doors, (way) => tell(edits.opening(ref(), (opening) => Object.assign(opening, way))));
-  return { note, wall, sizes, opens, show(opening) {
+  const change = (to) => tell(edits.opening(ref(), (opening) => Object.assign(opening, to(opening))));
+  const form = { door: () => opensSeg(served.doors, (way) => change(() => way)), arch: () => topSeg((top) => change((opening) => ({ rise: top === "flat" ? 0 : opening.rise || Math.min(opening.width / 2, range("rise", opening, session.layout)[1]) }))) }[kind]?.() || null;
+  return { note, wall, sizes, form, show(opening) {
     const { walls } = session.layout;
     list.show(walls.map((line) => ({ value: line.wall, name: line.name })), opening.wall);
-    for (const { key, off } of SIZES.filter(({ key }) => sizes[key])) {
+    for (const { key, off, read = () => opening[key] || 0 } of SIZES.filter(({ key }) => sizes[key])) {
       const why = off?.(opening, catalog.openings[kind]) || "";
-      sizes[key].show(opening[key] || 0, why);
+      sizes[key].show(read(opening, session.layout), why);
       sizes[key].hidden = !!why;
     }
-    opens?.show?.(opening, walls[opening.wall]);
+    form?.show(opening, walls[opening.wall]);
   } };
 }
 
@@ -55,6 +65,18 @@ function opensSeg(doors, pick) {
     for (const { icon } of ways.values()) icon.style.rotate = `${-Math.round(angleOf(dir))}deg`;
     show(key(door));
   };
+  return node;
+}
+
+// topSeg is the choice of an arch's top, pick(top): "round", which rises (a half circle when it was flat; a round one
+// keeps its rise), or "flat", a rectangular opening, which does not.
+function topSeg(pick) {
+  const node = seg({ label: "Shape", className: "ways", pick, options: [
+    { value: "round", icon: svgIcon(ARCH_TOPS.round, "0 0 24 24"), name: "A round top" },
+    { value: "flat", icon: svgIcon(ARCH_TOPS.flat, "0 0 24 24"), name: "A flat top: a rectangular opening" },
+  ] });
+  const { show } = node;
+  node.show = ({ rise = 0 }) => show(rise > 0 ? "round" : "flat");
   return node;
 }
 
