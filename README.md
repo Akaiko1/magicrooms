@@ -56,7 +56,8 @@ The builds aren't signed by Apple or Microsoft, so the first start needs one ext
    and water riser. A door opens the way you choose: into the room or out of it, hinges on either side.
 2. **Kitchen tab.** Choose a layout (Straight, L, U, Galley, Island) and the planner arranges it. Or
    press Empty and drag things in from the list below: base units, tall units, appliances (a gas boiler
-   too), wall cabinets, tables, chairs and a corner bench.
+   too), wall cabinets, tables, chairs and a corner bench. Corner units come blind, L-shaped or diagonal,
+   below and above the worktop; the L-shaped and the diagonal ones take a square corner of the room.
 3. **Move things.** Drag a unit along the walls, the table over the floor, a chair on its own, a door
    or a window along its wall. Units snap to a 50 mm grid and line up with their neighbours, which step
    aside to make room. Hold Alt for 10 mm steps. Where there is no room for it, the outline turns red
@@ -64,8 +65,9 @@ The builds aren't signed by Apple or Microsoft, so the first start needs one ext
    then leaves in its way is listed under Issues, with the advice of the planning rules.
 4. **Change things.** Click anything to select it. The panel on the right has its sizes, any you type in
    (a fridge 800 × 730, if that is the one you have), where it stands at the wall and how far off it, for
-   a radiator or a pipe behind it, its model, its finishes, and Rotate, Duplicate and Delete. A table is
-   rectangular, oval or round.
+   a radiator or a pipe behind it, its model, its finishes, and Rotate, Duplicate and Delete. Tick
+   Placed freely to take a floor unit off its wall and put it anywhere, by a window or a radiator. A
+   table is rectangular, oval or round.
 5. **Finishes.** Double-click a wall, the floor, a front or the worktop in 3D and pick a texture or a
    colour, or recolour the texture you picked. Hovering over a sample tries it on.
 6. **Views.** 3D as solid shapes or, to look at, as a point cloud, with cel shading if you like. Cutaway hides the

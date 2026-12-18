@@ -139,7 +139,7 @@ export class PlanView {
     if (!this.svg) return;
     markDrawn(this.svg, this.selected);
     const { type, run, index } = this.selected || {};
-    if (type === "module") this.svg.querySelector(`.unit-dims[data-dims="${run}:${index}"]`)?.classList.add("selected");
+    if (type === "module") for (const dims of this.svg.querySelectorAll(`.unit-dims[data-dims="${run}:${index}"]`)) dims.classList.add("selected"); // a corner unit's at both its walls
     this.overlay.replaceChildren();
     if (!this.selected || !this.svg.getBoundingClientRect().width) return;
     const { width, edge, island } = this.grips(this.selected, this.level), middle = island && this.paper(island);

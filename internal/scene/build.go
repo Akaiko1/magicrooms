@@ -55,6 +55,42 @@ func (o *Object) box(material string, f Frame, s0, s1, t0, t1, z0, z1 float64, s
 	}
 }
 
+// prism adds an upright prism of a material over a convex outline (counter-clockwise on the plan) from z0 to z1: its
+// sides facing out, those along hidden (against a wall) unseen, and its top and its bottom where asked for.
+func (o *Object) prism(material string, outline []geom.Vec2, z0, z1 float64, hidden func(a, b geom.Vec2) bool, top, bottom bool) {
+	along := 0.0
+	for i, a := range outline {
+		b := outline[(i+1)%len(outline)]
+		m := o.mesh(material)
+		if hidden(a, b) {
+			m = o.unseen(material)
+		}
+		edge := b.Sub(a)
+		m.quad(flat(a, z0), flat(b, z0), flat(b, z1), flat(a, z1), flat(geom.Vec2{X: edge.Y, Y: -edge.X}.Unit(), 0), along, z0)
+		along += edge.Len()
+	}
+	for _, cap := range []struct {
+		on bool
+		z  float64
+	}{{top, z1}, {bottom, z0}} {
+		if cap.on {
+			o.caps(material).Polygon(outline, cap.z, cap.z == z1)
+		}
+	}
+}
+
+// caps is the object's mesh of a material for flat polygons, which are no quads.
+func (o *Object) caps(material string) *Mesh {
+	for _, m := range o.Meshes {
+		if m.Material == material && !m.Quads && !m.Unseen {
+			return m
+		}
+	}
+	m := &Mesh{Material: material}
+	o.Meshes = append(o.Meshes, m)
+	return m
+}
+
 // allFaces is every face of a box.
 const allFaces = FaceBack | FaceFront | FaceLeft | FaceRight | FaceBottom | FaceTop
 
@@ -468,6 +504,10 @@ func (b *builder) fronts(o *Object, material string, f Frame, p plan.Placed, s0,
 
 // base: a module under the worktop with its plinth, carcass, fronts, worktop and appliance.
 func (b *builder) base(f Frame, p plan.Placed, id string) {
+	if p.Bend() != nil {
+		b.cornerBase(p, id)
+		return
+	}
 	k := b.k
 	plinth, carcassTop, worktopTop := k.Base.Plinth, p.Slab().Z0, p.Slab().Z1
 	back, depth := p.Gap, plan.CarcassFront(b.cat, p)
@@ -502,15 +542,8 @@ func (b *builder) base(f Frame, p plan.Placed, id string) {
 		b.sink(f, p, worktopTop, id)
 	default:
 		switch {
-		case p.Kind.Corner:
-			// A door, and a fixed panel over the part behind the run round the corner.
-			blind, usable := b.a.Corner(b.cat, p)
-			if usable.Len() > 2*k.Base.Gap {
-				b.fronts(o, "fronts", f, p, usable.Lo, usable.Hi, depth, plinth, carcassTop, frontDoors, false)
-			}
-			if blind.Len() > 2*k.Base.Gap {
-				b.fronts(o, "fronts", f, p, blind.Lo, blind.Hi, depth, plinth, carcassTop, frontPanel, false)
-			}
+		case p.Kind.Blind():
+			b.blindFronts(o, "fronts", f, p, depth, plinth, carcassTop, false)
 		case p.Kind.Front == "drawers":
 			b.fronts(o, "fronts", f, p, s0, s1, depth, plinth, carcassTop, frontDrawers, false)
 		case p.Kind.Front == "doors":
@@ -518,6 +551,88 @@ func (b *builder) base(f Frame, p plan.Placed, id string) {
 		}
 	}
 	b.worktop(f, p, id)
+}
+
+// blindFronts are a blind corner unit's fronts between two heights (plan.Analysis.Corner): a door, and a fixed panel over
+// the part behind the run round the corner.
+func (b *builder) blindFronts(o *Object, material string, f Frame, p plan.Placed, depth, z0, z1 float64, handleLow bool) {
+	blind, usable := b.a.Corner(b.cat, p)
+	for _, part := range []struct {
+		at   geom.Interval
+		kind frontKind
+	}{{usable, frontDoors}, {blind, frontPanel}} {
+		if part.at.Len() > 2*b.k.Base.Gap {
+			b.fronts(o, material, f, p, part.at.Lo, part.at.Hi, depth, z0, z1, part.kind, handleLow)
+		}
+	}
+}
+
+// cornerBase: a corner unit of two walls in its corner (plan.Placed.Bend): its plinth, carcass, doors and worktop round
+// the corner, an L of two arms or the arms with a slant between them.
+func (b *builder) cornerBase(p plan.Placed, id string) {
+	k := b.k
+	plinth, carcassTop, slab := k.Base.Plinth, p.Slab().Z0, p.Slab().Z1
+	front := plan.CarcassFront(b.cat, p)
+	o := b.object(id, p.Kind.Class, p.Name, p.Run, p.Index, "fronts")
+	b.cornerBody(o, "plinth", p, 0, front+k.Base.Front-k.Base.PlinthSetback, 0, plinth, FaceBottom|FaceTop)
+	b.cornerBody(o, "carcass", p, 0, front, plinth, carcassTop, FaceBottom|FaceTop)
+	b.cornerDoors(o, "fronts", p, front, plinth, carcassTop, false)
+	top := b.object(id+":worktop", "worktop", "Worktop", p.Run, p.Index, "worktop")
+	b.cornerBody(top, "worktop", p, p.Slab().Back, p.Slab().Front, carcassTop, slab, FaceBottom)
+}
+
+// cornerBody is the part of a corner unit of two walls in its corner from back to front off its walls, between two
+// heights: a box along each wall for an L, the second short of the first (plan.Placed.Short), or a prism over the arms
+// and the slant between them; without the faces in skip of the top and the bottom. What is against the walls and
+// between the two boxes no scanner sees.
+func (b *builder) cornerBody(o *Object, material string, p plan.Placed, back, front, z0, z1 float64, skip int) {
+	arms := p.Arms()
+	own, round := arms[0], arms[1]
+	if p.Kind.Corner == catalog.CornerDiagonal {
+		on := func(l plan.Line, q geom.Vec2) bool { return math.Abs(q.Sub(l.Origin).Dot(l.Normal)) < 1e-6 }
+		walled := func(a, c geom.Vec2) bool {
+			return on(own.Line, a) && on(own.Line, c) || on(round.Line, a) && on(round.Line, c)
+		}
+		o.prism(material, p.Shape(back, front), z0, z1, walled, skip&FaceTop == 0, skip&FaceBottom == 0)
+		return
+	}
+	o.box(material, armFrame(own), own.S0, own.S1, back, front, z0, z1, skip, FaceBack|b.ends(own))
+	s0, s1 := round.Short(front)
+	inner := FaceRight // its side against the other arm
+	if s0 > round.S0 {
+		inner = FaceLeft
+	}
+	o.box(material, armFrame(round), s0, s1, back, front, z0, z1, skip, FaceBack|inner|b.ends(round))
+}
+
+// armFrame is the frame of an arm of a unit (plan.Placed.Arms): its wall's.
+func armFrame(arm plan.Placed) Frame { return Frame{Origin: arm.Line.Origin, U: arm.Line.Dir} }
+
+// cornerDoors are the doors of a corner unit of two walls in its corner, their backs on its carcass's front (front off
+// its walls), between two heights: a leaf on each arm of an L, the second's from the carcass of the first; or one on
+// the slant between the arms.
+func (b *builder) cornerDoors(o *Object, material string, p plan.Placed, front, z0, z1 float64, handleLow bool) {
+	arms := p.Arms()
+	own, round := arms[0], arms[1]
+	if p.Kind.Corner == catalog.CornerDiagonal {
+		// The slant from the far end of one arm's front to the other's, facing out of the corner: into the room from both walls.
+		w := p.S1 - p.S0
+		ownFar, _ := own.Short(w)
+		roundFar, _ := round.Short(w)
+		from, to := own.Line.At(ownFar, front), round.Line.At(roundFar, front)
+		if to.Sub(from).Left().Dot(own.Line.Normal.Add(round.Line.Normal)) < 0 {
+			from, to = to, from
+		}
+		slant := own
+		slant.Line = plan.Line{Origin: from, Dir: to.Sub(from).Unit(), Normal: to.Sub(from).Unit().Left(), Wall: plan.Island}
+		slant.S0, slant.S1 = 0, to.Dist(from)
+		b.fronts(o, material, Frame{Origin: from, U: slant.Line.Dir}, slant, 0, slant.S1, 0, z0, z1, frontDoors, handleLow)
+		return
+	}
+	s0, s1 := own.Short(front + b.k.Base.Front)
+	b.fronts(o, material, armFrame(own), own, s0, s1, front, z0, z1, frontDoors, handleLow)
+	s0, s1 = round.Short(front)
+	b.fronts(o, material, armFrame(round), round, s0, s1, front, z0, z1, frontDoors, handleLow)
 }
 
 // worktop: the worktop over a base module, cut out for a sink. Its underside shows where no body is under it:
@@ -812,6 +927,12 @@ func (b *builder) uppers() {
 		id := fmt.Sprintf("module:%d:%d", unit.Run, unit.Index)
 		bottom, top, depth, hidden := unit.Z0, unit.Z1, plan.CarcassFront(b.cat, unit), b.hidden(b.a.Uppers, unit)
 		switch {
+		case unit.Bend() != nil:
+			// A corner cabinet of two walls in its corner: its carcass round the corner, its doors low on it.
+			o := b.object(id, unit.Kind.Class, unit.Name, unit.Run, unit.Index, "wall_fronts")
+			b.cornerBody(o, "carcass", unit, unit.Gap, depth, bottom, top, 0)
+			b.cornerDoors(o, "wall_fronts", unit, depth, bottom, top, true)
+			continue
 		case unit.Kind.Shelf():
 			o := b.object(id, unit.Kind.Class, unit.Name, unit.Run, unit.Index, "wall_fronts")
 			o.box("wall_fronts", f, unit.S0, unit.S1, unit.Gap, unit.Depth, bottom, k.BoardTop(bottom), 0, hidden&FaceBack|b.ends(unit))
@@ -840,7 +961,11 @@ func (b *builder) uppers() {
 			}
 			b.microwave(f, unit, depth, bottom, low, id)
 		}
-		if top > low {
+		switch {
+		case top <= low:
+		case unit.Kind.Blind():
+			b.blindFronts(o, "wall_fronts", f, unit, depth, low, top, true)
+		default:
 			b.fronts(o, "wall_fronts", f, unit, unit.S0, unit.S1, depth, low, top, frontDoors, true)
 		}
 	}
@@ -858,29 +983,35 @@ func (b *builder) chimneyHood(f Frame, unit plan.Placed, id string) {
 	o.box("steel", f, centre-chimney, centre+chimney, back, back+deep*0.5, z+k.Hood.Height*0.4, unit.Z1, FaceBottom|FaceTop, hidden)
 }
 
-// backsplash: the wall between the worktop and the wall cabinets of the wall runs.
+// backsplash: the wall between the worktop and the wall cabinets of the wall runs, along each wall a base unit stands at
+// (plan.Placed.Arms): one of two walls in its corner has it on both.
 func (b *builder) backsplash() {
-	for _, p := range b.a.Placed {
-		if p.Line.Wall == plan.Island || p.Kind.Row != catalog.RowBase {
+	for _, unit := range b.a.Placed {
+		if unit.Kind.Row != catalog.RowBase {
 			continue
 		}
-		worktop, top := p.Slab().Z1, b.k.WallBottom()
-		for _, unit := range b.a.Uppers {
-			if unit.Line.Wall == p.Line.Wall && unit.Kind.Chimney() && unit.S0 < p.S1-plan.Touching && unit.S1 > p.S0+plan.Touching {
-				top = unit.Z0 // up to the hood
+		for i, p := range unit.Arms() {
+			worktop, top := p.Slab().Z1, b.k.WallBottom()
+			for _, upper := range b.a.Uppers {
+				if upper.Line.Wall == p.Line.Wall && upper.Kind.Chimney() && upper.S0 < p.S1-plan.Touching && upper.S1 > p.S0+plan.Touching {
+					top = upper.Z0 // up to the hood
+				}
 			}
-		}
-		for _, opening := range b.spec.Room.Openings {
-			if opening.Wall == p.Line.Wall && b.cat.Openings[opening.Kind].Through() && p.S1 > opening.Offset && p.S0 < opening.Offset+opening.Width {
-				top = math.Min(top, math.Max(worktop, opening.Sill))
+			for _, opening := range b.spec.Room.Openings {
+				if opening.Wall == p.Line.Wall && b.cat.Openings[opening.Kind].Through() && p.S1 > opening.Offset && p.S0 < opening.Offset+opening.Width {
+					top = math.Min(top, math.Max(worktop, opening.Sill))
+				}
 			}
+			if top-worktop < 0.01 {
+				continue
+			}
+			id := fmt.Sprintf("backsplash:%d:%d", p.Run, p.Index)
+			if i > 0 {
+				id += fmt.Sprintf(":%d", i) // round the corner
+			}
+			o := b.object(id, "backsplash", "Backsplash", p.Run, p.Index, "backsplash")
+			o.box("backsplash", armFrame(p), p.S0, p.S1, 0, 0.006, worktop, top, FaceBottom|FaceLeft|FaceRight, FaceBack)
 		}
-		if top-worktop < 0.01 {
-			continue
-		}
-		f := Frame{Origin: p.Line.Origin, U: p.Line.Dir}
-		o := b.object(fmt.Sprintf("backsplash:%d:%d", p.Run, p.Index), "backsplash", "Backsplash", p.Run, p.Index, "backsplash")
-		o.box("backsplash", f, p.S0, p.S1, 0, 0.006, worktop, top, FaceBottom|FaceLeft|FaceRight, FaceBack)
 	}
 }
 

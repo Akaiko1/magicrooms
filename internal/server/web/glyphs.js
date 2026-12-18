@@ -43,10 +43,26 @@ const hung = (path) => `${path}<path d="M2 21h26" stroke-dasharray="2 2"/>`;
 // hob is a worktop unit with a hob on it, over what is under the hob.
 const hob = (under) => `<rect x="3" y="5" width="24" height="15"/><circle cx="10" cy="3" r="1.6"/><circle cx="20" cy="3" r="1.6"/>${under}`;
 const BENCH = '<path d="M4 2h5v12h17v6H4z"/>';
+// A corner unit's shape on the plan, in a box of 24 by 18, the corner of the room at its top left: so deep (a cabinet's
+// shallower), blind (along one wall, the run round the corner, dashed, before its end), L-shaped or diagonal (along both).
+const cornerShapes = (deep) => ({
+  blind: `<path d="M3 3h18v${deep}H3z"/><path d="M3 ${3 + deep}v6h${deep}v-6" stroke-dasharray="2 2"/>`,
+  l: `<path d="M3 3h18v${deep}H${3 + deep}v${12 - deep}H3z"/>`,
+  diagonal: `<path d="M21 3H3v12h${deep}L21 ${3 + deep}z"/>`,
+});
+export const CORNER_GLYPHS = cornerShapes(6);
+// inTray is a drawing of 24 by 18 in the middle of a tray's box; hangsOver one of what hangs, dashed as the plan draws it.
+const inTray = (shape) => `<g transform="translate(3 2)">${shape}</g>`;
+const hangsOver = (shape) => `<g transform="translate(3 2)" stroke-dasharray="2 2">${shape}</g>`;
 export const UNIT_GLYPHS = {
   drawers: '<rect x="4" y="2" width="22" height="18"/><path d="M4 7h22M4 13h22M12 4.5h6M12 10h6M12 16h6"/>',
   doors: '<rect x="4" y="2" width="22" height="18"/><path d="M15 2v18M11 5v4M19 5v4"/>',
   corner: '<path d="M3 2h24v18H3z"/><path d="M17 2v18" stroke-dasharray="2 2"/><path d="M9 5v4"/>',
+  corner_l: inTray(CORNER_GLYPHS.l),
+  corner_diagonal: inTray(CORNER_GLYPHS.diagonal),
+  wall_corner: hangsOver(cornerShapes(4).blind),
+  wall_corner_l: hangsOver(cornerShapes(4).l),
+  wall_corner_diagonal: hangsOver(cornerShapes(4).diagonal),
   filler: '<rect x="13" y="2" width="4" height="18"/>',
   sink: '<rect x="3" y="5" width="24" height="15"/><path d="M9 5v3h12V5M15 5V2h3"/><path d="M11 12v4"/>',
   cooking: hob('<path d="M3 11h24M12 15.5h6"/>'),

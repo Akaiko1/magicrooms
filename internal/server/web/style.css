@@ -311,6 +311,7 @@ select.input { padding: 0 4px; font-size: 12.5px; }
 .shapes-seg button[aria-pressed="true"] svg { color: var(--copper); }
 .check { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--graphite-2); padding: 0 4px; cursor: pointer; }
 .check input { accent-color: var(--copper); margin: 0; }
+.check.off { cursor: default; color: var(--graphite-4); }
 .tool { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--graphite-2); }
 .tool input[type="range"] { width: 80px; accent-color: var(--copper); }
 .sep { width: 1px; height: 20px; background: var(--rule); }
@@ -422,6 +423,7 @@ select.input { padding: 0 4px; font-size: 12.5px; }
 .inspector .where { font-size: 12px; color: var(--graphite-3); }
 .inspector .row { margin-top: 16px; }
 .inspector .row > .hint { margin-top: 8px; }
+.inspector .row > .check { display: flex; gap: 8px; min-height: 32px; margin: 4px -4px 0; font-weight: 500; } /* the whole row takes the pointer */
 .widths { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
 .widths button { min-width: 44px; height: 32px; padding: 0 4px; font: 12px var(--mono); font-variant-numeric: tabular-nums; color: var(--graphite-2); box-shadow: inset 0 0 0 1px var(--rule); }
 .widths button:hover { color: var(--graphite); background: rgba(47, 44, 41, 0.04); }

@@ -192,13 +192,13 @@ function islandOf(ref) {
   return ref?.type === "module" && layout.island(ref.run) ? layout.islandCentre(ref.run) : null;
 }
 
-// grips are the handles of what is selected on the plan, a unit of the level shown: its width at the end of it (the way
-// along that end: edge), on an island at its front, the island's own at its middle.
+// grips are the handles of what is selected on the plan, a unit of the level shown: its width at the end of it it grows
+// at (Layout.grows; the way along that end: edge), on an island at its front, the island's own at its middle.
 function grips(ref, level) {
   const { layout } = app.session;
   if (ref.type !== "module" || layout.levelOf(layout.moduleAt(ref)) !== level) return {};
-  const { line, s1, unit } = layout.placedAt(ref), island = islandOf(ref);
-  return { width: at(line, s1, island ? unit.front : (unit.gap + unit.front) / 2), edge: line.normal, island };
+  const { line, s0, s1, unit } = layout.placedAt(ref), island = islandOf(ref);
+  return { width: at(line, layout.grows(ref) > 0 ? s1 : s0, island ? unit.front : (unit.gap + unit.front) / 2), edge: line.normal, island };
 }
 
 function setLevel(level) {

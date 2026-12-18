@@ -440,8 +440,14 @@ func unitRows(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis) [][]strin
 			}
 		}
 		where, from, off := "Island", "", ""
+		if spec.Runs[p.Run].Free {
+			where = "Placed freely" // by hand, where it was put, lined up with nothing
+		}
 		if p.Line.Wall != plan.Island {
 			where, from, off = plan.WallName(p.Line.Wall), mm(at(p)), mm(p.Gap)
+		}
+		if bend := p.Bend(); bend != nil {
+			where += ", " + plan.WallName(bend.Round.Wall) // round its corner, as wide along both
 		}
 		rows = append(rows, []string{strconv.Itoa(i + 1), p.Kind.Name, strings.Join(models, " + "), where, from, off,
 			mm(p.S1 - p.S0), mm(p.Depth - p.Gap), mm(p.Top(cat) - p.Z0), mm(p.Z0)})

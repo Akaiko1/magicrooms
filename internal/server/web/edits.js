@@ -1,12 +1,11 @@
 // What a person does to a plan by hand, each as a change the session makes in its turn (session.js, run): worked
 // out on the plan as it is by then, by the placing rules (edit.js), or refused with the reason. Every one answers
 // with a promise of null, or of why it was not made.
-import { NO_ROOM, SHOWN, apply, clamp, className, stand, tidy } from "./edit.js";
+import { IN_CORNER, NO_ROOM, SHOWN, apply, clamp, className, stand, stays, tidy } from "./edit.js";
 import { mm } from "./dom.js";
 import { Refusal } from "./session.js";
 
 const NO_TURN = "There is no room to turn it there";
-export const HANGS = "It hangs on the wall: it faces the room"; // why it cannot be turned
 export const NO_TABLE = "A chair goes with a table: add a table first";
 
 // put makes a placement (Layout.place and its like), or says why it cannot be: none is the reason when there is
@@ -56,12 +55,13 @@ export class Edits {
   // ---- Units ---------------------------------------------------------------------------------------------------
 
   // unit gives a unit other sizes, a model or a kind where it stands: how(module, layout) is what it becomes, null when
-  // that is not for the unit it is by then. Too wide
+  // that is not for the unit it is by then, the module itself when nothing changes (nor then does the plan). Too wide
   // for the room the others leave, it says how wide it could be.
   unit(ref, how) {
     return this.run([ref], (spec, lay, from) => {
-      const next = how(lay.moduleAt(from), lay);
+      const now = lay.moduleAt(from), next = how(now, lay);
       if (!next) throw new Refusal("It is another kind of unit by now: choose again");
+      if (next === now) return;
       const placed = lay.change(from, next), widest = placed.why === NO_ROOM && lay.widest(from, next);
       if (widest) throw new Refusal(`There is room for ${mm(widest)} mm: make a unit beside it narrower, or take one away`);
       put(spec, placed, from);
@@ -87,13 +87,15 @@ export class Edits {
   measureFrom(corner) { return this.room((spec) => { if (corner === "left") delete spec.measure_from; else spec.measure_from = corner; }, { arrange: false }); }
 
   // step moves a thing by a key: delta is its step over the floor, along(line) that along a line (0: not at all). A unit
-  // at a wall or of an island goes along it, an opening along its wall, all else over the floor.
+  // at a wall or of an island goes along it, an opening along its wall, all else over the floor; a corner unit of two
+  // walls stays in its corner.
   step(ref, delta, along) {
     if (ref.type === "opening") return this.opening(ref, (opening, spec, at, lay) => { opening.offset = clamp(opening.offset + along(lay.walls[opening.wall]), lay.offsets(opening)); });
     return this.run([ref], (spec, lay, from) => {
       const { type, run } = from;
       if (type !== "module") return this.moved(spec, lay, from, delta);
       if (lay.alone(run)) return this.moved(spec, lay, { type: "run", run }, delta);
+      if (lay.placedAt(from).unit.kind.two_walls) throw new Refusal(IN_CORNER);
       const by = along(lay.lineOf(run)), placed = by && lay.nudge(from, by);
       if (!by) return null;
       if (placed.ok && Math.abs(placed.at - lay.moduleAt(from).at) < SHOWN) throw new Refusal(NO_ROOM);
@@ -113,6 +115,17 @@ export class Edits {
 
   duplicate(ref) { return this.run([ref], (spec, lay, from) => put(spec, lay.spot(lay.moduleAt(from), from), null, "There is no free wall for another")); }
 
+  // free places a unit freely where it stands (on: Layout.detach), or lines it up again (Layout.attach); refused for one
+  // that stays where it is (stays: a wall unit, a corner unit of two walls).
+  free(ref, on) {
+    return this.run([ref], (spec, lay, from) => {
+      if (on === lay.placedFreely(from.run)) return;
+      const why = stays(lay.placedAt(from).unit.kind);
+      if (why) throw new Refusal(why);
+      put(spec, on ? lay.detach(from) : lay.attach(from), from);
+    });
+  }
+
   // ---- Anything ------------------------------------------------------------------------------------------------
 
   // turn turns what stands on the floor a quarter round its middle: a unit (with the whole island it is of), a
@@ -121,7 +134,7 @@ export class Edits {
     return this.run([ref], (spec, lay, from) => {
       if (from.type === "module") {
         const placed = lay.quarter(from);
-        if (!placed) throw new Refusal(HANGS);
+        if (!placed) throw new Refusal(stays(lay.placedAt(from).unit.kind));
         if (placed.module) put(spec, placed, from);
         else if (!placed.ok) throw new Refusal(NO_TURN);
         else Object.assign(spec.runs[placed.run], { origin: placed.origin, angle: placed.angle });

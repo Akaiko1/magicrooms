@@ -51,6 +51,8 @@ How the planner behaves in detail, what it writes, and what you can change in it
 | Module, unit | one cabinet, appliance or shelf of a run, standing where it starts along its wall |
 | Floor unit | a base unit, a tall unit or a freestanding appliance: it stands on the floor |
 | Wall unit | a wall cabinet, an open shelf or a hood: it hangs on the wall above the worktop |
+| Corner unit | a unit that fills a corner of the room: a blind one stands at one wall, an L-shaped or a diagonal one against both |
+| Placed freely | a floor unit taken off the walls by hand: it stands where it is put, lined up with nothing |
 | Work triangle | the sink, the hob and the fridge, and the walk between them |
 
 ## Running
@@ -134,7 +136,8 @@ A size that cannot be taken stays in its field with the reason under it, until y
   hob (the one selected first), a wall unit over the unit selected, each where some wall over it is
   free and nothing has to move; else it goes beside the unit selected, else into the first free stretch
   of the walls. A floor unit dropped on open floor, far from the walls' units, stands free
-  there (see *Units standing free and islands*). A table goes where it is dropped, or where there is
+  there (see *Units standing free and islands*). An L-shaped or a diagonal corner unit, clicked, goes
+  into a free square corner of the room (see *Corner units*). A table goes where it is dropped, or where there is
   room nearest the middle of the room; a bench, clicked, into a free corner. A chair joins the table
   whose edge is nearest where it is dropped; clicked, it goes to the table selected, where there is room
   at it.
@@ -184,7 +187,8 @@ that close to a wall, either way, stands at that wall from then on; elsewhere it
 way you turned it. So four turns bring a unit back where it began, unless one had to move it in from a
 wall or aside from what stood in its way, or took it to a wall its side was farther from than *Off the
 wall* allows.
-What hangs on a wall faces the room.
+What hangs on a wall faces the room, and a corner unit of two walls does not turn. A unit placed freely
+turns round its middle where it stands, and stays placed freely.
 
 **Units standing free and islands.** A floor unit dropped on open floor (at least 900 mm from every
 wall's units, from where it would stand at a wall itself and from every island) stands free there: a
@@ -195,6 +199,44 @@ base units. The island's units move along it as a wall's do. Select any of them:
 the island's middle (in 3D and on the plan) moves the whole island in cells of 50 mm, red where it
 would leave the room or stand on something; *Rotate* turns all of it; *Delete the island* takes it
 away with its units. *Start from a layout*, *Island* arranges one by itself in a room large enough.
+
+**Placed freely.** Tick *Placed freely* under a floor unit's place in the inspector, and it stands
+where it is, taken off its wall or out of its island: by a radiator, a window or a pipe, at any
+distance from the wall. It no longer lines up with anything: dragged or moved with the arrow keys, it
+goes where you put it, in cells of 50 mm (10 mm with `Alt`), keeps the way it faces, joins no wall or
+island, and no unit dropped beside it joins it. Its worktop is no deeper than the unit, with no seating
+overhang. It still keeps out of the walls, the other units, the furniture and a door's swing, and
+*Rotate* turns it where it stands. A copy of it (*Duplicate*) is placed freely beside it where there is room
+there, else it goes where any other copy would. Untick the box
+to line it up again: at the wall its back is along, when it is no farther off it than *Off the wall*
+allows; else at the nearest wall or island it is within reach of, as a drag there would put it; else it
+stands free where it is, as a unit dropped on open floor. Wall units, which hang on a wall, and corner
+units of two walls cannot be placed freely.
+
+**Corner units.** A kitchen's corner is filled in one of three ways, and the tray has all three:
+
+| Unit | Shape | Stands |
+|---|---|---|
+| *Blind corner unit* (base), *Blind corner cabinet* (wall) | a box with a door on one side; the rest of it is hidden behind the run round the corner | at one wall; the next wall's run starts in front of its blind end |
+| *L-shaped corner unit* (base), *L-shaped corner cabinet* (wall) | two arms, one along each wall, doors in the inner corner | in a corner, against both walls |
+| *Diagonal corner unit* (base), *Diagonal corner cabinet* (wall) | a pentagon, one door across the corner at 45° | in a corner, against both walls |
+
+A blind one is as wide as it is along its own wall: a base unit 900 to 1200 mm, a wall cabinet 600 or 700
+mm. The width of an L-shaped or a diagonal unit is how far each arm runs along its wall from the corner:
+900 or 1000 mm for a base unit, 600 or 650 mm for a wall cabinet, or any width you type; each arm is
+at least 200 mm (`sizes.corner_front` in `kitchen.yaml`) longer than the unit is deep, the room its
+doors take. Such a unit stands only in a square inner corner of the room, where two walls meet at 90°,
+and it is never pushed aside: the units on both walls make room for its arms, and a unit dragged into
+an arm stops beside it. Dragged, it goes to the corner nearest the pointer; where that corner has no
+room (a door, an opening, what cannot step aside), its outline turns red and the drop is refused.
+`⇧` `←` `→` and the width grip widen it from its free end, its corner staying put. It does not turn,
+step with `←` `→`, stand off the wall or stand free. *Corner*, in the inspector, swaps a corner unit for
+another shape in the same place: blind, L-shaped or diagonal, keeping the sizes you gave it where the new shape
+may have them. A corner of another
+angle, such as a bay's or a chamfer's, takes a blind unit only: L-shaped and diagonal units for such
+corners are not made yet.
+The plan draws the unit's shape, the elevations of both walls show the arm along each, and the
+specification names both walls.
 
 **Tables and their chairs.** A table is rectangular, oval or round (*Shape*), in any size you type. It
 moves over the floor in cells of 50 mm and turns by 90°, its chairs with it. Each chair also moves on its
@@ -281,9 +323,9 @@ and offers it as a file.
 
 | File | What |
 |---|---|
-| `<name>.kitchen.json` | the plan as JSON: what it plans (`space`), room, layout, finishes, the runs (each unit's kind, width, `at`: where it starts along its wall from the wall's start, its right corner as seen from the room, metres, and `model`: its appliance's), the tables with their models and `chairs`, the benches. An opening's `offset` is from the wall's start too, whatever `measure_from` says |
+| `<name>.kitchen.json` | the plan as JSON: what it plans (`space`), room, layout, finishes, the runs (each unit's kind, width, `at`: where it starts along its wall from the wall's start, its right corner as seen from the room, metres, and `model`: its appliance's; `free: true` on an island's run of one unit placed freely), the tables with their models and `chairs`, the benches. An opening's `offset` is from the wall's start too, whatever `measure_from` says |
 | `<name>.glb` | the 3D model, glTF 2.0, y up, metres. Its nodes are named `<part> (<class>)`, and each node's extras hold the class key and id. Textures are embedded and tile at their real size |
-| `<name>_plan.pdf`, `<name>_elevations.pdf`, `<name>_specification.pdf` | the project's documents to print: the plan on an A3 sheet and each wall's elevation on one of its own, at the largest scale of the GOST 2.302 series that fits (all the walls at one), with the rows of sizes from the corner; the specification on A4: the room; each unit with what it holds (its appliance, and the one it holds besides, such as an oven under a hob), its wall, its distance from the corner (less than nothing for one that runs past the wall's end), how far off the wall it stands and its sizes, an open shelf as high as its board; what stands in the walls; each table and bench as it is now, its shape, sizes and chairs; the finishes. Each sheet has a title block: the plan's name, the sheet, its scale, the corner the sizes are from, the day it was made. The sheets and scales are `documents` in `catalog/kitchen.yaml` |
+| `<name>_plan.pdf`, `<name>_elevations.pdf`, `<name>_specification.pdf` | the project's documents to print: the plan on an A3 sheet and each wall's elevation on one of its own, at the largest scale of the GOST 2.302 series that fits (all the walls at one), with the rows of sizes from the corner; the specification on A4: the room; each unit with what it holds (its appliance, and the one it holds besides, such as an oven under a hob), its wall (both, for a corner unit against two; *Island* or *Placed freely* off the walls), its distance from the corner (less than nothing for one that runs past the wall's end), how far off the wall it stands and its sizes, an open shelf as high as its board; what stands in the walls; each table and bench as it is now, its shape, sizes and chairs; the finishes. Each sheet has a title block: the plan's name, the sheet, its scale, the corner the sizes are from, the day it was made. The sheets and scales are `documents` in `catalog/kitchen.yaml` |
 | `<name>_plan.svg`, `<name>_wall_<A…>.svg` | the plan and the elevations, 1 unit = 1 mm |
 | `<name>.ply` | the point cloud, binary: `x y z` (metres, z up), `nx ny nz`, the colour as RGB (`red green blue`), `class`. The header names the classes; CloudCompare shows `class` as a scalar field |
 | `<name>.xyz` | the same points as text: `x y z r g b class` |
@@ -342,8 +384,8 @@ key, and a test loads the shipped catalog.
 
 | File | What |
 |---|---|
-| `kitchen.yaml` | standard dimensions: plinth, carcass, worktop, wall cabinets, tall units, handles, fillers, hood, chairs (and how far one pushed in stands under the table, half its depth at most), the tables' legs, the corner bench and the table that comes with it; the sizes a thing can be given by hand (`sizes`). How the planner arranges (preferred module width, island lengths, the units and the table it places); how things move by hand (`edit`: the grid, the fine grid with `Alt`, the magnet in pixels, how far from the walls' units a dropped unit stands free); and the planning rules with their sources |
-| `modules.yaml` | the units: their row (base, tall, freestanding, wall), fronts, the appliance each holds and the models of it it takes (the first it comes with), what else it holds (an oven under a hob), the widths it comes in, the wall unit the arrangement hangs above it |
+| `kitchen.yaml` | standard dimensions: plinth, carcass, worktop, wall cabinets, tall units, handles, fillers, hood, chairs (and how far one pushed in stands under the table, half its depth at most), the tables' legs, the corner bench and the table that comes with it; the sizes a thing can be given by hand (`sizes`, with `corner_front`: how much longer a corner unit's arm is than the unit is deep). How the planner arranges (preferred module width, island lengths, the units and the table it places); how things move by hand (`edit`: the grid, the fine grid with `Alt`, the magnet in pixels, how far from the walls' units a dropped unit stands free); and the planning rules with their sources |
+| `modules.yaml` | the units: their row (base, tall, freestanding, wall), fronts, the corner shape of a corner unit (`corner`: blind, l or diagonal), the appliance each holds and the models of it it takes (the first it comes with), what else it holds (an oven under a hob), the widths it comes in, the wall unit the arrangement hangs above it |
 | `appliances.yaml` | the models of each appliance kind with their sizes, and the kitchen work zone of each kind; the tables with their shape (one of each shape at least) and the chairs each comes with; the corner benches |
 | `spaces.yaml` | the kinds of room in the switcher, and which of them the planner plans |
 | `materials.yaml` | fixed materials (carcass, steel, glass…), the finished surfaces with their defaults, the plain colour palette |
@@ -367,6 +409,10 @@ edited it. Their numbers are in `kitchen.yaml`, `rules`.
 - **Dishwasher** within 900 mm of the sink (NKBA). **Sink** within 3 m of the water riser, for the
   drain's slope.
 - **Hob** not under a window. Nothing in a door's swing or in an arch.
+- **Corner units**: an L-shaped or a diagonal one only in a square inner corner of the room, at the end
+  of a wall, each arm at least 200 mm longer than the unit is deep, its slant inside the room too; a blind
+  one keeps room for its door beside what stands or hangs round the corner at its height. A window lets a
+  corner base unit stand before it by either arm, as it lets the base units of its own wall.
 - **Window sill**: a worktop under a window stays under its sill.
 - **Openings**: one through a stretch of a wall; no radiator in a door's swing or before an arch; a door
   opening into the room swings clear of the walls.
@@ -388,6 +434,11 @@ Sources:
 - [a wall-hung boiler's size and the room it wants, Viessmann](https://res.cloudinary.com/wholesale-plumbing/image/upload/Documents2/Viessmann_B1KA_Specification_Sheet.pdf)
 - [SP 402.1325800.2018, gas in homes](https://meganorm.ru/mega_doc/norm/pravila/0/sp_402_1325800_2018_svod_pravil_zdaniya_zhilye_pravila.html) (in Russian)
 - [niche sizes of built-in appliances](https://www.mediamarkt.nl/en/content/kitchen/refrigerators/niche-sizes-built-in-appliances)
+- corner units: [blind, L-shaped and diagonal, Home Decorators](https://homedecoratorscabinetry.homedepot.com/blogs/inspiration-and-guides/corner-cabinets-kitchen-ideas);
+  [a corner base frame of 88 × 60 cm, IKEA METOD](https://www.ikea.gr/en/products/metod-corner-base-cabinet-frame-88x60x80-cm/40596748/);
+  [a corner wall cabinet frame of 68 × 68 cm, IKEA METOD](https://mgmt.ikea.gr/en/products/metod-corner-wall-cabinet-frame/00212554/);
+  [a diagonal wall cabinet, Kitchen Cabinet Kings](https://kitchencabinetkings.com/glossary/wall-diagonal-corner-cabinet/);
+  [a blind corner wall cabinet 24 in wide and 12 in deep, Home Decorators](https://homedecoratorscabinetry.homedepot.com/products/wbcu2736pfgr-ndo)
 
 ## Third-party material
 

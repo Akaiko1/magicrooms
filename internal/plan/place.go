@@ -15,15 +15,17 @@ type Line struct {
 	Dir    geom.Vec2 `json:"dir"`
 	Normal geom.Vec2 `json:"normal"`
 	Wall   int       `json:"wall"`
+	// Overhang is how far the worktop of an island's base units reaches behind the line, over the seats (IslandBack):
+	// none at a wall, nor on an island set free (Run.Free).
+	Overhang float64 `json:"overhang"`
 }
 
 // At is the point at s along the line and t in front of it.
 func (l Line) At(s, t float64) geom.Vec2 { return l.Origin.Add(l.Dir.Scale(s)).Add(l.Normal.Scale(t)) }
 
-// across is the stretch of the line, t in front of it, that a rectangle lies on; false for none.
-func (l Line) across(r geom.Rect, t float64) (geom.Interval, bool) {
-	corners := r.Corners()
-	on := geom.Clip(geom.Clip(corners[:], l.At(0, t), l.Normal), l.At(0, t), l.Normal.Scale(-1))
+// across is the stretch of the line, t in front of it, that a convex outline lies on; false for none.
+func (l Line) across(outline []geom.Vec2, t float64) (geom.Interval, bool) {
+	on := geom.Clip(geom.Clip(outline, l.At(0, t), l.Normal), l.At(0, t), l.Normal.Scale(-1))
 	if len(on) == 0 {
 		return geom.Interval{}, false
 	}
@@ -56,6 +58,126 @@ type Placed struct {
 	Line  Line    `json:"-"`
 	Name  string  `json:"name"`
 	slab  Volume  // a base unit's worktop
+	bend  *Bend   // a corner unit of two walls in its corner: where it goes round it (Analysis.cornered); nil for any other
+	end   int     // an arm of one (Arms): +1 where the corner is at the arm's end along its wall, -1 at its start
+	round int     // and the wall round that corner, the other arm's
+}
+
+// Bend is where a corner unit of two walls (catalog.Module.TwoWalls) goes round the square corner it stands in: the
+// line of the wall round it (Round, Length long), and whether the corner is at its own wall's end (Hi), else at its
+// start.
+type Bend struct {
+	Round  Line
+	Length float64
+	Hi     bool
+}
+
+// Bend is where a corner unit of two walls goes round its corner: nil for any other unit, and for one standing in
+// no square corner of the room.
+func (p Placed) Bend() *Bend { return p.bend }
+
+// Arms are a unit as it stands at each wall it stands at, as long as the stretch it takes there: itself at its wall; a
+// corner unit of two walls in its corner also as a unit of the wall round it, from the corner as far as it is wide. None
+// for a unit standing free. What a wall's rules ask of the units along it (an opening's clearance, a window's sill, the
+// elevations and their sizes) they ask of these.
+func (p Placed) Arms() []Placed {
+	switch {
+	case p.Line.Wall == Island:
+		return nil
+	case p.bend == nil:
+		return []Placed{p}
+	}
+	own, round, width := p, p, p.S1-p.S0
+	own.bend, round.bend, own.round, round.round = nil, nil, p.bend.Round.Wall, p.Line.Wall
+	round.Line, round.S0, round.S1, own.end, round.end = p.bend.Round, 0, width, 1, -1
+	if !p.bend.Hi {
+		round.S0, round.S1, own.end, round.end = p.bend.Length-width, p.bend.Length, -1, 1
+	}
+	return []Placed{own, round}
+}
+
+// walls are the walls a unit stands at: its own; of a corner unit of two walls in its corner, and of either of its arms
+// (Arms), the wall round the corner too. None for a unit standing free.
+func (p Placed) walls() []int {
+	switch {
+	case p.Line.Wall == Island:
+		return nil
+	case p.bend != nil:
+		return []int{p.Line.Wall, p.bend.Round.Wall}
+	case p.end != 0:
+		return []int{p.Line.Wall, p.round}
+	}
+	return []int{p.Line.Wall}
+}
+
+// Short is an arm's stretch of its wall (Arms) without so much of it at the corner: what the other arm leaves of it.
+func (p Placed) Short(by float64) (s0, s1 float64) {
+	if p.end > 0 {
+		return p.S0, p.S1 - by
+	}
+	return p.S0 + by, p.S1
+}
+
+// cornerAt is a point of a corner unit of two walls in its corner, from the corner: u along its own wall, t out from it.
+func (p Placed) cornerAt(u, t float64) geom.Vec2 {
+	if p.bend.Hi {
+		return p.Line.At(p.S1-u, t)
+	}
+	return p.Line.At(p.S0+u, t)
+}
+
+// Shape is the floor a unit takes between two distances from its line (and, in its corner, from both its walls), as its
+// corners counter-clockwise: a rectangle; of a corner unit of two walls an L of two arms, or the arms with the slant of
+// its door across them (catalog.CornerDiagonal). Parts are the same as convex outlines, what collisions are judged by.
+func (p Placed) Shape(back, front float64) []geom.Vec2 {
+	outline, _ := p.shape(back, front)
+	return outline
+}
+func (p Placed) Parts(back, front float64) [][]geom.Vec2 {
+	_, parts := p.shape(back, front)
+	return parts
+}
+
+func (p Placed) shape(back, front float64) ([]geom.Vec2, [][]geom.Vec2) {
+	if p.bend == nil {
+		c := p.Rect(back, front).Corners()
+		return c[:], [][]geom.Vec2{c[:]}
+	}
+	points := func(ut ...[2]float64) []geom.Vec2 {
+		out := make([]geom.Vec2, len(ut))
+		for i, q := range ut {
+			out[i] = p.cornerAt(q[0], q[1])
+		}
+		if geom.Polygon(out).Area() < 0 {
+			slices.Reverse(out)
+		}
+		return out
+	}
+	w := p.S1 - p.S0
+	if p.Kind.Corner == catalog.CornerDiagonal {
+		slant := points([2]float64{w, back}, [2]float64{back, back}, [2]float64{back, w}, [2]float64{front, w}, [2]float64{w, front})
+		return slant, [][]geom.Vec2{slant}
+	}
+	return points([2]float64{w, back}, [2]float64{back, back}, [2]float64{back, w}, [2]float64{front, w}, [2]float64{front, front}, [2]float64{w, front}),
+		[][]geom.Vec2{points([2]float64{back, back}, [2]float64{w, back}, [2]float64{w, front}, [2]float64{back, front}),
+			points([2]float64{back, back}, [2]float64{front, back}, [2]float64{front, w}, [2]float64{back, w})}
+}
+
+// Front is a part of a unit's front: its middle, and the way it faces.
+type Front struct{ At, Out geom.Vec2 }
+
+// Fronts are the parts of a unit's front: of a corner unit of two walls in its corner each leaf of its L, or the slant
+// between its arms; else the whole of its front.
+func (p Placed) Fronts() []Front {
+	if p.bend == nil {
+		return []Front{{p.Line.At((p.S0+p.S1)/2, p.Depth), p.Line.Normal}}
+	}
+	w, d := p.S1-p.S0, p.Depth
+	way := func(du, dt float64) geom.Vec2 { return p.cornerAt(du, dt).Sub(p.cornerAt(0, 0)).Unit() }
+	if p.Kind.Corner == catalog.CornerDiagonal {
+		return []Front{{p.cornerAt((w+d)/2, (w+d)/2), way(1, 1)}}
+	}
+	return []Front{{p.cornerAt((w+d)/2, d), way(0, 1)}, {p.cornerAt(d, (w+d)/2), way(1, 0)}}
 }
 
 // place settles a module's sizes on its line, under a ceiling.
@@ -82,7 +204,7 @@ func place(cat *catalog.Catalog, line Line, run, index int, module Module, ceili
 	case kind.Row == catalog.RowBase:
 		p.slab = Volume{cat.Kitchen.Worktop.WallGap, p.Depth, p.Z1 - cat.Kitchen.Worktop.Thickness, p.Z1}
 		if line.Wall == Island {
-			p.slab.Back = -IslandBack(cat)
+			p.slab.Back = -line.Overhang
 		}
 		p.Back = math.Min(p.Gap, p.slab.Back)
 	}
@@ -109,8 +231,9 @@ func (p Placed) Footprint() geom.Rect { return p.Rect(p.Back, p.Depth) }
 // Rect is the module's stretch between two distances from its line.
 func (p Placed) Rect(back, front float64) geom.Rect { return p.Line.Rect(p.S0, p.S1, back, front) }
 
-// FrontCentre is the middle of the module's front, where the planning rules measure from.
-func (p Placed) FrontCentre() geom.Vec2 { return p.Line.At((p.S0+p.S1)/2, p.Depth) }
+// FrontCentre is the middle of the module's front, where the planning rules measure from: of a corner unit of two walls
+// in its corner the middle of its first leaf, or of its slant.
+func (p Placed) FrontCentre() geom.Vec2 { return p.Fronts()[0].At }
 
 // Holds is the appliance kind the module takes ("" for storage).
 func (p Placed) Holds() string { return p.Kind.Holds }
@@ -147,11 +270,13 @@ func rectBody(r geom.Rect, z0, z1 float64) body {
 	return body{corners[:], z0, z1}
 }
 
-// bodies are a module's volumes where they stand.
+// bodies are a module's volumes where they stand, each of its parts (Parts).
 func (p Placed) bodies() []body {
 	var out []body
 	for _, v := range p.volumes() {
-		out = append(out, rectBody(p.Rect(v.Back, v.Front), v.Z0, v.Z1))
+		for _, part := range p.Parts(v.Back, v.Front) {
+			out = append(out, body{part, v.Z0, v.Z1})
+		}
 	}
 	return out
 }
@@ -392,11 +517,15 @@ func needs(cat *catalog.Catalog, p Placed) (wide, deep, high need) {
 	return wide, deep, high
 }
 
-// Corner is a corner unit's front: the part behind the run round the corner, as far from the wall's end as the
-// unit standing there is deep, and the part left for a door. With no unit there, or no square corner a run can
-// turn at, the part is at its end nearer the corner, as wide as a worktop is deep.
+// Corner is a blind corner unit's front: the part behind the run round the corner, as far from the wall's end as the
+// unit standing or hanging there at its height is deep (the deepest of those as near), and the part left for a door. With no unit there, or no square
+// corner a run can turn at, the part is at its end nearer the corner, as wide as a worktop is deep, of a blind corner
+// cabinet on the wall as a wall cabinet is.
 func (a *Analysis) Corner(cat *catalog.Catalog, p Placed) (blind, door geom.Interval) {
 	deep, atStart, end := cat.Kitchen.Worktop.Depth, false, 0.0 // end is how far the unit stands from the corner
+	if p.Kind.Row == catalog.RowWall {
+		deep = cat.Kitchen.WallCabinet.Depth
+	}
 	if p.Line.Wall != Island {
 		wall := a.Walls[p.Line.Wall]
 		atStart, end = p.S0 < wall.Length-p.S1, wall.Length-p.S1
@@ -404,14 +533,19 @@ func (a *Analysis) Corner(cat *catalog.Catalog, p Placed) (blind, door geom.Inte
 		if atStart {
 			round, square, end = (p.Line.Wall+len(a.Walls)-1)%len(a.Walls), wall.PrevConvex90, p.S0
 		}
-		nearest := p.Depth // it stands before the front only when it starts before it
-		for _, other := range a.Placed {
+		nearest, found := p.Depth, false // it stands before the front only when it starts before it
+		for _, other := range a.units() {
 			away := other.S0
 			if atStart {
 				away = a.Walls[round].Length - other.S1
 			}
-			if square && other.Line.Wall == round && away <= nearest+Touching {
-				nearest, deep = away, math.Max(0, other.Depth-end)
+			if !square || other.Line.Wall != round || !geom.Shares(other.Z0, other.Z1, p.Z0, p.Z1) || away > nearest+Touching {
+				continue
+			}
+			if reach := math.Max(0, other.Depth-end); !found || away < nearest-Touching {
+				nearest, deep, found = away, reach, true
+			} else {
+				deep = math.Max(deep, reach) // as near as another: the deeper of the two
 			}
 		}
 	}
@@ -493,13 +627,13 @@ func Radiator(cat *catalog.Catalog, wall Wall, opening Opening) geom.Rect {
 }
 
 // lets says whether a keepout lets a module stand in it, and the clearance the module keeps round it if not: a
-// window lets a base run of its own wall stand before its glass, its worktop warned of instead (checkSills), and
-// asks no clearance round its glass and its sill but their own.
+// window lets a base unit standing at its wall (walls: a corner unit of two walls by either arm) stand before its glass
+// and its sill, its worktop warned of instead (checkSills), and asks no clearance round them but their own.
 func (a *Analysis) lets(k Keepout, p Placed) (bool, float64) {
 	if k.Clear != catalog.ClearLight {
 		return false, a.clearance
 	}
-	return k.Wall == p.Line.Wall && p.Kind.Row == catalog.RowBase, 0
+	return p.Kind.Row == catalog.RowBase && slices.Contains(p.walls(), k.Wall), 0
 }
 
 // takes is the stretch of a wall a keepout takes from a module as high and as deep as this one, with the
@@ -548,9 +682,11 @@ func (a *Analysis) inWayOf(p Placed) *Keepout {
 	if p.Line.Wall == Island {
 		return a.blocks(p.bodies())
 	}
-	for i, keep := range a.Keepouts {
-		if cut, ok := a.takes(keep, p); ok && geom.Shares(p.S0, p.S1, cut.Lo, cut.Hi) {
-			return &a.Keepouts[i]
+	for _, arm := range p.Arms() {
+		for i, keep := range a.Keepouts {
+			if cut, ok := a.takes(keep, arm); ok && geom.Shares(arm.S0, arm.S1, cut.Lo, cut.Hi) {
+				return &a.Keepouts[i]
+			}
 		}
 	}
 	return nil

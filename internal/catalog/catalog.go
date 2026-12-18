@@ -200,6 +200,9 @@ type Sizes struct {
 	Table   Limits  `yaml:"table" json:"table"`
 	Bench   Limits  `yaml:"bench" json:"bench"`
 	WallGap float64 `yaml:"wall_gap" json:"wall_gap"` // the farthest a unit's back stands off its wall
+	// CornerFront is how much longer each arm of a corner unit of two walls (Module.TwoWalls) is than the unit is deep, at
+	// least: the front its doors take along each wall.
+	CornerFront float64 `yaml:"corner_front" json:"corner_front"`
 }
 
 // Limits are the least and the most each size can be.
@@ -288,7 +291,7 @@ type Module struct {
 	Models []string          `yaml:"models" json:"models,omitempty"` // of what it holds; the first it comes with
 	Also   map[string]string `yaml:"also" json:"also,omitempty"`     // kind: model of what else it holds
 	Widths []float64         `yaml:"widths" json:"widths,omitempty"`
-	Corner bool              `yaml:"corner" json:"corner,omitempty"`
+	Corner CornerShape       `yaml:"corner" json:"corner,omitempty"`
 	Filler bool              `yaml:"filler" json:"filler,omitempty"`
 	Upper  string            `yaml:"upper" json:"upper"` // the wall module the arrangement hangs above it, or None
 	// The room it takes under its body and over it, for its pipes and its flue: they go to the wall behind it.
@@ -318,13 +321,55 @@ func (m Module) MarshalJSON() ([]byte, error) {
 	type module Module
 	return json.Marshal(struct {
 		module
-		Own     bool   `json:"own"`
-		Chimney bool   `json:"chimney"`
-		Shelf   bool   `json:"shelf"`
-		Floor   bool   `json:"floor"`
-		Model   string `json:"model"`
-	}{module(m), m.AsModel(), m.Chimney(), m.Shelf(), OnFloor(m.Row), m.ModelID("")})
+		Own      bool   `json:"own"`
+		Chimney  bool   `json:"chimney"`
+		Shelf    bool   `json:"shelf"`
+		Floor    bool   `json:"floor"`
+		Model    string `json:"model"`
+		TwoWalls bool   `json:"two_walls"`
+	}{module(m), m.AsModel(), m.Chimney(), m.Shelf(), OnFloor(m.Row), m.ModelID(""), m.TwoWalls()})
 }
+
+// CornerShape is how a corner unit goes round its corner (modules.yaml corner): a blind one stands at one wall, the
+// run round the corner starting in front of its end; an L-shaped or a diagonal one takes the corner itself, an arm
+// along each wall, its doors on the inside of the L or on the slant between the arms.
+type CornerShape string
+
+// The shapes of a corner unit.
+const (
+	CornerBlind    CornerShape = "blind"
+	CornerL        CornerShape = "l"
+	CornerDiagonal CornerShape = "diagonal"
+)
+
+// CornerShapes are the shapes of a corner unit, in the order of the form; CornerNames what each is called there.
+var (
+	CornerShapes = []CornerShape{CornerBlind, CornerL, CornerDiagonal}
+	CornerNames  = map[CornerShape]string{CornerBlind: "Blind", CornerL: "L-shaped", CornerDiagonal: "Diagonal"}
+)
+
+// UnmarshalYAML reads a corner's shape, or true for a blind one: modules.yaml said so before there were others.
+func (c *CornerShape) UnmarshalYAML(node *yaml.Node) error {
+	var blind bool
+	if node.Tag == "!!bool" && node.Decode(&blind) == nil {
+		*c = ""
+		if blind {
+			*c = CornerBlind
+		}
+		return nil
+	}
+	var shape string
+	if err := node.Decode(&shape); err != nil {
+		return err
+	}
+	*c = CornerShape(shape)
+	return nil
+}
+
+// Blind says whether the unit is a blind corner unit; TwoWalls whether it takes a corner itself, an arm along each
+// wall round it as long as the unit is wide (an L-shaped or a diagonal corner unit).
+func (m Module) Blind() bool    { return m.Corner == CornerBlind }
+func (m Module) TwoWalls() bool { return m.Corner == CornerL || m.Corner == CornerDiagonal }
 
 // ModelID is the model of what the unit holds: the one named, for "" the one it comes with.
 func (m Module) ModelID(named string) string {
@@ -866,6 +911,28 @@ func (cat *Catalog) checkKitchen() error {
 	return nil
 }
 
+// checkCorner says whether a module that is a corner unit (modules.yaml corner) may be one: it stands on the floor under
+// the worktop or hangs on the wall, holds no appliance and has doors.
+func checkCorner(key string, module Module) error {
+	if module.Corner == "" {
+		return nil
+	}
+	shapes := make([]string, len(CornerShapes))
+	for i, shape := range CornerShapes {
+		shapes[i] = string(shape)
+	}
+	if err := oneOf(ModulesFile, key+".corner", string(module.Corner), shapes); err != nil {
+		return err
+	}
+	if module.Row != RowBase && module.Row != RowWall {
+		return fileError(ModulesFile, key+".corner", "%s: a corner unit is of row %s or %s", module.Corner, RowBase, RowWall)
+	}
+	if module.Holds != "" || module.Front != "doors" {
+		return fileError(ModulesFile, key+".corner", "a corner unit holds no appliance and has doors")
+	}
+	return nil
+}
+
 func (cat *Catalog) checkModules() error {
 	cat.moduleByID = map[string]Module{}
 	for i, module := range cat.Modules {
@@ -906,6 +973,9 @@ func (cat *Catalog) checkModules() error {
 			if limit := cat.Kitchen.Sizes.Of(module.Row).Width; !limit.Holds(width) {
 				return fileError(ModulesFile, fmt.Sprintf("%s.widths[%d]", key, j), "%g: from %g to %g, sizes.%s.width of %s", width, limit[0], limit[1], module.Row, KitchenFile)
 			}
+		}
+		if err := checkCorner(key, module); err != nil {
+			return err
 		}
 		if least := math.Min(module.Below, module.Above); least < 0 || module.Below+module.Above > 0 && module.Row != RowWall {
 			return fileError(ModulesFile, key+".below, .above", "%g and %g: 0 or more, for a unit of row %s", module.Below, module.Above, RowWall)
@@ -1085,12 +1155,18 @@ func (cat *Catalog) checkModels() error {
 		if module.Shelf() {
 			module.Lowest = cat.Kitchen.WallBottom()
 		}
+		if err := positive(KitchenFile, "sizes.corner_front", cat.Kitchen.Sizes.CornerFront); module.TwoWalls() && err != nil {
+			return fmt.Errorf("%w, for %s of %s", err, module.ID, ModulesFile) // a catalog with none needs none
+		}
 		for _, id := range models {
 			model, _ := cat.Appliance(module.Holds, id)
 			size := cat.size(*module, model)
 			limits := cat.Kitchen.Sizes.Of(module.Row)
 			if !module.Filler && (!limits.Width.Holds(size.Width) || !limits.Depth.Holds(size.Depth) || module.HeightBy == "" && !limits.Height.Holds(size.Height)) {
 				return fileError(ModulesFile, fmt.Sprintf("modules[%d]", i), "%g x %g x %g is outside sizes.%s of %s", size.Width, size.Depth, size.Height, module.Row, KitchenFile)
+			}
+			if least := size.Depth + cat.Kitchen.Sizes.CornerFront; module.TwoWalls() && module.Widths[0] < least-1e-9 {
+				return fileError(ModulesFile, fmt.Sprintf("modules[%d].widths", i), "%v: a corner unit of two walls %g deep is %g wide or more, sizes.corner_front of %s past its depth", module.Widths, size.Depth, least, KitchenFile)
 			}
 			module.Sizes[id] = size
 		}

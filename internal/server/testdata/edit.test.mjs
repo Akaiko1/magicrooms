@@ -2,7 +2,7 @@
 // by it, and whatever the page lets go somewhere is sent back, to come without a new error of the plan.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Layout, apply, at, find } from "../web/edit.js";
+import { IN_CORNER, Layout, apply, at, find } from "../web/edit.js";
 import { furnish } from "../web/edits.js";
 import { ask, m } from "./server.mjs";
 
@@ -212,9 +212,71 @@ test("a new unit: above the base unit selected or beside it, a hood over the hob
   await put(cutRoom, fridge, null);
 });
 
-// ---- Standing free ----------------------------------------------------------------------------------------
+const big = { sizes: { width: 5.2, depth: 4.6 } }; // a room with open floor
 
-const big = { sizes: { width: 5.2, depth: 4.6 } };
+test("a corner unit of two walls stands in a square corner of the room, what is along both walls stepping aside", async () => {
+  const layout = await open([{ wall: 0, modules: [m("drawers", 0.6, 2.4), m("drawers", 0.6, 3.0)] }, { wall: 1, modules: [m("doors", 0.6, 0.6), m("doors", 0.6, 1.2)] }]);
+  const [a, b] = layout.walls, ats = (spec, wall) => spec.runs.filter((r) => r.wall === wall).flatMap((r) => r.modules.map((x) => Math.round(x.at * 1000))).sort((p, q) => p - q);
+  // Dropped by either end of a wall: into that corner, the units of both walls stepping aside for its two arms.
+  for (const [name, line, kind, x, at, want] of [
+    ["L-shaped, by the end of wall A", a, "corner_l", 2.6, 2700, [[1500, 2100, 2700], [900, 1500]]],
+    ["diagonal, by the start of wall B", b, "corner_diagonal", 0.1, 0, [[1500, 2100], [0, 900, 1500]]],
+  ]) {
+    const placed = layout.place(line, m(kind, 0.9), x);
+    assert.deepEqual([placed.ok, Math.round(placed.at * 1000)], [true, at], `${name}: ${placed.why}`);
+    const { spec } = await put(layout, placed, null);
+    assert.deepEqual([ats(spec, 0), ats(spec, 1)], want, name);
+  }
+  // Asked for the middle of an empty wall it goes to the nearer end; nowhere off the walls, nor at a wall with no such end.
+  const empty = await open([]), length = empty.walls[0].length;
+  assert.deepEqual([1.2, 2.2].map((x) => Math.round(empty.place(empty.walls[0], m("corner_l", 0.9), x).at * 1000)), [0, Math.round((length - 0.9) * 1000)]);
+  const floor = (await open([], big)).drag({ module: m("corner_l", 0.9), from: null, grab: 0.45, point: { x: 2.6, y: 2.3 }, metresPerPixel: 0.005 });
+  const { spec: cut } = await ask("/api/new", { shape: "chamfer" }), chamfer = await sent({ ...cut, runs: [], items: [], room: { ...cut.room, openings: [] } });
+  assert.deepEqual([floor.why, chamfer.place(chamfer.walls[2], m("corner_l", 0.9), 0.2).why], [IN_CORNER, IN_CORNER]);
+  // Where the nearer corner has no room it does not jump the wall to the other.
+  const doorway = await open([], { openings: [{ ...door, wall: 1, offset: 0.4 }] });
+  assert.deepEqual([doorway.place(doorway.walls[0], m("corner_l", 0.9), 2.6).ok, doorway.place(doorway.walls[0], m("corner_l", 0.9), 0.2).ok], [false, true]);
+  // By a window round the corner whose sill is under the worktop its arm there stands before the window, as base units of
+  // that wall do, where drawers of its own wall keep clear of the sill.
+  const low = await open([], { openings: [{ kind: "window", wall: 1, offset: 0.3, width: 1.2, height: 1.4, sill: 0.85 }] });
+  const byWindow = low.place(low.walls[0], m("corner_l", 0.9), 2.7), drawersBy = low.place(low.walls[0], m("drawers", 0.6), 3.0);
+  assert.deepEqual([byWindow.ok, Math.round(byWindow.at * 1000), drawersBy.at < 3.0 - 0.01], [true, 2700, true], byWindow.why);
+  await put(low, byWindow, null);
+  // A door brought onto the wall round the corner keeps clear of the arm along it; the slant of a diagonal one keeps to
+  // the room, out of an L-shaped room's cut-out, where the L of an L-shaped one fits.
+  const short = await open([], { sizes: { ...room.room.sizes, depth: 1.9 } }), { layout: armed } = await put(short, short.place(short.walls[0], m("corner_l", 0.9), 2.7), null);
+  const doorSpot = armed.openingSpot({ ...door, wall: 1 }, [1]);
+  await sent({ ...armed.spec, room: { ...armed.spec.room, openings: [{ ...door, ...doorSpot }] } });
+  // A window whose sill is under the worktop, brought there, may stand over that arm as over a base unit of the wall.
+  const pantried = await open([{ wall: 1, modules: [m("pantry", 0.6, 1.3)] }], { sizes: { ...room.room.sizes, depth: 2.0 } });
+  const { layout: lit } = await put(pantried, pantried.place(pantried.walls[0], m("corner_l", 0.9), 2.7), null), lowWindow = { kind: "window", wall: 1, offset: 0, width: 1.2, height: 1.4, sill: 0.85 };
+  await sent({ ...lit.spec, room: { ...lit.spec.room, openings: [{ ...lowWindow, ...lit.openingSpot(lowWindow, [1]) }] } });
+  const { spec: cutOut } = await ask("/api/new", { shape: "l_shape" });
+  const narrow = await built({ ...cutOut, runs: [], items: [], room: { ...cutOut.room, openings: [], sizes: { width: 3.6, depth: 3.6, cut_width: 2.9, cut_depth: 2.9 } } });
+  assert.deepEqual(["corner_diagonal", "corner_l"].map((kind) => narrow.place(narrow.walls[0], m(kind, 0.9), 0).ok), [false, true]);
+  // In its corner nothing moves it: a unit dragged into its arm round the corner stops there; it does not turn, nor leave the
+  // walls; given a width it keeps its corner; a corner cabinet hangs over it.
+  let { layout: cornered, at: ref } = await put(empty, empty.place(empty.walls[0], m("corner_l", 0.9), 2.7), null);
+  const pushed = cornered.place(cornered.walls[1], m("drawers", 0.6), 0.4);
+  assert.deepEqual([pushed.ok, Math.round(pushed.at * 1000), pushed.moves.length], [true, 900, 0], "stopped at its arm");
+  assert.deepEqual([cornered.quarter(ref), cornered.detach(ref)], [null, null]);
+  const wider = cornered.change(ref, { ...cornered.moduleAt(ref), width: 1.0 });
+  assert.ok(wider.ok && near(wider.at, length - 1.0), `widened to ${wider.at}`);
+  const over = cornered.place(cornered.walls[0], m("wall_corner_l", 0.6), 3.0);
+  assert.deepEqual([over.ok, Math.round(over.at * 1000), over.moves.length], [true, 3000, 0]);
+  ({ layout: cornered } = await put(cornered, over, null));
+  // Given another shape it keeps the sizes it was given, its own shape changing nothing; the widths offered leave room for
+  // its doors.
+  const given = { ...cornered.moduleAt(ref), width: 1.1, depth: 0.7 }, sizes = ({ width, depth }) => [width, depth];
+  assert.deepEqual([cornered.ofKind(given, "corner_l") === given, sizes(cornered.ofKind(given, "corner_diagonal"))], [true, [1.1, 0.7]]);
+  assert.deepEqual(cornered.widths({ ...given, depth: 0.8 }), [1.0]);
+  // Clicked in, it goes into the first corner with room, the selected unit's wall first.
+  const clicked = cornered.spot(m("corner_diagonal", 0.9), { type: "module", ...ref });
+  assert.deepEqual([clicked.ok, clicked.line.wall, Math.round(clicked.at * 1000)], [true, 0, 0]);
+  await put(cornered, clicked, null);
+});
+
+// ---- Standing free ----------------------------------------------------------------------------------------
 
 test("a unit dropped on the open floor stands free, facing the nearest wall; its old run goes", async () => {
   const layout = await open([{ wall: 0, modules: [m("drawers", 0.6, 1.0, { gap: 0.1 })] }], big), from = { run: 0, index: 0 };
@@ -248,6 +310,51 @@ test("a fridge dropped on the open floor turns its doors to the room, and keeps 
   ({ layout, at } = await put(layout, moved, at));
   assert.equal(drop(layout, { x: 4.2, y: 2.4 }).line.run, null, "another dropped two metres past it does not join it");
   assert.equal(drop(layout, { x: 2.2, y: 0.3 }, at).line.wall, 0, "taken to the wall it stands at it");
+});
+
+test("a unit placed freely stands where it is put, lined up with nothing, till it is lined up again", async () => {
+  const radiator = { kind: "radiator", wall: 0, offset: 2, width: 0.8, height: 0.5, sill: 0.12 }, first = { run: 0, index: 0 };
+  const layout = await open([{ wall: 0, modules: [m("drawers", 0.6, 1.0, { gap: 0.1 }), m("fridge", 0.6, 3.6)] }], { ...big, openings: [radiator] }), wallA = layout.walls[0];
+  const corner = (lay, ref) => at(lay.lineOf(ref.run), lay.placedAt(ref).s0, lay.placedAt(ref).unit.gap), same = (p, q) => near(p.x, q.x) && near(p.y, q.y);
+  // Set free where it stands: on a run of its own, its body where it was, no distance to a wall, no overhang behind it.
+  let { layout: free, at: freed, unit } = await put(layout, layout.detach(first), first);
+  const { depth } = free.comes(unit), run = () => free.spec.runs[freed.run];
+  assert.deepEqual([run().wall, run().free, unit.gap, near(free.placedAt(freed).unit.back, 0)], [-1, true, undefined, true]);
+  assert.ok(same(corner(free, freed), at(wallA, 1.0, 0.1)), "its body where it was");
+  // Dragged, it goes where it is put: before a radiator, nearer the wall than a unit at the wall may stand by it; so near
+  // the wall that one not placed freely goes to it.
+  const drag = (lay, from, module, s, t) => lay.drag({ module, from, grab: 0.3, behind: depth / 2, point: at(wallA, s + 0.3, t + depth / 2), metresPerPixel: 0.005 });
+  for (const [s, t] of [[2.1, 0.15], [0.3, 0.05]]) {
+    const placed = drag(free, freed, unit, s, t), lined = drag(free, null, m("drawers", 0.6), s, t);
+    assert.deepEqual([placed.ok, placed.line.wall, placed.line.free, lined.line.wall], [true, -1, true, 0], `to ${[s, t]}`);
+    ({ layout: free, at: freed, unit } = await put(free, placed, freed));
+    assert.ok(same(corner(free, freed), at(wallA, s, t)) && run().free, `it stands at ${[s, t]}, placed freely`);
+  }
+  // With no overhang behind it, it moves nearer the wall; turned, it stays placed freely, its back by the wall or not.
+  const nearer = { origin: at(wallA, 0.3, 0.02), angle: run().angle };
+  assert.ok(free.islandFits(freed.run, nearer) && !free.islandFits(freed.run, { ...nearer, origin: at(wallA, 0.3, 0.01 - free.overhang) }));
+  for (let quarter = 0; quarter < 4; quarter++) {
+    ({ layout: free, at: freed } = await turn(free, freed, `turn ${quarter + 1}`));
+    assert.deepEqual([run().wall, run().free, run().modules.length], [-1, true, 1], `turn ${quarter + 1}`);
+  }
+  // Nothing goes beside it but another placed freely, of its own: from the tray, or a copy.
+  const { layout: out, at: middle } = await put(free, drag(free, freed, unit, 2.3, 2), freed);
+  const beside = drag(out, null, m("doors", 0.6), 2.9, 2), copy = out.spot(m("doors", 0.6), { type: "module", ...middle });
+  assert.ok(beside.line.run !== middle.run && copy.line.free && copy.line.run == null, `dropped beside it on ${beside.line.key}, copied on ${copy.line.key}`);
+  const copied = await put(out, copy, null);
+  assert.deepEqual(copied.spec.runs.map((r) => [r.wall, !!r.free, r.modules.length]), [[0, false, 1], [-1, true, 1], [-1, true, 1]]);
+  // Widened towards the copy beside it, it grows the other way; lined up again with no wall in reach, it stays there.
+  const widened = await put(copied.layout, copied.layout.change(middle, { ...copied.layout.moduleAt(middle), width: 0.8 }), middle);
+  const was = corner(widened.layout, widened.at), stays = await put(widened.layout, widened.layout.attach(widened.at), widened.at);
+  assert.ok(stays.spec.runs[stays.at.run].wall < 0 && same(corner(stays.layout, stays.at), was), "it stays where it stood");
+  // Lined up again: at the wall its back is by, as far off it; else at the wall within reach; else standing free where it
+  // is, with the overhang behind its worktop an island's base unit has.
+  for (const [name, s, t, wall, gap] of [["by the wall", 0.3, 0.05, 0, 0.05], ["within reach of the wall", 1.2, 0.4, 0, undefined], ["far from it", 2.3, 2, -1, undefined]]) {
+    const { layout: there, at: ref } = await put(free, drag(free, freed, unit, s, t), freed);
+    const back = await put(there, there.attach(ref), ref), stood = back.spec.runs[back.at.run];
+    assert.deepEqual([stood.wall, !!stood.free, back.unit.gap], [wall, false, gap], name);
+    if (wall < 0) assert.ok(near(back.layout.placedAt(back.at).unit.back, -back.layout.overhang) && same(corner(back.layout, back.at), at(wallA, s, t)), `${name}: where it was, its overhang behind it`);
+  }
 });
 
 // turn turns a unit a quarter as Rotate does, sends the plan and says where the unit is then; what is turned, for a refusal.

@@ -60,7 +60,8 @@ func TestAPI(t *testing.T) {
 	}
 	spec := result.Spec
 	spec["name"] = "kitchen #1, 50% done"
-	// What a plan file keeps that a plan as it comes has not: the other corner, arches flat and round, a shelf hung.
+	// What a plan file keeps that a plan as it comes has not: the other corner, arches flat and round, a shelf hung, a
+	// unit set free of the walls, an L-shaped corner unit.
 	spec["measure_from"] = "right"
 	room := spec["room"].(map[string]any)
 	room["openings"] = append(room["openings"].([]any),
@@ -68,6 +69,9 @@ func TestAPI(t *testing.T) {
 		map[string]any{"kind": "arch", "wall": 2, "offset": 1.4, "width": 0.9, "height": 2.0, "sill": 0, "rise": 0.45})
 	run := spec["runs"].([]any)[0].(map[string]any)
 	run["modules"] = append(run["modules"].([]any), map[string]any{"kind": "wall_shelf", "width": 0.6, "at": 0, "bottom": 2.0})
+	spec["runs"] = append(spec["runs"].([]any),
+		map[string]any{"wall": -1, "origin": map[string]any{"x": 1.2, "y": 1.6}, "angle": 30.0, "free": true, "modules": []any{map[string]any{"kind": "drawers", "width": 0.6, "at": 0}}},
+		map[string]any{"wall": 3, "modules": []any{map[string]any{"kind": "corner_l", "width": 0.9, "at": 0}}})
 	for _, path := range []string{"/api/build", "/api/model", "/api/arrange"} {
 		if status, reply := post(t, server, path, spec); status != http.StatusOK {
 			t.Errorf("%s: %d %s", path, status, reply)
@@ -116,8 +120,10 @@ func TestAPI(t *testing.T) {
 	openings := opened.Spec["room"].(map[string]any)["openings"].([]any)
 	rises := []any{openings[len(openings)-2].(map[string]any)["rise"], openings[len(openings)-1].(map[string]any)["rise"]}
 	modules := opened.Spec["runs"].([]any)[0].(map[string]any)["modules"].([]any)
-	if shelf := modules[len(modules)-1].(map[string]any); opened.Spec["measure_from"] != "right" || rises[0] != nil || rises[1] != 0.45 || shelf["bottom"] != 2.0 {
-		t.Errorf("opened measured from %v, arches rising %v, the shelf %v", opened.Spec["measure_from"], rises, shelf)
+	runs := opened.Spec["runs"].([]any)
+	free, corner := runs[len(runs)-2].(map[string]any), runs[len(runs)-1].(map[string]any)["modules"].([]any)[0].(map[string]any)
+	if shelf := modules[len(modules)-1].(map[string]any); opened.Spec["measure_from"] != "right" || rises[0] != nil || rises[1] != 0.45 || shelf["bottom"] != 2.0 || free["free"] != true || corner["kind"] != "corner_l" {
+		t.Errorf("opened measured from %v, arches rising %v, the shelf %v, the free run %v, the corner unit %v", opened.Spec["measure_from"], rises, shelf, free, corner)
 	}
 	for _, example := range []struct {
 		name, path string

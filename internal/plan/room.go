@@ -14,8 +14,8 @@ type Wall struct {
 	A, B         geom.Vec2 `json:"-"`
 	Dir, Normal  geom.Vec2 `json:"-"`
 	Length       float64   `json:"length"`
-	PrevConvex90 bool      `json:"-"` // the corner at A is an inner right angle (a run can turn there)
-	NextConvex90 bool      `json:"-"` // the corner at B is
+	PrevConvex90 bool      `json:"prev_square"` // the corner at A is an inner right angle (a run can turn there)
+	NextConvex90 bool      `json:"next_square"` // the corner at B is
 }
 
 // minWall is the shortest wall a shape may make: shorter ones would be slivers no opening fits.

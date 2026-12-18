@@ -205,6 +205,24 @@ export function seg({ label, options, pick, className = "" }) {
   return node;
 }
 
+// check is a box to tick, with its label: pick(ticked) asks the plan for it and answers with a promise, the box then
+// showing what the plan has. Its show(ticked, off) is what the plan has; off is why it cannot be changed here.
+export function check({ label, title, pick }) {
+  const input = el("input", { type: "checkbox" }), node = el("label", { className: "check", title }, input, label);
+  let has = false;
+  input.addEventListener("change", async () => {
+    await pick(input.checked);
+    input.checked = has;
+  });
+  node.show = (ticked, off = "") => {
+    input.checked = has = ticked;
+    input.disabled = !!off;
+    node.classList.toggle("off", !!off);
+    node.title = off || title;
+  };
+  return node;
+}
+
 // choice is a list to choose one from: options are {value, name}. Its show(options, value) is what there is
 // to choose now and the one the plan has; pick asks the plan for another and answers with a promise: the list
 // then shows what the plan has, the one picked or not. Its label is its name, for a heading shown over it as well.

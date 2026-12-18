@@ -216,7 +216,11 @@ func Plan(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, page bool) st
 			continue
 		}
 		at := plan.Radiator(cat, walls[opening.Wall], opening)
-		if slices.ContainsFunc(a.Placed, func(p plan.Placed) bool { return geom.RectsOverlap(at, p.Footprint()) }) {
+		corners := at.Corners()
+		takes := func(p plan.Placed) bool {
+			return slices.ContainsFunc(p.Parts(p.Back, p.Depth), func(part []geom.Vec2) bool { return geom.Overlap(corners[:], part) })
+		}
+		if slices.ContainsFunc(a.Placed, takes) {
 			corners := at.Corners()
 			s.add(`<g class="opening" data-opening="%d"><polygon class="overhang" points="%s"/></g>`, i, sh.poly(corners[:]...))
 		}
@@ -224,7 +228,7 @@ func Plan(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, page bool) st
 	for _, unit := range a.Uppers {
 		c := unit.Footprint().Corners()
 		group(s, "module-group upper-group", "wall", unit)
-		s.add(`<polygon class="upper" points="%s"/>`, sh.poly(c[:]...))
+		s.add(`<polygon class="upper" points="%s"/>`, sh.poly(unit.Shape(unit.Back, unit.Depth)...))
 		switch {
 		case unit.Kind.Chimney():
 			s.add(`<polyline class="upper" points="%s"/><polyline class="upper" points="%s"/>`, sh.poly(c[0], c[2]), sh.poly(c[1], c[3]))
@@ -370,8 +374,7 @@ func module(s *svg, sh sheet, cat *catalog.Catalog, a *plan.Analysis, p plan.Pla
 		over := p.Rect(p.Back, 0).Corners()
 		s.add(`<polygon class="overhang" points="%s"/>`, sh.poly(over[:]...))
 	}
-	c := p.Rect(math.Max(p.Back, 0), p.Depth).Corners()
-	s.add(`<polygon class="module %s" points="%s"/>`, p.Kind.Row, sh.poly(c[:]...))
+	s.add(`<polygon class="module %s" points="%s"/>`, p.Kind.Row, sh.poly(p.Shape(math.Max(p.Back, 0), p.Depth)...))
 	mid, width := (p.S0+p.S1)/2, strconv.Itoa(int(math.Round((p.S1-p.S0)*1000)))
 	at := func(ds, t float64) geom.Vec2 { return p.Line.At(mid+ds, t) }
 	switch p.Holds() {
@@ -388,7 +391,7 @@ func module(s *svg, sh sheet, cat *catalog.Catalog, a *plan.Analysis, p plan.Pla
 			s.add(`<circle class="symbol" cx="%.1f" cy="%.1f" r="%.0f"/>`, sh.x(centre), sh.y(centre), zone.R*1000)
 		}
 	default:
-		if p.Kind.Corner {
+		if p.Kind.Blind() {
 			blind, _ := a.Corner(cat, p)
 			for k := 0.1; k < 1; k += 0.2 {
 				s.add(`<polyline class="blind" points="%s"/>`, sh.poly(p.Line.At(blind.Lo+k*blind.Len(), 0), p.Line.At(blind.Lo, k*p.Depth)))
@@ -497,7 +500,7 @@ func dimensions(s *svg, sh sheet, cat *catalog.Catalog, spec *plan.Spec, a *plan
 				edges = append(edges, opening.Offset*1000, (opening.Offset+opening.Width)*1000)
 			}
 		}
-		for _, unit := range slices.Concat(a.Placed, a.Uppers) {
+		for _, unit := range arms(slices.Concat(a.Placed, a.Uppers)) {
 			if unit.Line.Wall != i {
 				continue
 			}
@@ -540,13 +543,27 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 	for r, run := range spec.Runs {
 		onWall[r] = run.Wall == wall
 	}
+	// A corner unit of two walls stands at this wall too when the wall goes round its corner, and its slant is seen
+	// from both (bent: by its run and its place there).
+	bent, round := map[[2]int]bool{}, map[[2]int]bool{}
+	for _, p := range slices.Concat(a.Placed, a.Uppers) {
+		if bend := p.Bend(); bend != nil {
+			bent[[2]int{p.Run, p.Index}] = true
+			round[[2]int{p.Run, p.Index}] = bend.Round.Wall == wall
+		}
+	}
 	// on is a point of the wall, along it and up, on the drawing.
 	on := func(s, z float64) [2]float64 { return [2]float64{(w.Length - s) * 1000, (height - z) * 1000} }
 	var faces []face
 	normal := scene.Vec3{X: w.Normal.X, Y: w.Normal.Y}
 	for _, o := range sc.Objects {
-		if !(o.Wall == wall && o.ID != fmt.Sprintf("wall:%d", wall) && o.ID != fmt.Sprintf("shell:%d", wall) || o.Run >= 0 && onWall[o.Run]) {
+		unit := [2]int{o.Run, o.Index}
+		if !(o.Wall == wall && o.ID != fmt.Sprintf("wall:%d", wall) && o.ID != fmt.Sprintf("shell:%d", wall) || o.Run >= 0 && (onWall[o.Run] || round[unit])) {
 			continue
+		}
+		facing := 0.98 // a face of the wall's units faces the room, one of a corner unit's slant at a slant
+		if bent[unit] {
+			facing = 0.5
 		}
 		if o.Opening >= 0 && spec.Room.Openings[o.Opening].Kind == "riser" {
 			// A pipe is seen as wide as it is, though only a strip of it faces the room.
@@ -562,7 +579,7 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 			}
 			for v := 0; v+3 < len(m.Positions)/3; v += 4 {
 				n := scene.Vec3{X: float64(m.Normals[3*v]), Y: float64(m.Normals[3*v+1]), Z: float64(m.Normals[3*v+2])}
-				if n.Dot(normal) < 0.98 {
+				if n.Dot(normal) < facing {
 					continue
 				}
 				q := face{fill: sc.Materials[m.Material].Colour, object: o}
@@ -618,8 +635,8 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 	// The units' widths along the floor, and at the side the heights they reach.
 	var widths, upper []float64
 	heights := []float64{0, height * 1000}
-	for _, p := range a.Placed {
-		if !onWall[p.Run] {
+	for _, p := range arms(a.Placed) {
+		if p.Line.Wall != wall {
 			continue
 		}
 		widths = append(widths, (w.Length-p.S0)*1000, (w.Length-p.S1)*1000)
@@ -628,9 +645,9 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 			heights = append(heights, cat.Kitchen.Base.Plinth*1000, p.Slab().Z0*1000)
 		}
 	}
-	for _, unit := range a.Uppers {
+	for _, unit := range arms(a.Uppers) {
 		switch {
-		case !onWall[unit.Run]:
+		case unit.Line.Wall != wall:
 			continue
 		case unit.Kind.Shelf():
 			heights = append(heights, unit.Top(cat)*1000) // the top of its board: so far from the ceiling
@@ -658,6 +675,15 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 	s.add(`<text class="title" x="0" y="%.0f">Wall %s · %d mm</text>`, title, plan.WallName(wall), int(math.Round(w.Length*1000)))
 	s.grow(0, title-140)
 	return s.done(150)
+}
+
+// arms are the units as they stand at each wall they stand at (plan.Placed.Arms): a corner unit of two walls at both.
+func arms(units []plan.Placed) []plan.Placed {
+	var out []plan.Placed
+	for _, p := range units {
+		out = append(out, p.Arms()...)
+	}
+	return out
 }
 
 // chain draws a dimension chain through stops: along the wall at y (across), or up the side at x, from the floor

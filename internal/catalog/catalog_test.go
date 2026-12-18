@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // The shipped catalog loads.
@@ -18,13 +20,27 @@ func TestShippedCatalog(t *testing.T) {
 	}
 }
 
+// A corner unit's shape reads as modules.yaml says it, true as a blind one: as it said before there were others.
+func TestCornerShape(t *testing.T) {
+	for text, want := range map[string]CornerShape{"true": CornerBlind, "false": "", "blind": CornerBlind, "l": CornerL, "diagonal": CornerDiagonal} {
+		var module Module
+		if err := yaml.Unmarshal([]byte("corner: "+text), &module); err != nil || module.Corner != want {
+			t.Errorf("corner: %s reads as %q (%v), want %q", text, module.Corner, err, want)
+		}
+	}
+}
+
 // A wrong value is an error naming the file and the key.
 func TestCatalogErrors(t *testing.T) {
 	for _, example := range []struct {
 		name, file, old, new, want string
 	}{
 		{"unknown key", KitchenFile, "plinth: 0.10", "plinth: 0.10\n  colour: red", "field colour not found"},
-		{"a module of an unknown row", ModulesFile, "row: tall, front: doors,\n     widths: [0.3, 0.4", "row: side, front: doors,\n     widths: [0.3, 0.4", `modules.yaml: modules[9].row: "side" is not one of base, tall, free, wall`},
+		{"a module of an unknown row", ModulesFile, "row: tall, front: doors,\n     widths: [0.3, 0.4", "row: side, front: doors,\n     widths: [0.3, 0.4", `modules.yaml: modules[11].row: "side" is not one of base, tall, free, wall`},
+		{"a corner of no shape", ModulesFile, "corner: l,", "corner: round,", `modules.yaml: modules[8].corner: "round" is not one of blind, l, diagonal`},
+		{"a corner unit of two walls too narrow for its doors", ModulesFile, "corner: l,\n     widths: [0.9, 1.0]", "corner: l,\n     widths: [0.7, 1.0]", "modules.yaml: modules[8].widths: [0.7 1]: a corner unit of two walls 0.6 deep is 0.8 wide or more"},
+		{"corner units of two walls with no front for their doors", KitchenFile, "  corner_front: 0.20 ", "  # corner_front: 0.20 ", "kitchen.yaml: sizes.corner_front: is 0: a number above 0, for corner_l of modules.yaml"},
+		{"a corner unit holding an appliance", ModulesFile, "corner: diagonal, widths", "corner: diagonal, holds: sink, models: [single_60], widths", "modules.yaml: modules[20].corner: a corner unit holds no appliance and has doors"},
 		{"an upper that is no wall module", ModulesFile, "widths: [0.3, 0.4, 0.45, 0.5, 0.6, 0.8, 0.9], upper: wall_cabinet}", "widths: [0.3, 0.4, 0.45, 0.5, 0.6, 0.8, 0.9], upper: pantry}", `modules.yaml: modules[0].upper: "pantry": none, or a module of row wall`},
 		{"an appliance out of the kitchen's zones", AppliancesFile, "zone: cooling", "zone: freezing", `appliances.yaml: appliances.fridge.zone: "freezing" is not one of cooking, washing, cooling`},
 		{"an arranged hood that is no hood", KitchenFile, "hood: chimney_hood      #", "hood: wall_cabinet      #", `kitchen.yaml: arrange.units.hood: "wall_cabinet": a unit of modules.yaml that holds the hood`},

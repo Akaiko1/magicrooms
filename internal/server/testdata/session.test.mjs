@@ -144,6 +144,12 @@ test("an arranged kitchen laid out anew: the same units where it comes out as it
   for (const same of [{ gap: 0 }, { depth: front }]) assert.equal(await edits.unit(unit(0, 0), (module) => ({ ...module, ...same })), null);
   assert.equal(await edits.unitAt(unit(0, 0), line.length - s1 + 1e-9), null); // its left side, from the left corner
   assert.deepEqual([session.spec.edited, session.history.length], [false, steps], "what says the same is no change by hand");
+  // Nor is the kind it is: a corner unit left out of its corner by a wider room stays where it is.
+  const cornered = await open([{ wall: 0, modules: [{ kind: "corner_l", width: 0.9, at: 4.3, depth: 0.65 }] }]);
+  await cornered.edits.room((spec) => { spec.edited = true; spec.room.sizes.width += 0.2; });
+  const before = cornered.session.history.length;
+  assert.equal(await cornered.edits.unit(unit(0, 0), (module, lay) => lay.ofKind(module, module.kind)), null);
+  assert.deepEqual([cornered.session.spec.runs[0].modules[0].at, cornered.session.history.length], [4.3, before]);
   for (const [change, now] of [[(spec) => { spec.room.height += 0.05; }, unit(0, 0)], [(spec) => { spec.room.sizes.width = width + 0.8; }, null]]) {
     assert.equal(await edits.room(change), null);
     assert.deepEqual(log.moved(unit(0, 0)), now);

@@ -33,12 +33,23 @@ function carried(from, to) {
 function unbuild(built) { for (const material of built?.values() || []) material.dispose(); }
 
 // outlined is a box of one metre each way, or with oval a cylinder, as its edges and its sides.
-function outlined(oval) {
-  const shape = oval ? new THREE.CylinderGeometry(0.5, 0.5, 1, 48).rotateX(Math.PI / 2) : new THREE.BoxGeometry(1, 1, 1);
-  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(shape, 30), new THREE.LineBasicMaterial({ depthTest: false, transparent: true }));
-  const sides = new THREE.Mesh(shape, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.22, depthWrite: false }));
+// outlined is the outline and the faces of something moved: a unit box or an upright cylinder (oval) stretched to where it
+// is, or a prism given its shape there each time (prismOf).
+function outlined(kind) {
+  const shape = { oval: () => new THREE.CylinderGeometry(0.5, 0.5, 1, 48).rotateX(Math.PI / 2), box: () => new THREE.BoxGeometry(1, 1, 1), prism: () => new THREE.BufferGeometry() }[kind]();
+  const edges = new THREE.LineSegments(kind === "prism" ? new THREE.BufferGeometry() : new THREE.EdgesGeometry(shape, 30), new THREE.LineBasicMaterial({ depthTest: false, transparent: true }));
+  const sides = new THREE.Mesh(shape, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.22, depthWrite: false, side: kind === "prism" ? THREE.DoubleSide : THREE.FrontSide }));
   for (const part of [edges, sides]) { part.matrixAutoUpdate = false; part.renderOrder = 10; }
   return [edges, sides];
+}
+
+// prismOf is the outline and the faces of a convex outline of the floor (corners) between two heights, where it is.
+function prismOf(corners, z0, z1) {
+  const n = corners.length, ring = (z) => corners.map(({ x, y }) => [x, y, z]), [low, high] = [ring(z0), ring(z1)], next = (i) => (i + 1) % n;
+  const lines = low.flatMap((p, i) => [...p, ...low[next(i)], ...high[i], ...high[next(i)], ...p, ...high[i]]);
+  const faces = low.flatMap((p, i) => [...p, ...low[next(i)], ...high[next(i)], ...p, ...high[next(i)], ...high[i]]);
+  for (const end of [low, high]) for (let i = 1; i < n - 1; i++) faces.push(...end[0], ...end[i], ...end[i + 1]);
+  return [lines, faces].map((points) => new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(points, 3)));
 }
 
 // Three tones of light for cel shading.
@@ -178,7 +189,7 @@ export class Viewer {
     this.moves = [];   // and what is moved, until the plan has it: by drops not answered yet (kept), then by it
     this.kept = new Kept();
     // A preview's outlines, made as they are needed and only stretched, moved and coloured per pointer move.
-    this.outlines = { false: [], true: [] };
+    this.outlines = { box: [], oval: [], prism: [] };
     this.drag = new THREE.Group();
     this.scene.add(this.drag);
     this.measures = document.createElement("div");
@@ -425,23 +436,25 @@ export class Viewer {
 
   clearPreview() { this.preview(null); }
 
-  // showShapes outlines the boxes of what is moved: each a unit box or cylinder stretched to its corners.
+  // showShapes outlines the boxes of what is moved: each a unit box or cylinder stretched to its corners, or of more or
+  // fewer corners than four (a diagonal corner unit) a prism of them.
   showShapes(p) {
     const colour = p?.ok ? COPPER : CHILI, filled = p && (p.ghost || !p.ok);
-    const boxes = { false: 0, true: 0 };
+    const used = { box: 0, oval: 0, prism: 0 };
     for (const { corners, oval = false, z0, z1 } of p?.shapes || []) {
-      const [a, b, , d] = corners, centre = middle(corners);
-      const pool = this.outlines[oval], i = boxes[oval]++;
-      if (!pool[i]) this.drag.add(...(pool[i] = outlined(oval)));
-      const matrix = new THREE.Matrix4().makeBasis(new THREE.Vector3(b.x - a.x, b.y - a.y, 0), new THREE.Vector3(d.x - a.x, d.y - a.y, 0), new THREE.Vector3(0, 0, z1 - z0)).setPosition(centre.x, centre.y, (z0 + z1) / 2);
+      const kind = corners.length !== 4 ? "prism" : oval ? "oval" : "box", pool = this.outlines[kind], i = used[kind]++;
+      if (!pool[i]) this.drag.add(...(pool[i] = outlined(kind)));
+      const [a, b, , d] = corners, centre = middle(corners), prism = kind === "prism" && prismOf(corners, z0, z1);
+      const matrix = prism ? new THREE.Matrix4() : new THREE.Matrix4().makeBasis(new THREE.Vector3(b.x - a.x, b.y - a.y, 0), new THREE.Vector3(d.x - a.x, d.y - a.y, 0), new THREE.Vector3(0, 0, z1 - z0)).setPosition(centre.x, centre.y, (z0 + z1) / 2);
       pool[i].forEach((part, k) => {
+        if (prism) { part.geometry.dispose(); part.geometry = prism[k]; }
         part.matrix.copy(matrix);
         part.matrixWorldNeedsUpdate = true;
         part.material.color.copy(colour);
         part.visible = !k || filled;
       });
     }
-    for (const [oval, used] of Object.entries(boxes)) for (const part of this.outlines[oval].slice(used).flat()) part.visible = false;
+    for (const [kind, count] of Object.entries(used)) for (const part of this.outlines[kind].slice(count).flat()) part.visible = false;
   }
 
   showGrid(on) { if (this.grid) this.grid.visible = on; }

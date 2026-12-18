@@ -54,6 +54,8 @@ sizes:
   table: {width: [0.50, 3.00], depth: [0.50, 1.60]}
   bench: {width: [0.90, 3.50], depth: [0.90, 3.50]}
   wall_gap: 0.30
+  corner_front: 0.20        # a corner unit of two walls (L-shaped, diagonal): how much longer each arm is than
+                            # the unit is deep, at least; the room its doors take along each wall
 
 # Fillers close a gap that no module width fits: from min to max.
 filler:

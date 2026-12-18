@@ -95,8 +95,11 @@ var (
 type Run struct {
 	Wall int `json:"wall"` // the wall it stands at, Island for an island
 	// An island's back line: from Origin in the direction Angle (degrees); its fronts face the line's left.
-	Origin  *Point   `json:"origin,omitempty"`
-	Angle   float64  `json:"angle,omitempty"`
+	Origin *Point  `json:"origin,omitempty"`
+	Angle  float64 `json:"angle,omitempty"`
+	// Free says that a unit was placed freely by hand: it stands alone where it was put, with no seating overhang behind
+	// its worktop, and moving it lines it up with no wall and no other unit. Left out: an island as the planner makes them.
+	Free    bool     `json:"free,omitempty"`
 	Modules []Module `json:"modules"`
 }
 
@@ -372,6 +375,11 @@ func (s *Spec) checkRun(cat *catalog.Catalog, walls []Wall, i int, run Run) erro
 		}
 	case run.Wall < 0 || run.Wall >= len(walls):
 		return fmt.Errorf("%s.wall is %d: the room has walls 0 to %d", key, run.Wall, len(walls)-1)
+	case run.Free:
+		return fmt.Errorf("%s.free: a run at a wall stands at it; free is an island's (wall %d)", key, Island)
+	}
+	if run.Free && len(run.Modules) != 1 {
+		return fmt.Errorf("%s.free: a unit placed freely stands alone, the run has %d", key, len(run.Modules))
 	}
 	for j, module := range run.Modules {
 		mkey := fmt.Sprintf("%s.modules[%d]", key, j)
@@ -414,6 +422,9 @@ func checkSizes(cat *catalog.Catalog, kind catalog.Module, module Module, wall i
 	}
 	if module.Gap > 0 && wall == Island {
 		return fmt.Errorf("gap is %g: there is no wall behind an island", module.Gap)
+	}
+	if module.Gap > 0 && kind.TwoWalls() {
+		return fmt.Errorf("gap is %g: %s stands in its corner, against both walls", module.Gap, kind.ID)
 	}
 	switch {
 	case module.Bottom == 0:

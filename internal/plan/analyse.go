@@ -95,10 +95,11 @@ func Analyse(cat *catalog.Catalog, spec *Spec) *Analysis {
 		ceiling: spec.Room.Height, clearance: cat.Kitchen.Rules.DoorClearance,
 		Lines: []Line{}, Placed: []Placed{}, Uppers: []Placed{}, Dining: []Dining{}, Benches: []Bench{}, Checks: []Check{}}
 	for r, run := range spec.Runs {
-		line := runLine(walls, run)
+		line := runLine(cat, walls, run)
 		a.Lines = append(a.Lines, line)
 		for i, module := range run.Modules {
 			placed := place(cat, line, r, i, module, a.ceiling)
+			a.cornered(&placed)
 			if catalog.OnFloor(placed.Kind.Row) {
 				a.Placed = append(a.Placed, placed)
 			} else {
@@ -126,6 +127,9 @@ func Analyse(cat *catalog.Catalog, spec *Spec) *Analysis {
 		case catalog.RowBase:
 			a.Summary.Base++
 			a.Summary.Worktop += placed.S1 - placed.S0
+			if placed.bend != nil {
+				a.Summary.Worktop += placed.S1 - placed.S0 - placed.Depth // its arm round the corner, past the first's depth
+			}
 		default:
 			a.Summary.Tall++
 		}
@@ -141,16 +145,40 @@ func Analyse(cat *catalog.Catalog, spec *Spec) *Analysis {
 	return a
 }
 
-func runLine(walls []Wall, run Run) Line {
+// runLine is the line a run stands along: its wall's, or an island's back line, with the seating overhang an island
+// has unless it was set free by hand (Run.Free).
+func runLine(cat *catalog.Catalog, walls []Wall, run Run) Line {
 	if run.Wall == Island {
 		dir := geom.FromAngle(run.Angle)
 		origin := geom.Vec2{}
 		if run.Origin != nil {
 			origin = geom.Vec2{X: run.Origin.X, Y: run.Origin.Y}
 		}
-		return Line{Origin: origin, Dir: dir, Normal: dir.Left(), Wall: Island}
+		line := Line{Origin: origin, Dir: dir, Normal: dir.Left(), Wall: Island}
+		if !run.Free {
+			line.Overhang = IslandBack(cat)
+		}
+		return line
 	}
 	return wallLine(walls[run.Wall])
+}
+
+// cornered gives a corner unit of two walls (catalog.Module.TwoWalls) the corner it stands in: at an end of its wall
+// where that wall and the one round it meet square, inside the room (Wall.PrevConvex90, NextConvex90), its end; none
+// where it stands in no such corner (checkFit says so).
+func (a *Analysis) cornered(p *Placed) {
+	if !p.Kind.TwoWalls() || p.Line.Wall == Island {
+		return
+	}
+	n, wall := len(a.Walls), a.Walls[p.Line.Wall]
+	switch {
+	case wall.NextConvex90 && math.Abs(p.S1-wall.Length) < Touching:
+		round := a.Walls[(wall.Index+1)%n]
+		p.bend = &Bend{Round: wallLine(round), Length: round.Length, Hi: true}
+	case wall.PrevConvex90 && math.Abs(p.S0) < Touching:
+		round := a.Walls[(wall.Index+n-1)%n]
+		p.bend = &Bend{Round: wallLine(round), Length: round.Length}
+	}
 }
 
 func wallLine(wall Wall) Line {
@@ -280,8 +308,16 @@ func (a *Analysis) checkFit(cat *catalog.Catalog, spec *Spec) {
 		case stands == "hangs" && unit.Line.Wall == Island:
 			a.add(Error, "fit", 0.5, unit, "%s hangs on a wall, not over an island", unit.Name)
 			continue
-		case !a.Outline.ContainsRect(unit.Footprint(), InsideUnit):
+		case !a.within(unit):
 			a.add(Error, "fit", 0.5, unit, "%s %s outside the room", unit.Name, stands)
+		}
+		if unit.Kind.TwoWalls() {
+			if unit.bend == nil {
+				a.add(Error, "fit", 0.5, unit, "%s %s in no corner: it goes into a square corner of the room, at the end of a wall", unit.Name, stands)
+			}
+			if short := unit.Depth + cat.Kitchen.Sizes.CornerFront - (unit.S1 - unit.S0); short > 1e-6 {
+				a.add(Error, "fit", short, unit, "%s %s deep has no room for its doors: %s along each wall is too little, %s or more wanted", unit.Name, mm(unit.Depth), mm(unit.S1-unit.S0), mm(unit.Depth+cat.Kitchen.Sizes.CornerFront))
+			}
 		}
 		if over := unit.Z1 - a.ceiling; over > 1e-6 {
 			a.add(Error, "fit", over, unit, "%s is %s too high for the ceiling", unit.Name, mm(over))
@@ -306,10 +342,21 @@ func (a *Analysis) checkFit(cat *catalog.Catalog, spec *Spec) {
 	}
 }
 
+// within says whether a unit's floor is inside the room, up to InsideUnit: each convex part of it (Placed.Parts), its
+// footprint, of a corner unit of two walls in its corner both arms, or the arms with the slant between them.
+func (a *Analysis) within(p *Placed) bool {
+	for _, part := range p.Parts(p.Back, p.Depth) {
+		if !a.Outline.ContainsOutline(geom.Inset(part, InsideUnit)) {
+			return false
+		}
+	}
+	return true
+}
+
 // clearOff is how far off its wall a unit on the floor stands clear of a thing standing before the wall in its way
-// (a radiator), false when no distance it may stand off does.
+// (a radiator), false when no distance it may stand off does: a corner unit of two walls stands against both.
 func (a *Analysis) clearOff(cat *catalog.Catalog, spec *Spec, unit Placed, keep Keepout) (float64, bool) {
-	if !keep.solid() || keep.Wall != unit.Line.Wall || !catalog.OnFloor(unit.Kind.Row) {
+	if !keep.solid() || keep.Wall != unit.Line.Wall || !catalog.OnFloor(unit.Kind.Row) || unit.Kind.TwoWalls() {
 		return 0, false
 	}
 	module := spec.Runs[unit.Run].Modules[unit.Index]
@@ -318,7 +365,8 @@ func (a *Analysis) clearOff(cat *catalog.Catalog, spec *Spec, unit Placed, keep 
 }
 
 // checkSills: a base run stands before a window of its wall (Analysis.lets) with its worktop under the window's sill,
-// by rules.window_sill_over_worktop or more: said once for each unit and window.
+// by rules.window_sill_over_worktop or more: said once for each unit and window. A corner unit of two walls stands at
+// both (Arms).
 func (a *Analysis) checkSills(cat *catalog.Catalog, spec *Spec) {
 	margin := cat.Kitchen.Rules.WindowSillOverWorktop
 	for i := range a.Placed {
@@ -327,7 +375,10 @@ func (a *Analysis) checkSills(cat *catalog.Catalog, spec *Spec) {
 			continue
 		}
 		for j, opening := range spec.Room.Openings {
-			if cat.Openings[opening.Kind].Clear != catalog.ClearLight || opening.Wall != unit.Line.Wall || !geom.Shares(unit.S0, unit.S1, opening.Offset, opening.Offset+opening.Width) {
+			before := func(arm Placed) bool {
+				return opening.Wall == arm.Line.Wall && geom.Shares(arm.S0, arm.S1, opening.Offset, opening.Offset+opening.Width)
+			}
+			if cat.Openings[opening.Kind].Clear != catalog.ClearLight || !slices.ContainsFunc(unit.Arms(), before) {
 				continue
 			}
 			switch under := opening.Sill - unit.slab.Z1; {
@@ -382,9 +433,8 @@ func (a *Analysis) checkAppliances(cat *catalog.Catalog, spec *Spec) {
 			}
 		}
 	}
-	for i := range a.Placed {
-		placed := &a.Placed[i]
-		if least := cat.Kitchen.Sizes.Base.Width[0]; placed.Kind.Corner {
+	for _, placed := range a.units() {
+		if least := cat.Kitchen.Sizes.Of(placed.Kind.Row).Width[0]; placed.Kind.Blind() {
 			if _, door := a.Corner(cat, *placed); door.Len() < least-1e-6 {
 				a.add(Warning, "fit", least-door.Len(), placed, "The corner unit keeps %s for a door beside the run round the corner, %s or more wanted", mm(door.Len()), mm(least))
 			}
@@ -518,16 +568,18 @@ func (a *Analysis) landing(placed *Placed, side int) float64 {
 			if other.Run == placed.Run || !other.worktopFree() {
 				continue
 			}
-			top, ok := placed.Line.across(other.Footprint(), placed.Depth/2)
-			if !ok || top.Lo > end+Touching || top.Hi < end-Touching {
-				continue
-			}
-			edge := top.Lo
-			if side > 0 {
-				edge = top.Hi
-			}
-			if more := (edge - end) * float64(side); more > Touching {
-				length, end, further = length+more, edge, true
+			for _, part := range other.Parts(other.Back, other.Depth) {
+				top, ok := placed.Line.across(part, placed.Depth/2)
+				if !ok || top.Lo > end+Touching || top.Hi < end-Touching {
+					continue
+				}
+				edge := top.Lo
+				if side > 0 {
+					edge = top.Hi
+				}
+				if more := (edge - end) * float64(side); more > Touching {
+					length, end, further = length+more, edge, true
+				}
 			}
 		}
 	}
@@ -593,21 +645,15 @@ func (a *Analysis) checkAisles(cat *catalog.Catalog, spec *Spec) {
 	againstRun := map[int]bool{}
 	for i := range a.Placed {
 		placed := &a.Placed[i]
-		front := placed.FrontCentre()
-		if placed.Kind.Corner {
-			_, door := a.Corner(cat, *placed)
-			if door.Len() < Touching {
-				continue // all of it is behind the run round the corner
+		for _, front := range a.fronts(cat, *placed) {
+			distance, hitRun := a.ray(front.At, front.Out, placed.Run)
+			need := rules.Walkway
+			if hitRun {
+				need = rules.Aisle
 			}
-			front = placed.Line.At((door.Lo+door.Hi)/2, placed.Depth)
-		}
-		distance, hitRun := a.ray(front, placed.Line.Normal, placed.Run)
-		need := rules.Walkway
-		if hitRun {
-			need = rules.Aisle
-		}
-		if short := need - distance; short > 0 && (worstAt[placed.Run] == nil || short > worst[placed.Run]) {
-			worst[placed.Run], worstAt[placed.Run], againstRun[placed.Run] = short, placed, hitRun
+			if short := need - distance; short > 0 && (worstAt[placed.Run] == nil || short > worst[placed.Run]) {
+				worst[placed.Run], worstAt[placed.Run], againstRun[placed.Run] = short, placed, hitRun
+			}
 		}
 		if placed.Seats() {
 			back := placed.Line.At((placed.S0+placed.S1)/2, placed.Back)
@@ -625,6 +671,19 @@ func (a *Analysis) checkAisles(cat *catalog.Catalog, spec *Spec) {
 			a.add(Warning, "aisle", worst[run], placed, "In front of the %s: %s of floor, %s wanted for %s", lower(placed.Name), mm(need-worst[run]), mm(need), what)
 		}
 	}
+}
+
+// fronts are the parts of a unit's front one stands before to use it (Placed.Fronts): of a blind corner unit only its
+// door, none when all of it is behind the run round the corner.
+func (a *Analysis) fronts(cat *catalog.Catalog, p Placed) []Front {
+	if !p.Kind.Blind() {
+		return p.Fronts()
+	}
+	_, door := a.Corner(cat, p)
+	if door.Len() < Touching {
+		return nil
+	}
+	return []Front{{p.Line.At((door.Lo+door.Hi)/2, p.Depth), p.Line.Normal}}
 }
 
 // ray is how far from a point along a direction the first wall or module of another run is, and whether
@@ -650,9 +709,9 @@ func (a *Analysis) ray(from, dir geom.Vec2, ownRun int) (float64, bool) {
 		if placed.Run == ownRun {
 			continue
 		}
-		corners := placed.Footprint().Corners()
-		for k := range 4 {
-			if t, ok := cross(corners[k], corners[(k+1)%4]); ok && t < best {
+		outline := placed.Shape(placed.Back, placed.Depth)
+		for k := range outline {
+			if t, ok := cross(outline[k], outline[(k+1)%len(outline)]); ok && t < best {
 				best, hitRun = t, true
 			}
 		}

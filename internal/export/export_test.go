@@ -326,9 +326,36 @@ func TestDrawings(t *testing.T) {
 			return cat, spec, a, scene.Build(cat, spec, a)
 		}, []string{`<polygon class="triangle"`}},
 		{"furnished", furnished, []string{`<ellipse class="table"`, `<circle class="upper"`, `<polyline class="overhang"`, `<polygon class="way"`}},
+		{"with corner units of two walls and a blind one on the wall", func(t *testing.T) (*catalog.Catalog, *plan.Spec, *plan.Analysis, *scene.Scene) {
+			cat, spec, a, _ := kitchen(t)
+			at := a.Walls[0].Length - 0.9
+			spec.Items, spec.Runs = nil, []plan.Run{
+				{Wall: 0, Modules: []plan.Module{{Kind: "corner_l", Width: 0.9, At: at}, {Kind: "wall_corner_diagonal", Width: 0.6, At: at + 0.3}, {Kind: "drawers", Width: 0.6, At: at - 0.6}}},
+				{Wall: 1, Modules: []plan.Module{{Kind: "doors", Width: 0.6, At: 0.9}, {Kind: "wall_corner", Width: 0.6, At: a.Walls[1].Length - 0.6}}},
+			}
+			a = plan.Analyse(cat, spec)
+			return cat, spec, a, scene.Build(cat, spec, a)
+		}, nil},
 	} {
 		t.Run(example.name, func(t *testing.T) { checkDrawings(t, example.build, example.want) })
 	}
+}
+
+// standsAt are the walls a unit stands at, as this test reckons them: its own, and of a corner unit of two walls the one
+// round the corner at the end of its own it stands at.
+func standsAt(a *plan.Analysis, p plan.Placed) []int {
+	if p.Line.Wall == plan.Island {
+		return nil
+	}
+	walls, n := []int{p.Line.Wall}, len(a.Walls)
+	switch {
+	case !p.Kind.TwoWalls():
+	case math.Abs(p.S1-a.Walls[p.Line.Wall].Length) < 1e-6:
+		walls = append(walls, (p.Line.Wall+1)%n)
+	case math.Abs(p.S0) < 1e-6:
+		walls = append(walls, (p.Line.Wall+n-1)%n)
+	}
+	return walls
 }
 
 func checkDrawings(t *testing.T, build func(*testing.T) (*catalog.Catalog, *plan.Spec, *plan.Analysis, *scene.Scene), want []string) {
@@ -346,17 +373,20 @@ func checkDrawings(t *testing.T, build func(*testing.T) (*catalog.Catalog, *plan
 	if sizes := legible(t, rest); sizes["0"] == 0 || sizes["90"] == 0 || sizes["width"] != wide || sizes["triangle"] != map[bool]int{true: 3}[a.Triangle != nil] {
 		t.Errorf("sizes the plan is without: %v", sizes)
 	}
-	walled := 0
+	walled := 0 // a corner unit at two walls has its distances to the ends of both, shown together
 	for _, p := range slices.Concat(a.Placed, a.Uppers) {
-		if p.Line.Wall != plan.Island {
-			walled++
-		}
+		walled += len(standsAt(a, p))
 	}
 	if len(units) != walled {
-		t.Errorf("%d units' distances to the walls for %d units at the walls", len(units), walled)
+		t.Errorf("%d units' distances to the walls for %d units' stretches at the walls", len(units), walled)
 	}
+	shown := map[string]string{}
 	for _, unit := range units {
-		legible(t, rest+unit)
+		key := regexp.MustCompile(`data-dims="([^"]*)"`).FindStringSubmatch(unit)[1]
+		shown[key] += unit
+	}
+	for _, together := range shown {
+		legible(t, rest+together)
 	}
 	sheet := Plan(cat, spec, a, false)
 	legible(t, sheet) // a sheet has the running rows where the page has the units'
@@ -385,6 +415,12 @@ func checkDrawings(t *testing.T, build func(*testing.T) (*catalog.Catalog, *plan
 	}
 	for i := range a.Walls {
 		elevation := Elevation(cat, spec, a, sc, i)
+		// Each unit at a wall is drawn on the elevation of every wall it stands at: a corner unit's on both of its own.
+		for _, unit := range slices.Concat(a.Placed, a.Uppers) {
+			if slices.Contains(standsAt(a, unit), i) && !strings.Contains(elevation, fmt.Sprintf(`class="face-group" data-run="%d" data-index="%d" `, unit.Run, unit.Index)) {
+				t.Errorf("the elevation of wall %s does not draw the %s standing at it", plan.WallName(i), unit.Kind.Name)
+			}
+		}
 		all += elevation
 		sizes := legible(t, elevation)
 		run := slices.IndexFunc(spec.Runs, func(r plan.Run) bool { return r.Wall == i })

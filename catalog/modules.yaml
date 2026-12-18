@@ -20,7 +20,11 @@
 #            and height within kitchen.yaml's sizes (not a height to a base unit, a shelf or a chimney hood);
 #            one too small for its appliance is a warning
 #   below, above   wall units: the room it takes under its body and over it (a boiler's pipes and flue), metres
-#   corner   true: a blind corner unit; the run round the corner starts in front of its end
+#   corner   a corner unit, of row base or wall: blind (it stands at one wall, the run round the corner
+#            starts in front of its end; true says the same), l or diagonal (it takes a square inner corner of
+#            the room itself, an arm along each wall as long as it is wide, its doors on the inside of the L or
+#            on the slant between the arms; it is at least sizes.corner_front of kitchen.yaml wider than it is
+#            deep)
 #   filler   true: a plain panel of any width from filler.min to filler.max (kitchen.yaml)
 #   upper    the wall module the arrangement hangs above it (a module of row wall), or none
 modules:
@@ -40,8 +44,12 @@ modules:
      models: [built_in_60, built_in_45], widths: [0.45, 0.6], upper: wall_cabinet}
   - {id: washer, name: Washing machine, class: washer, row: base, front: none, holds: washer,
      models: [front_60], widths: [0.6], upper: wall_cabinet}
-  - {id: corner, name: Corner unit, class: base_cabinet, row: base, front: doors, corner: true,
+  - {id: corner, name: Blind corner unit, class: base_cabinet, row: base, front: doors, corner: blind,
      widths: [0.9, 1.0, 1.05, 1.2], upper: wall_cabinet}
+  - {id: corner_l, name: L-shaped corner unit, class: base_cabinet, row: base, front: doors, corner: l,
+     widths: [0.9, 1.0], upper: none}
+  - {id: corner_diagonal, name: Diagonal corner unit, class: base_cabinet, row: base, front: doors, corner: diagonal,
+     widths: [0.9, 1.0], upper: none}
   - {id: filler, name: Filler, class: base_cabinet, row: base, front: panel, filler: true, upper: none}
   - {id: pantry, name: Tall pantry, class: tall_cabinet, row: tall, front: doors,
      widths: [0.3, 0.4, 0.45, 0.5, 0.6], upper: none}
@@ -57,6 +65,12 @@ modules:
   # Wall modules come as wide as the base modules they may hang over.
   - {id: wall_cabinet, name: Wall cabinet, class: wall_cabinet, row: wall, front: doors,
      widths: [0.15, 0.2, 0.3, 0.4, 0.45, 0.5, 0.6, 0.8, 0.9, 1.0, 1.05, 1.2], upper: none}
+  - {id: wall_corner, name: Blind corner cabinet, class: wall_cabinet, row: wall, front: doors, corner: blind,
+     widths: [0.6, 0.7], upper: none}
+  - {id: wall_corner_l, name: L-shaped corner cabinet, class: wall_cabinet, row: wall, front: doors, corner: l,
+     widths: [0.6, 0.65], upper: none}
+  - {id: wall_corner_diagonal, name: Diagonal corner cabinet, class: wall_cabinet, row: wall, front: doors,
+     corner: diagonal, widths: [0.6, 0.65], upper: none}
   - {id: wall_shelf, name: Open shelf, class: wall_cabinet, row: wall, front: none,
      widths: [0.3, 0.4, 0.45, 0.5, 0.6, 0.8, 0.9, 1.0, 1.2], upper: none}
   - {id: hood_cabinet, name: Hood cabinet, class: wall_cabinet, row: wall, front: doors, holds: hood,

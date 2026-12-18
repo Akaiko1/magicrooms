@@ -1,12 +1,13 @@
 // The inspector: what is selected, its sizes, its place, its model and finish, what can be done with it. Its parts
 // stay the same elements while the same thing is selected, whatever the plan does: what is being typed is kept.
-import { $, choice, el, fieldNote, keyed, measure, mm, seg, svgIcon } from "./dom.js";
-import { SHOWN, partOf, refsOf } from "./edit.js";
-import { HANGS } from "./edits.js";
-import { TABLE_GLYPHS } from "./glyphs.js";
+import { $, check, choice, el, fieldNote, keyed, measure, mm, seg, svgIcon } from "./dom.js";
+import { IN_CORNER, SHOWN, partOf, refsOf, stays } from "./edit.js";
+import { CORNER_GLYPHS, TABLE_GLYPHS } from "./glyphs.js";
 import { fromCorner, openingFields } from "./openings.js";
 
 const FREE = "It stands free: drag it, or move it with the arrow keys";
+const PLACED = "It stands where you put it, lined up with no wall and no other unit: drag it, or move it with the arrow keys";
+const PLACING = "Off the walls where you put it, lined up with nothing, its worktop no deeper than the unit: by a radiator or a window";
 const SHAPE_NAMES = { rectangle: "With sides", oval: "Oval", round: "Round" };
 
 // What can be done with most things; what it does to one is in the title.
@@ -74,7 +75,8 @@ export class Inspector {
       return length ? `${length} ${length === 1 ? "chair" : "chairs"}` : "";
     }
     const { wall, modules } = spec.runs[ref.run];
-    return wall >= 0 ? `Wall ${lay.walls[wall].name}` : lay.island(ref.run) ? `In an island of ${modules.length} units` : "Stands free";
+    if (wall >= 0) return `Wall ${lay.walls[wall].name}`;
+    return lay.placedFreely(ref.run) ? "Placed freely" : lay.island(ref.run) ? `In an island of ${modules.length} units` : "Stands free";
   }
 
   // actions are the buttons of what can be done with the thing: {label, title, act(edits, ref), danger, off: why not}.
@@ -99,30 +101,34 @@ export class Inspector {
   hints() {
     const { grid, fine } = this.app.catalog.kitchen.edit, { ref, app } = this, line = "<kbd>←</kbd><kbd>→</kbd>", floor = "<kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd><kbd>↓</kbd>";
     const [text, arrows, more] = {
-      module: () => [this.lay.kind(this.unit.kind).floor ? "Drag it along the walls or onto the floor" : "Drag it along the walls", this.lay.alone(ref.run) ? floor : line, ` · <kbd>⇧</kbd>${line} width`],
+      module: () => (this.lay.kind(this.unit.kind).two_walls ? ["Drag it into another corner of the room", "", `<kbd>⇧</kbd>${line} width`]
+        : [this.lay.placedFreely(ref.run) ? "Drag it over the floor" : this.lay.kind(this.unit.kind).floor ? "Drag it along the walls or onto the floor" : "Drag it along the walls",
+          this.lay.alone(ref.run) ? floor : line, ` · <kbd>⇧</kbd>${line} width`]),
       item: () => ["Drag it over the floor", floor, ""],
       chair: () => ["Beside the table it turns to face it", floor, ""],
       opening: () => ["Drag it along its wall", line, ""],
     }[ref.type]();
     return { name: "keys", make: () => el("p", { className: "keys" }), show: (node) => {
-      node.innerHTML = app.still()?.why || `${app.tab === "elevations" ? "" : `${text} · `}${arrows} ${mm(grid)} mm, with <kbd>Alt</kbd> ${mm(fine)}${more}`;
+      const steps = arrows ? `${arrows} ${mm(grid)} mm, with <kbd>Alt</kbd> ${mm(fine)}` : ""; // none for what the keys do not move
+      node.innerHTML = app.still()?.why || `${app.tab === "elevations" ? "" : `${text} · `}${steps}${more}`;
     } };
   }
 
   // ---- A unit --------------------------------------------------------------------------------------------------
 
   unitParts() {
-    const { lay, unit, ref } = this, kind = lay.kind(unit.kind), hung = !kind.floor;
+    const { lay, unit, ref } = this, kind = lay.kind(unit.kind);
     const fronts = kind.front !== "none", surfaces = { base: [...(fronts ? ["fronts"] : []), "worktop"], wall: fronts || !kind.holds ? ["wall_fronts"] : [] }[kind.row] || (fronts ? ["fronts"] : []);
     const island = lay.island(ref.run);
     return [
       this.actions([
-        rotate(island ? "Turn the whole island a quarter" : "Turn it a quarter round its middle", hung && HANGS),
+        rotate(island ? "Turn the whole island a quarter" : "Turn it a quarter round its middle", stays(kind)),
         { label: "Duplicate", title: "Another beside it (D)", act: (edits, at) => edits.duplicate(at) },
         remove(),
       ]),
       this.unitSize(),
       this.unitPlace(),
+      kind.corner && this.unitCorner(),
       this.unitKind(),
       this.finish(surfaces),
       island && this.actions([{ label: "Delete the island", title: "Delete the island with all its units", danger: true, act: (edits, { run }) => edits.remove({ type: "run", run }) }], "island"),
@@ -152,12 +158,13 @@ export class Inspector {
     } };
   }
 
-  // unitPlace is where a unit stands at its wall: how far from the corner the plan measures from, and how far off the
-  // wall; for one that may hang at a height of its own (an open shelf), how far its board's top is from the ceiling.
+  // unitPlace is where a unit stands: at its wall, how far from the corner the plan measures from and how far off the
+  // wall; for one that may hang at a height of its own (an open shelf), how far its board's top is from the ceiling;
+  // for one of the floor, whether it is placed freely (Layout.detach), which the box says when nothing else can.
   unitPlace() {
-    const limits = () => this.lay.limits(this.unit, this.spec.runs[this.ref.run].wall < 0), ceiling = () => this.spec.room.height, line = () => this.lay.lineOf(this.ref.run);
+    const line = () => this.lay.lineOf(this.ref.run), limits = () => this.lay.limits(this.unit, line()), ceiling = () => this.spec.room.height;
     return { name: "place", make: () => {
-      const note = fieldNote(this.app.toast), node = section("At the wall");
+      const note = fieldNote(this.app.toast), node = section(null);
       node.fields = [
         measure({ label: () => fromCorner(this.lay).label, name: "at", title: () => fromCorner(this.lay).title, note,
           range: () => this.lay.nearLimits(line(), this.lay.startLimits(line(), this.unit.width, this.ref), this.unit.width), commit: (value) => this.app.edits.unitAt(this.ref, value) }),
@@ -169,17 +176,38 @@ export class Inspector {
         range: () => { const [low, high] = limits().bottom; return [ceiling() - this.lay.boardTop(high), ceiling() - this.lay.boardTop(low)]; },
         commit: (value) => this.app.edits.unit(this.ref, (module, lay) => ({ ...module, bottom: ceiling() - value - lay.boardTop(0) })) });
       node.row = el("div", { className: "two" }, node.high);
-      node.free = el("p", { className: "hint", textContent: FREE });
-      node.append(el("div", { className: "two" }, node.fields), node.row, node.free, note);
+      node.wall = el("div", { className: "two" }, node.fields);
+      node.loose = check({ label: "Placed freely", title: PLACING, pick: (on) => this.ask((edits, ref) => edits.free(ref, on)) });
+      node.free = el("p", { className: "hint" });
+      node.append(node.wall, node.row, node.loose, node.free, note);
       return node;
-    }, show: ({ fields: [at, gap], high, row, free }) => {
-      const off = limits().gap ? "" : FREE;
-      at.show(this.lay.near(line(), this.unit.at, this.unit.at + this.unit.width), off);
-      gap.show(this.unit.gap || 0, off);
-      free.hidden = !off;
+    }, show: (node) => {
+      const { fields: [at, gap], high, row, wall, loose, free } = node, { lay, ref } = this, { kind } = lay.placedAt(ref).unit, walled = line().wall >= 0;
+      node.heading(walled ? "At the wall" : "On the floor");
+      wall.hidden = !walled;
+      if (walled) {
+        at.show(lay.near(line(), this.unit.at, this.unit.at + this.unit.width), kind.two_walls ? IN_CORNER : "");
+        gap.show(this.unit.gap || 0, kind.two_walls ? IN_CORNER : "");
+      }
+      loose.show(lay.placedFreely(ref.run), stays(kind));
+      free.hidden = walled;
+      free.textContent = lay.placedFreely(ref.run) ? PLACED : FREE;
       row.hidden = !limits().bottom;
-      if (!row.hidden) high.show(ceiling() - this.lay.boardTop(this.lay.placedAt(this.ref).unit.z0));
+      if (!row.hidden) high.show(ceiling() - lay.boardTop(lay.placedAt(ref).unit.z0));
     } };
+  }
+
+  // unitCorner is the shape of a corner unit (catalog.CornerShape), the others its row comes in to choose from: each
+  // drawn on the plan, its name the form's.
+  unitCorner() {
+    const { lay, app } = this, { row } = lay.kind(this.unit.kind), kinds = app.served.corners.flatMap(({ shape, name }) => {
+      const kind = app.catalog.modules.find((m) => m.row === row && m.corner === shape);
+      return kind ? [{ value: kind.id, name, icon: [svgIcon(CORNER_GLYPHS[shape], "0 0 24 18"), name], title: kind.name }] : [];
+    });
+    return kinds.length > 1 && { name: `corner ${row}`, make: () => {
+      const shapes = seg({ label: "Corner", className: "wide shapes-seg", options: kinds, pick: (id) => this.ask((edits, ref) => edits.unit(ref, (module, lay) => lay.ofKind(module, id))) });
+      return Object.assign(section(shapes.label, shapes), { shapes });
+    }, show: ({ shapes }) => shapes.show(this.unit.kind) };
   }
 
   // unitKind is what the unit is, another of its row to put in its place, and the model of what it holds.

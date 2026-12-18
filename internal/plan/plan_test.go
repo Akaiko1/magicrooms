@@ -271,6 +271,11 @@ func TestCheckRefuses(t *testing.T) {
 			s.Runs[0].Modules[0].Kind, s.Runs[0].Modules[0].Width, s.Runs[0].Modules[0].Model = "sink", 0.6, "gas_60"
 		}, `.model "gas_60": sink takes`},
 		{"a finish of another surface's use", func(s *Spec) { s.Finishes["walls"] = catalog.Finish{Texture: "floor_oak_planks"} }, "the texture \"floor_oak_planks\" is for floor"},
+		{"a run at a wall set free", func(s *Spec) { s.Runs[0].Free = true }, "runs[0].free: a run at a wall stands at it"},
+		{"an island of two placed freely", func(s *Spec) {
+			s.Runs[0] = Run{Wall: Island, Origin: &Point{X: 1, Y: 1}, Free: true, Modules: []Module{{Kind: "drawers", Width: 0.6}, {Kind: "doors", Width: 0.6, At: 0.6}}}
+		}, "runs[0].free: a unit placed freely stands alone, the run has 2"},
+		{"a corner unit of two walls off them", func(s *Spec) { s.Runs[0].Modules[0] = Module{Kind: "corner_l", Width: 0.9, Gap: 0.1} }, "gap is 0.1: corner_l stands in its corner"},
 		{"a room too small for its cut-out", func(s *Spec) {
 			s.Room.Shape = "l_shape"
 			s.Room.Sizes = map[string]float64{"width": 2.4, "depth": 2.4, "cut_width": 2.3, "cut_depth": 1}
@@ -465,6 +470,43 @@ func TestEditsAreChecked(t *testing.T) {
 			s.Runs, s.Room.Openings = nil, []Opening{window, {Kind: "radiator", Wall: 0, Offset: window.Offset, Width: 0.6, Height: 0.5, Sill: 0.12}}
 		}, "", "", 0, ""},
 		{"a corner unit with no room for its door", func(s *Spec) { add(s, "corner", 0.6, 3.0); run(s, 1, Module{Kind: "drawers", Width: 0.6, At: 0.6}) }, "fit", Warning, 2, ""},
+		{"a blind corner cabinet with no room for its door", func(s *Spec) {
+			add(s, "wall_corner", 0.4, 3.2)
+			run(s, 1, Module{Kind: "wall_cabinet", Width: 0.6, At: 0.32}) // in front of its blind end
+		}, "fit", Warning, 2, "keeps 80 mm for a door"},
+		{"a blind corner cabinet behind a low pantry and the shelf over it, the pantry the deeper", func(s *Spec) {
+			add(s, "wall_corner", 0.6, 3.0)
+			run(s, 1, Module{Kind: "pantry", Width: 0.6, At: 0.32, Depth: 0.58, Height: 1.6}, Module{Kind: "wall_shelf", Width: 0.6, At: 0.32})
+		}, "fit", Warning, 2, "keeps 20 mm for a door"},
+		{"a blind corner cabinet over base units round the corner, behind nothing of its height", func(s *Spec) {
+			add(s, "wall_corner", 0.6, 3.0)
+			run(s, 1, Module{Kind: "drawers", Width: 0.6, At: 0})
+		}, "", "", 0, ""},
+		{"an L-shaped corner unit in the corner of walls A and B", func(s *Spec) { inCorner(s, "corner_l") }, "", "", 0, ""},
+		{"a diagonal one", func(s *Spec) { inCorner(s, "corner_diagonal") }, "", "", 0, ""},
+		{"L-shaped corner cabinets over it", func(s *Spec) { inCorner(s, "corner_l"); inCorner(s, "wall_corner_l") }, "", "", 0, ""},
+		{"an L-shaped corner unit off its corner", func(s *Spec) { add(s, "corner_l", 0.9, 2.0) }, "fit", Error, 2, "in no corner"},
+		{"a diagonal one whose slant runs into the cut-out of an L-shaped room", func(s *Spec) {
+			room(s, "l_shape", 3.6, 3.6, 2.9, 2.9, 0) // the room 700 mm wide along walls A and F
+			s.Runs = []Run{{Wall: 0, Modules: []Module{{Kind: "corner_diagonal", Width: 0.9}}}}
+		}, "fit", Error, 0, "outside the room"},
+		{"an L-shaped one there, inside its arms", func(s *Spec) {
+			room(s, "l_shape", 3.6, 3.6, 2.9, 2.9, 0)
+			s.Runs = []Run{{Wall: 0, Modules: []Module{{Kind: "corner_l", Width: 0.9}}}}
+		}, "", "", 0, ""},
+		{"one too deep for its doors", func(s *Spec) { inCorner(s, "corner_diagonal"); s.Runs[0].Modules[2].Depth = 0.8 }, "fit", Error, 2, "no room for its doors"},
+		{"drawers round the corner into its arm there", func(s *Spec) { inCorner(s, "corner_l"); run(s, 1, Module{Kind: "drawers", Width: 0.6, At: 0.6}) }, "overlap", Error, -1, ""},
+		{"drawers round the corner past its arm", func(s *Spec) { inCorner(s, "corner_l"); run(s, 1, Module{Kind: "drawers", Width: 0.6, At: 0.9}) }, "", "", 0, ""},
+		{"a window round the corner over its arm, the sill under the worktop", func(s *Spec) {
+			low := window
+			low.Wall, low.Offset, low.Sill = 1, 0.3, 0.85
+			s.Room.Openings = []Opening{low}
+			inCorner(s, "corner_diagonal")
+		}, "sill", Warning, 2, "rises 8 mm over the sill"},
+		{"a door round the corner by its arm", func(s *Spec) {
+			s.Room.Openings = []Opening{{Kind: "door", Wall: 1, Offset: 0.95, Width: 0.8, Height: 2}}
+			inCorner(s, "corner_l")
+		}, "blocked", Error, 2, ""},
 		{"a fridge too high for the ceiling", func(s *Spec) { s.Room.Height = 2.2; add(s, "fridge", 0.6, 1.8); s.Runs[0].Modules[2].Height = 2.3 }, "fit", Error, 2, ""},
 		{"a sink in a unit not deep enough", func(s *Spec) { s.Runs[0].Modules[0].Depth = 0.45 }, "fit", Warning, 0, ""},
 		{"a hob with its hood over it", func(s *Spec) { add(s, "cooking", 0.6, 1.8); add(s, "chimney_hood", 0.6, 1.8) }, "", "", 0, ""},
@@ -496,7 +538,7 @@ func TestEditsAreChecked(t *testing.T) {
 		if err := spec.Check(cat); err != nil {
 			t.Fatalf("%s: %v", example.name, err)
 		}
-		var found []string
+		var found, errors []string // errors: where a warning is wanted, none of the rules looked at may say one
 		hit, a := false, Analyse(cat, spec)
 		for _, check := range a.Checks {
 			// The bare run lacks a fridge and a hob on purpose: those missing are not what these cases are about.
@@ -506,6 +548,9 @@ func TestEditsAreChecked(t *testing.T) {
 					t.Errorf("%s: %q said twice", example.name, said)
 				}
 				found = append(found, said)
+				if check.Severity == Error && example.severity == Warning {
+					errors = append(errors, said)
+				}
 				at := example.at == -1 && check.Run == 1 || example.at == -2 && check.Opening == 1 || example.at == -3 && check.Run == -1 && check.Opening == -1 || check.Run == 0 && check.Index == example.at ||
 					example.at == -4 && check.Opening == 1 && check.With != nil && *check.With == Ref{Run: -1, Index: -1, Opening: 0}
 				hit = hit || check.Rule == example.rule && check.Severity == example.severity && at && strings.Contains(check.Message, example.says)
@@ -519,6 +564,51 @@ func TestEditsAreChecked(t *testing.T) {
 			t.Errorf("%s: %v, want none", example.name, found)
 		case example.rule != "" && !hit:
 			t.Errorf("%s: %v, want %s %s at module %d", example.name, found, example.severity, example.rule, example.at)
+		case len(errors) > 0:
+			t.Errorf("%s: %v, want only warnings", example.name, errors)
+		}
+	}
+}
+
+// What a unit takes of the floor: a base unit of an island has the seating overhang behind it, unless the island was
+// set free by hand; an L-shaped corner unit takes its two arms and leaves the square inside them, a diagonal one takes
+// the floor up to its slant.
+func TestFloorTaken(t *testing.T) {
+	cat := shipped(t)
+	for _, example := range []struct {
+		name    string
+		run     Run
+		back    float64   // where its floor starts behind its line
+		point   geom.Vec2 // a point from its corner (u along wall A, t out from it): taken or not
+		takes   bool
+		corners int // of its floor's outline
+	}{
+		{"a base unit of an island", Run{Wall: Island, Origin: &Point{X: 1, Y: 1.5}, Modules: []Module{{Kind: "drawers", Width: 0.6}}}, -IslandBack(cat), geom.Vec2{}, false, 4},
+		{"one set free", Run{Wall: Island, Origin: &Point{X: 1, Y: 1.5}, Free: true, Modules: []Module{{Kind: "drawers", Width: 0.6}}}, 0, geom.Vec2{}, false, 4},
+		{"an L-shaped corner unit, on its arm", Run{Wall: 0, Modules: []Module{{Kind: "corner_l", Width: 0.9}}}, 0, geom.Vec2{X: 0.5, Y: 0.8}, true, 6},
+		{"an L-shaped corner unit, inside its arms", Run{Wall: 0, Modules: []Module{{Kind: "corner_l", Width: 0.9}}}, 0, geom.Vec2{X: 0.7, Y: 0.7}, false, 6},
+		{"a diagonal one, before its slant", Run{Wall: 0, Modules: []Module{{Kind: "corner_diagonal", Width: 0.9}}}, 0, geom.Vec2{X: 0.7, Y: 0.7}, true, 5},
+		{"a diagonal one, past its slant", Run{Wall: 0, Modules: []Module{{Kind: "corner_diagonal", Width: 0.9}}}, 0, geom.Vec2{X: 0.8, Y: 0.8}, false, 5},
+	} {
+		spec := bareRun(t, cat)
+		spec.Runs = []Run{example.run}
+		length := Walls(spec.Room)[0].Length
+		if example.run.Wall == 0 {
+			spec.Runs[0].Modules[0].At = length - 0.9
+		}
+		p := Analyse(cat, spec).Placed[0]
+		if outline := p.Shape(p.Back, p.Depth); math.Abs(p.Back-example.back) > 1e-9 || len(outline) != example.corners {
+			t.Errorf("%s: floor from %g with %d corners, want %g and %d", example.name, p.Back, len(outline), example.back, example.corners)
+		}
+		if example.run.Wall < 0 {
+			continue
+		}
+		at := p.Line.At(length-example.point.X, example.point.Y)
+		takes := slices.ContainsFunc(p.bodies(), func(b body) bool {
+			return geom.Overlap(b.outline, rectBody(geom.Rect{Origin: at, Dir: p.Line.Dir, Length: 0.01, Depth: 0.01}, 0, 1).outline)
+		})
+		if takes != example.takes || p.Bend() == nil || len(p.Arms()) != 2 {
+			t.Errorf("%s: takes %v of the floor %v from its corner (bend %v, %d arms), want %v", example.name, example.point, takes, p.Bend(), len(p.Arms()), example.takes)
 		}
 	}
 }
@@ -568,6 +658,15 @@ func TestOpeningsInEachOthersWay(t *testing.T) {
 			t.Errorf("%s: %q, want %q", example.name, found, example.want)
 		}
 	}
+}
+
+// inCorner puts a corner unit 900 mm (on the wall 600 mm) wide at the end of wall A, in its corner with wall B.
+func inCorner(s *Spec, kind string) {
+	width := 0.9
+	if strings.HasPrefix(kind, "wall_") {
+		width = 0.6
+	}
+	add(s, kind, width, Walls(s.Room)[0].Length-width)
 }
 
 func add(s *Spec, kind string, width, at float64) {

@@ -134,7 +134,7 @@ export class Hands {
     if (!view.flat && line) {
       const gone = other && drag.line && other.away === 0 && other.line.key !== drag.line.key && lay.reached(drag.line, over, unit).away > 0;
       if (drag.line && !gone) line = drag.line;
-      point = view.linePoint(x, y, line, lay.unitOn(drag.module, line.wall < 0).front - drag.behind, drag.height);
+      point = view.linePoint(x, y, line, lay.unitOn(drag.module, line).front - drag.behind, drag.height);
     }
     if (!point) return null;
     const placed = lay.drag({ ...drag, point, line, free: !line, metresPerPixel: view.metresPerPixel(point, drag.height), fine: ev.altKey });
@@ -154,16 +154,16 @@ export class Hands {
     };
   }
 
-  // width follows the grip at a unit's end by the point it was taken at: the nearest width it comes in, with Alt any on
-  // the fine grid, the others stepping aside.
+  // width follows the grip at a unit's end (the one it grows at: Layout.grows) by the point it was taken at: the nearest
+  // width it comes in, with Alt any on the fine grid, the others stepping aside.
   width(e, view, { run, index }, point) {
-    const { lay } = this, ref = { type: "module", run, index }, module = lay.moduleAt(ref), line = lay.lineOf(run), own = lay.placedAt(ref);
-    const grab = local(line, point).s - own.s1;
+    const { lay } = this, ref = { type: "module", run, index }, module = lay.moduleAt(ref), line = lay.lineOf(run), own = lay.placedAt(ref), end = lay.grows(ref);
+    const grab = local(line, point).s - (end > 0 ? own.s1 : own.s0);
     let placed = null;
     this.follow(e, {
       click: () => {},
       move: (ev) => {
-        const width = lay.widthAt(module, local(line, view.planPoint(ev.clientX, ev.clientY, 0)).s - grab - own.s0, ev.altKey);
+        const s = local(line, view.planPoint(ev.clientX, ev.clientY, 0)).s - grab, width = lay.widthAt(module, end > 0 ? s - own.s0 : own.s1 - s, ev.altKey);
         placed = lay.change(ref, { ...module, width });
         const preview = this.placedPreview(lay, placed, ref);
         view.preview({ ...preview, moves: preview.moves.slice(0, -1), labels: measured(line, [{ s: placed.at + width / 2, length: width }], placed.unit.front) });

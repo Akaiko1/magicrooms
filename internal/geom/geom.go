@@ -72,6 +72,21 @@ func (r Rect) Grow(margin float64) Rect {
 		Length: r.Length + 2*margin, Depth: r.Depth + 2*margin}
 }
 
+// Inset is a convex outline, counter-clockwise, moved in by d at every edge (out for d below 0): each corner where its
+// two edges, so moved, meet. Of a rectangle's corners it is Grow(-d)'s.
+func Inset(outline []Vec2, d float64) []Vec2 {
+	n, out := len(outline), make([]Vec2, len(outline))
+	for i, corner := range outline {
+		in, on := corner.Sub(outline[(i+n-1)%n]).Unit(), outline[(i+1)%n].Sub(corner).Unit()
+		along := 0.0 // how far along the edge coming in the corner moves, its two edges straight on: not at all
+		if turn := in.Cross(on); math.Abs(turn) > 1e-12 {
+			along = -d * (1 - in.Dot(on)) / turn
+		}
+		out[i] = corner.Add(in.Left().Scale(d)).Add(in.Scale(along))
+	}
+	return out
+}
+
 // Polygon is a simple polygon, its vertices counter-clockwise.
 type Polygon []Vec2
 

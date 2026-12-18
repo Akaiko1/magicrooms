@@ -120,9 +120,17 @@ func (s *Server) catalog(w http.ResponseWriter, _ *http.Request) {
 	for _, shape := range catalog.TableShapes {
 		tables = append(tables, table{shape, catalog.TableNames[shape], s.cat.Table(shape).ID})
 	}
-	s.reply(w, map[string]any{"catalog": s.cat, "name": plan.DefaultName, "layouts": plan.Layouts, "openings": catalog.OpeningKeys, "tables": tables, "doors": export.DoorWays(), "seats": seats,
+	type corner struct {
+		Shape catalog.CornerShape `json:"shape"`
+		Name  string              `json:"name"` // what a corner unit of the shape is called on the form
+	}
+	corners := make([]corner, 0, len(catalog.CornerShapes))
+	for _, shape := range catalog.CornerShapes {
+		corners = append(corners, corner{shape, catalog.CornerNames[shape]})
+	}
+	s.reply(w, map[string]any{"catalog": s.cat, "name": plan.DefaultName, "layouts": plan.Layouts, "openings": catalog.OpeningKeys, "tables": tables, "corners": corners, "doors": export.DoorWays(), "seats": seats,
 		"inside": map[string]float64{"unit": plan.InsideUnit, "furniture": plan.InsideFurniture}, "ellipse": geom.EllipseCorners, "overhang": plan.IslandBack(s.cat),
-		"cooktop": map[string]float64{"forward": plan.BehindTap, "edge": plan.HobEdge, "aside": plan.Aside}, "proud": plan.Proud, "file": plan.FileSuffix})
+		"cooktop": map[string]float64{"forward": plan.BehindTap, "edge": plan.HobEdge, "aside": plan.Aside}, "proud": plan.Proud, "touching": plan.Touching, "file": plan.FileSuffix})
 }
 
 // tinted is a texture of the catalog, by its id, recoloured to a colour (rrggbb): the image the 3D view

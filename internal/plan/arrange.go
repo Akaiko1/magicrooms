@@ -287,7 +287,7 @@ func placeIsland(cat *catalog.Catalog, a *Analysis, set []stretch) *stretch {
 			for _, centre := range []float64{middle - shift, middle + shift} {
 				origin := wall.At(centre+length/2, front+k.Worktop.Depth)
 				run := Run{Wall: Island, Origin: &Point{X: origin.X, Y: origin.Y}, Angle: angle}
-				island := place(cat, runLine(a.Walls, run), -1, -1, Module{Kind: "doors", Width: length}, a.ceiling)
+				island := place(cat, runLine(cat, a.Walls, run), -1, -1, Module{Kind: "doors", Width: length}, a.ceiling)
 				// Room to sit behind it and to pass at its ends.
 				clearance := island.Line.Rect(-k.Rules.Walkway, length+k.Rules.Walkway, island.Back-k.Rules.Seating, island.Depth)
 				if !a.Outline.ContainsRect(clearance, 0) || a.inWayOf(island) != nil || slices.ContainsFunc(others, func(r geom.Rect) bool { return geom.RectsOverlap(r, island.Footprint()) }) {
