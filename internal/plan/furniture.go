@@ -408,6 +408,7 @@ func (a *Analysis) inWayOfPiece(cat *catalog.Catalog, p piece) *Keepout {
 // counter off them as checkFurniture does (edit.js, clashes).
 type Fixture struct {
 	Name    string      `json:"name"`
+	Ref     *Ref        `json:"ref"` // the opening or unit it belongs to
 	Outline []geom.Vec2 `json:"outline"`
 	Z0      float64     `json:"z0"`
 	Z1      float64     `json:"z1"`
@@ -422,7 +423,7 @@ func (a *Analysis) fixtures(cat *catalog.Catalog, spec *Spec) []Fixture {
 			continue
 		}
 		centre, radius := Riser(cat, a.Walls[opening.Wall], opening, Recessed(cat, spec.Room, i))
-		out = append(out, Fixture{a.theOpening(cat, spec, i), geom.Circle(centre, radius, LegCorners), 0, a.ceiling})
+		out = append(out, Fixture{a.theOpening(cat, spec, i), refOpening(i), geom.Circle(centre, radius, LegCorners), 0, a.ceiling})
 	}
 	for _, p := range a.Placed {
 		if p.Holds() != "sink" {
@@ -431,7 +432,7 @@ func (a *Analysis) fixtures(cat *catalog.Catalog, spec *Spec) []Fixture {
 		ts, tt := OnTop(cat, p).Tap()
 		tap := p.Line.Rect(ts-TapRadius, ts+TapRadius, tt-TapRadius, OnTop(cat, p).T0+TapReach)
 		b := rectBody(tap, p.slab.Z1, p.slab.Z1+TapHeight)
-		out = append(out, Fixture{"the tap of the " + lower(p.Name), b.outline, b.z0, b.z1})
+		out = append(out, Fixture{"the tap of the " + lower(p.Name), refUnit(&p), b.outline, b.z0, b.z1})
 	}
 	return out
 }

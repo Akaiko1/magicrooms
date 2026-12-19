@@ -11,8 +11,56 @@ class Element extends EventTarget {
   blur() { this.dispatchEvent(new Event("blur")); }
   select() {}
 }
-globalThis.document = { createElement: () => new Element() };
+globalThis.document = { createElement: () => new Element(), getElementById: () => new Element() };
 const { entry, fieldNote, measure } = await import("../web/dom.js");
+const { MoveFeedback } = await import("../web/hands.js");
+const { Inspector } = await import("../web/inspector.js");
+
+test("a key release and a late refusal cannot overwrite the next move", () => {
+  let marks;
+  const moves = new MoveFeedback((refs) => { marks = refs; }, 1000);
+  const first = moves.request("ArrowLeft");
+  first(["sink"]);
+  assert.deepEqual(marks, ["sink"]);
+  moves.release("ArrowRight");
+  assert.deepEqual(marks, ["sink"]);
+  moves.reset();
+  first(["sink"]);
+  assert.deepEqual(marks, []);
+  const next = moves.request("ArrowLeft");
+  next(["sink"]);
+  moves.reset(["door"]);
+  moves.release("ArrowLeft");
+  next(["sink"]);
+  assert.deepEqual(marks, ["door"]);
+});
+
+test("inspector rotation and typed distance mark obstacles until another attempt or expiry", async () => {
+  let marks;
+  const moves = new MoveFeedback((refs) => { marks = refs; }, 0);
+  const session = { spec: { items: [{ kind: "dining" }] }, layout: {
+    moduleAt: () => ({ width: 0.6 }), lineOf: () => ({}), startLimits: () => [0, 3], nearLimits: (_, limits) => limits,
+  } };
+  const edits = {
+    turn: (_, mark) => mark?.(["door"]),
+    unitAt: (_, value, mark) => { mark?.(["radiator"]); return "A radiator is in its way"; },
+  };
+  const app = { moves, session, edits, tell: (answer) => answer, selection: { type: "chair", item: 0, chair: 0 } };
+  const inspector = new Inspector(app), settle = () => new Promise((done) => setTimeout(done));
+  const rotate = inspector.chairParts()[0].make().children.find((button) => button.textContent === "Rotate");
+  rotate.onclick();
+  assert.deepEqual(marks, ["door"], "Rotate marks the obstruction");
+  await settle();
+  assert.deepEqual(marks, [], "the mark expires with the notice");
+  app.selection = { type: "module", run: 0, index: 0 };
+  const field = inspector.unitPlace().make().fields[0], input = field.children[1].children[0];
+  input.value = "1200";
+  input.dispatchEvent(new Event("input"));
+  input.blur();
+  assert.deepEqual(marks, ["radiator"], "a distance committed on blur marks the obstruction");
+  inspector.box.dispatchEvent(new Event("input"));
+  assert.deepEqual(marks, []);
+});
 
 test("what is typed in a size is taken or stays with the reason", async () => {
   const asked = [], away = [], note = fieldNote((why) => away.push(why));

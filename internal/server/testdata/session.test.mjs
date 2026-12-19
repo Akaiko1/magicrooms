@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { NO_ANSWER, Refusal, Session } from "../web/session.js";
 import { at } from "../web/edit.js";
-import { Edits } from "../web/edits.js";
+import { Edits, floorMove } from "../web/edits.js";
+import { Hands } from "../web/hands.js";
 import { ask, m } from "./server.mjs";
 
 const served = await ask("/api/catalog");
@@ -28,6 +29,120 @@ async function open(runs, items = [], openings = [], more = {}) {
 
 // nudge moves a unit 5 cm along its wall by the keys.
 const nudge = (edits, ref) => edits.step(ref, null, () => 0.05);
+
+const table120 = { kind: "dining", model: "table_120", x: 1, y: 1.8, angle: 0, chairs: null };
+const passage = { kind: "door", wall: 0, offset: 0.2, width: 0.8, height: 2, sill: 0 };
+
+test("a refused move names the part in trouble and marks every obstacle, by drag or key", async () => {
+  const radiator = { kind: "radiator", wall: 2, offset: 2.85, width: 0.8, height: 0.5, sill: 0.12 };
+  const { session, edits } = await open([{ wall: 0, modules: [m("doors", 0.6, 1.4), m("drawers", 0.6, 2)] }], [table120], [passage, radiator]);
+  const saved = session.result, table = { type: "item", item: 0 }, chair = { type: "chair", item: 0, chair: 0 };
+  for (const [ref, x, y, reason, blockers] of [
+    [table, 0.4, -0.3, /Chair 1.*passage.*door on wall A/, [{ type: "opening", index: 0 }]],
+    [table, 0.85, 1.95, /Chair 3.*radiator on wall C/, [{ type: "opening", index: 1 }]],
+    [table, -0.45, 0, /Table.*outside the room/, []],
+    [table, 0.95, -0.85, /Table.*doors on wall A/, [unit(0, 0), unit(0, 1)]],
+    [chair, 0, 0.2, /Chair 1.*under the table/, [table]],
+    [chair, 0.05, 0, /Chair 1.*Chair 2/, [{ ...chair, chair: 1 }]],
+  ]) {
+    const delta = { x, y }, placed = floorMove(session.layout, ref, delta);
+    assert.match(placed.why, reason);
+    assert.deepEqual(placed.blockers, blockers);
+    let marked;
+    assert.equal(await edits.step(ref, delta, null, (refs) => { marked = refs; }), placed.why);
+    assert.deepEqual(marked, blockers);
+    assert.equal(session.result, saved);
+  }
+});
+
+test("the same passage stops a bench, an island, a unit along a wall and a table turning", async () => {
+  const bench = { kind: "bench", model: "nook_150", x: 1.4, y: 2, angle: 0 };
+  const island = { wall: -1, origin: { x: 2, y: 2 }, angle: 0, modules: [m("drawers", 0.6, 0), m("doors", 0.6, 0.6)] };
+  const wall = { wall: 0, modules: [m("doors", 0.6, 1 + served.catalog.kitchen.rules.door_clearance)] };
+  const table = { type: "item", item: 0 };
+  for (const [runs, items, move] of [
+    [[], [bench], (e, mark) => e.step(table, { x: -0.5, y: -1.3 }, null, mark)],
+    [[island], [], (e, mark) => e.step({ type: "run", run: 0 }, { x: -1.6, y: -1.6 }, null, mark)],
+    [[wall], [], (e, mark) => e.step(unit(0, 0), null, () => -0.05, mark)],
+    [[], [{ ...table120, x: 1.1, y: 1.3 }], (e, mark) => e.turn(table, mark)],
+  ]) {
+    const { edits } = await open(runs, items, [passage]);
+    let marked;
+    assert.match(await move(edits, (refs) => { marked = refs; }), /passage.*door on wall A/);
+    assert.deepEqual(marked, [{ type: "opening", index: 0 }]);
+  }
+});
+
+test("a unit snapped back to its start explains the refusal on drag, drop, step and typed distance", async () => {
+  const start = 1 + served.catalog.kitchen.rules.door_clearance, ref = unit(0, 0);
+  const { session, edits } = await open([{ wall: 0, modules: [m("drawers", 0.6, start)] }], [], [passage]);
+  const { layout, result } = session, module = layout.moduleAt(ref), grab = module.width / 2;
+  const drag = (x, y) => layout.drag({ module, from: ref, grab, point: { x, y }, metresPerPixel: 0.003 });
+  const wanted = start - 0.15, placed = drag(wanted + grab, 0.3);
+  assert.equal(placed.ok, false);
+  assert.match(placed.why, /passage.*door on wall A/);
+  assert.deepEqual(placed.blockers, [{ type: "opening", index: 0 }]);
+  assert.equal(await edits.drop(placed, ref), placed.why);
+  for (const [name, action] of [
+    ["step", (mark) => edits.step(ref, null, () => wanted - start, mark)],
+    ["distance", (mark) => edits.unitAt(ref, layout.near(placed.line, wanted, wanted + module.width), mark)],
+  ]) {
+    let marked;
+    const why = await action((refs) => { marked = refs; });
+    assert.ok(why?.startsWith(placed.why), `${name} should explain the snap back, got ${why}`);
+    assert.deepEqual(marked, placed.blockers, name);
+  }
+  assert.equal(session.result, result);
+  assert.ok(drag(start + grab, 0.3).ok, "staying at the magnet");
+  assert.ok(drag(start + grab + 0.15, 0.3).ok, "room to move");
+  const across = drag(layout.walls[0].length - 0.3, start + grab);
+  assert.ok(across.ok && across.line.wall === 1 && Math.abs(across.at - start) < 1e-6, "same distance on another wall");
+});
+
+test("a counter only marks the units in the way of its brackets when none can hold it", async () => {
+  const counter = { kind: "bar", model: "counter_160", x: 2.9, y: 0.25, angle: 0, height: 0.918, legs: 0, chairs: [] };
+  for (const count of [1, 2]) {
+    const modules = [2.2, 3].slice(0, count).map((x) => m("drawers", 0.8, x));
+    const { session, edits } = await open([{ wall: 0, modules }], [counter]);
+    const ref = { type: "item", item: 0 }, delta = { x: 0.05, y: 0 }, placed = floorMove(session.layout, ref, delta);
+    assert.equal(placed.ok, count === 1);
+    assert.deepEqual(placed.blockers, placed.ok ? [] : [unit(0, 0), unit(0, 1)]);
+    assert.equal(await edits.step(ref, delta), placed.why || null);
+  }
+});
+
+test("drag feedback follows the pointer and ends on release or cancellation", async (t) => {
+  const { session, edits } = await open([], [table120], [passage]), before = session.result;
+  const view = { planPoint: (x, y) => ({ x: x / 1000, y: y / 1000 }), preview(p) { this.shown = p; }, clearPreview() { this.preview(null); } };
+  let frame, live, message;
+  const hands = new Hands({ session, edits, still: () => false, select() {}, dragFeedback: (p) => { live = p; }, toast: (why) => { message = why; } });
+  globalThis.window = new EventTarget();
+  globalThis.requestAnimationFrame = (f) => { frame = f; return 1; };
+  globalThis.cancelAnimationFrame = () => { frame = null; };
+  t.after(() => { delete globalThis.window; delete globalThis.requestAnimationFrame; delete globalThis.cancelAnimationFrame; });
+  const pointer = (clientX, clientY) => ({ pointerId: 1, clientX, clientY });
+  const send = (type, x, y) => window.dispatchEvent(Object.assign(new Event(type), pointer(x, y)));
+  for (const end of ["pointercancel", "pointerup"]) {
+    hands.press(pointer(1000, 1800), view, { type: "item", item: 0 }, table120);
+    send("pointermove", 1400, 1500);
+    frame();
+    assert.deepEqual(live.blockers, [{ type: "opening", index: 0 }]);
+    const shapes = session.layout.blockedShapes(live.blockers);
+    assert.deepEqual(shapes.passages, [session.layout.keepouts[0].body.outline]);
+    assert.deepEqual(shapes.openings.map((shape) => shape.wall), [passage.wall]);
+    const why = live.why;
+    send("pointermove", 1450, 1500);
+    frame();
+    assert.deepEqual([live.ok, live.why, live.blockers], [true, "", []]);
+    assert.deepEqual(session.layout.blockedShapes(live.blockers), { passages: [], openings: [] });
+    send("pointermove", 1400, 1500);
+    frame();
+    assert.equal(live.why, why);
+    send(end, 1400, 1500);
+    assert.deepEqual([live, view.shown, message], [undefined, null, end === "pointerup" ? why : undefined]);
+    assert.equal(session.result, before);
+  }
+});
 
 test("changes in line: each is of the unit it was asked of, with what was done to it before", async () => {
   const { session, log, edits } = await open([{ wall: 1, modules: [m("drawers", 0.6, 1)] }, { wall: 0, modules: [m("drawers", 0.6, 0), m("fridge", 0.6, 2.0)] }]);
@@ -246,7 +361,9 @@ test("what is refused, and a server that does not answer, leave the plan as it w
   await session.run({ change: (spec) => { spec.room.openings = [{ kind: "radiator", wall: 0, offset: 2.4, width: 0.6, height: 0.5, sill: 0.12 }]; } });
   assert.equal(await edits.measureFrom("right"), null);
   assert.equal(session.spec.measure_from, "right");
-  assert.match(await edits.unitAt(unit(0, 0), 2.4), /radiator is in its way there: 140 mm off the wall/);
+  let marked;
+  assert.match(await edits.unitAt(unit(0, 0), 2.4, (refs) => { marked = refs; }), /radiator is in its way there: 140 mm off the wall/);
+  assert.deepEqual(marked, [{ type: "opening", index: 0 }]);
   assert.equal(await edits.unit(unit(0, 0), (module) => ({ ...module, gap: 0.14 })), null);
   assert.equal(await edits.measureFrom("left"), null);
   assert.ok(!("measure_from" in session.spec));

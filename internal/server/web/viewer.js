@@ -13,6 +13,7 @@ import { MOVE_GLYPH, MOVE_TITLE } from "./glyphs.js";
 const token = (name) => new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue(name).trim());
 const COPPER = token("--copper");
 const CHILI = token("--chili");
+const VIOLET = token("--violet");
 const GRAPHITE = token("--graphite"); // ink, and the floor's grid: reads on a light floor and a wood one alike
 const HOVER = token("--graphite-2");
 const UNCLASSED = new THREE.Color("#999");
@@ -38,7 +39,9 @@ function unbuild(built) { for (const material of built?.values() || []) material
 function outlined(kind) {
   const shape = { oval: () => new THREE.CylinderGeometry(0.5, 0.5, 1, 48).rotateX(Math.PI / 2), box: () => new THREE.BoxGeometry(1, 1, 1), prism: () => new THREE.BufferGeometry() }[kind]();
   const edges = new THREE.LineSegments(kind === "prism" ? new THREE.BufferGeometry() : new THREE.EdgesGeometry(shape, 30), new THREE.LineBasicMaterial({ depthTest: false, transparent: true }));
-  const sides = new THREE.Mesh(shape, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.22, depthWrite: false, side: kind === "prism" ? THREE.DoubleSide : THREE.FrontSide }));
+  // The preview lies exactly on the moving top. Bias its fill towards the eye, keeping depth tests against other objects.
+  const sides = new THREE.Mesh(shape, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.22, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, side: kind === "prism" ? THREE.DoubleSide : THREE.FrontSide }));
   for (const part of [edges, sides]) { part.matrixAutoUpdate = false; part.renderOrder = 10; }
   return [edges, sides];
 }
@@ -190,6 +193,9 @@ export class Viewer {
     this.kept = new Kept();
     // A preview's outlines, made as they are needed and only stretched, moved and coloured per pointer move.
     this.outlines = { box: [], oval: [], prism: [] };
+    this.blocked = new Set();
+    this.obstacles = [];
+    this.violet = new THREE.MeshStandardMaterial({ color: VIOLET, roughness: 0.8 });
     this.drag = new THREE.Group();
     this.scene.add(this.drag);
     this.measures = document.createElement("div");
@@ -436,14 +442,22 @@ export class Viewer {
 
   clearPreview() { this.preview(null); }
 
+  // A cutaway hides the opening with its wall. Mark its volume without making it pickable.
+  block(keys, passages, openings) {
+    this.blocked = keys;
+    this.obstacles = [...passages.map((corners) => ({ corners, z0: 0, z1: 0.003 })), ...openings];
+    this.tryOn();
+    this.showShapes(this.shown);
+    this.invalidate();
+  }
+
   // showShapes outlines the boxes of what is moved: each a unit box or cylinder stretched to its corners, or of more or
   // fewer corners than four (a diagonal corner unit) or asked for (prism: a part of a bar counter's top) a prism of them.
   // A shape the plan alone draws (only) is not one.
   showShapes(p) {
-    const colour = p?.ok ? COPPER : CHILI, filled = p && (p.ghost || !p.ok);
     const used = { box: 0, oval: 0, prism: 0 };
-    for (const { corners, oval = false, prism: asked = false, only, z0, z1 } of p?.shapes || []) {
-      if (only === "plan") continue;
+    const draw = ({ corners, oval = false, prism: asked = false, only, z0, z1 }, colour, filled) => {
+      if (only === "plan") return;
       const kind = asked || corners.length !== 4 ? "prism" : oval ? "oval" : "box", pool = this.outlines[kind], i = used[kind]++;
       if (!pool[i]) this.drag.add(...(pool[i] = outlined(kind)));
       const [a, b, , d] = corners, centre = middle(corners), prism = kind === "prism" && prismOf(corners, z0, z1);
@@ -455,7 +469,9 @@ export class Viewer {
         part.material.color.copy(colour);
         part.visible = !k || filled;
       });
-    }
+    };
+    for (const shape of p?.shapes || []) draw(shape, p.ok ? COPPER : CHILI, p.ghost || !p.ok);
+    for (const shape of this.obstacles) if (shape.wall === undefined || this.hidden?.[shape.wall] === "1") draw(shape, VIOLET, true);
     for (const [kind, count] of Object.entries(used)) for (const part of this.outlines[kind].slice(count).flat()) part.visible = false;
   }
 
@@ -710,6 +726,7 @@ export class Viewer {
         const fields = surface && layer?.finishes[surface];
         if (fields) mesh.material = this.made(layer.built, mesh, fields);
       }
+      if (this.blocked.has(keyOf(mesh.userData.ref))) mesh.material = this.violet;
     }
   }
 
@@ -833,6 +850,7 @@ export class Viewer {
       u.size.value = this.state.pointSize * this.spacing * 0.8;
     }
     this.hidden = hidden.join("");
+    if (this.obstacles.length) this.showShapes(this.shown);
   }
 
   draw() {

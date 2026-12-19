@@ -28,6 +28,11 @@ export function markDrawn(root, ref) {
   for (const node of drawn(root, ref)) node.classList.add("selected");
 }
 
+// Match the exact piece. A table does not colour its chairs, or a chair its table.
+export function markBlocked(root, keys) {
+  for (const node of root.querySelectorAll(THINGS)) node.classList.toggle("blocked", keys.has(keyOf(refOf(node.dataset))));
+}
+
 // clearOf is a point moved along a way (a unit vector) as little as takes it so far from another, away from that.
 function clearOf(point, other, way, far) {
   const rel = { x: point.x - other.x, y: point.y - other.y }, along = rel.x * way.x + rel.y * way.y, across = rel.x * way.y - rel.y * way.x;
@@ -223,6 +228,13 @@ export class PlanView {
   }
 
   clearPreview() { this.preview(null); }
+
+  block(keys, passages) {
+    if (!this.svg) return;
+    markBlocked(this.svg, keys);
+    for (const node of this.svg.querySelectorAll(".passage")) node.remove();
+    for (const corners of passages) this.overlay.before(this.outline(corners, false, "passage"));
+  }
 
 
   // ---- The pointer ---------------------------------------------------------------------------------------------

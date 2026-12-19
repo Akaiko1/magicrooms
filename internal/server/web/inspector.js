@@ -13,7 +13,7 @@ const SHAPE_NAMES = { rectangle: "With sides", oval: "Oval", round: "Round" };
 const BAR_NAMES = { straight: "Straight", rounded: "Rounded", l: "L-shaped", arc: "Half-moon" };
 
 // What can be done with most things; what it does to one is in the title.
-const rotate = (title, off) => ({ label: "Rotate", title: `${title} (R)`, off, act: (edits, ref) => edits.turn(ref) });
+const rotate = (title, off) => ({ label: "Rotate", title: `${title} (R)`, off, act: (edits, ref, blocked) => edits.turn(ref, blocked) });
 const remove = (title = "Delete it") => ({ label: "Delete", title: `${title} (⌫)`, danger: true, act: (edits, ref) => edits.remove(ref) });
 // addSeat is one more chair at a table or stool at a bar counter (SEATS: what each is called, by what it goes with).
 const addSeat = ({ seat, at }) => ({ label: `Add a ${seat}`, title: `One more ${seat} where there is room at the ${at} (D)`, act: (edits, { item }) => edits.addChair(item) });
@@ -33,6 +33,8 @@ export class Inspector {
   constructor(app) {
     this.app = app;
     this.box = $("inspector");
+    this.box.addEventListener("input", () => app.moves.reset());
+    this.box.addEventListener("keydown", (e) => { if (e.key === "Escape") app.moves.reset(); }, true);
   }
 
   // What is selected, as it is in the plan now: a part is made once for a thing, which may move in the plan since.
@@ -56,7 +58,7 @@ export class Inspector {
   leave() { if (this.box.contains(document.activeElement)) document.activeElement.blur(); }
 
   // ask puts a change of what is selected in line, and says why when it is not made.
-  ask(change) { return this.app.tell(change(this.app.edits, this.ref)); }
+  ask(change) { return this.app.tell(change(this.app.edits, this.ref, this.app.moves.request())); }
 
   // ---- What every thing has ------------------------------------------------------------------------------------
 
@@ -82,7 +84,7 @@ export class Inspector {
     return lay.placedFreely(ref.run) ? "Placed freely" : lay.island(ref.run) ? `In an island of ${modules.length} units` : "Stands free";
   }
 
-  // actions are the buttons of what can be done with the thing: {label, title, act(edits, ref), danger, off: why not}.
+  // actions are the buttons of what can be done with the thing: {label, title, act(edits, ref, blocked), danger, off: why not}.
   actions(list, name = "actions") {
     return { name, make: () => el("div", { className: "actions" }, list.map(({ label, act, danger }) => el("button", { type: "button", className: danger ? "danger" : "", textContent: label, onclick: () => this.ask(act) }))),
       show: (node) => list.forEach(({ title, off }, i) => Object.assign(node.children[i], { disabled: !!off, title: off || title })) };
@@ -170,17 +172,17 @@ export class Inspector {
       const note = fieldNote(this.app.toast), node = section(null);
       node.fields = [
         measure({ label: () => fromCorner(this.lay).label, name: "at", title: () => fromCorner(this.lay).title, note,
-          range: () => this.lay.nearLimits(line(), this.lay.startLimits(line(), this.unit.width, this.ref), this.unit.width), commit: (value) => this.app.edits.unitAt(this.ref, value) }),
+          range: () => this.lay.nearLimits(line(), this.lay.startLimits(line(), this.unit.width, this.ref), this.unit.width), commit: (value) => this.app.edits.unitAt(this.ref, value, this.app.moves.request()) }),
         measure({ label: "Off the wall", name: "gap", title: "Between its back and the wall: for a radiator, a pipe or a socket behind it", note,
-          range: () => limits().gap || [0, 0], commit: (gap) => this.app.edits.unit(this.ref, (module) => ({ ...module, gap })) }),
+          range: () => limits().gap || [0, 0], commit: (gap) => this.app.edits.unit(this.ref, (module) => ({ ...module, gap }), this.app.moves.request()) }),
       ];
       // From the ceiling to its board's top, as far as its board may hang: from its top at the ceiling to as low as it may.
       node.high = measure({ label: "From the ceiling", name: "bottom", title: "From the ceiling down to the top of its board", note,
         range: () => { const [low, high] = limits().bottom; return [ceiling() - this.lay.boardTop(high), ceiling() - this.lay.boardTop(low)]; },
-        commit: (value) => this.app.edits.unit(this.ref, (module, lay) => ({ ...module, bottom: ceiling() - value - lay.boardTop(0) })) });
+        commit: (value) => this.app.edits.unit(this.ref, (module, lay) => ({ ...module, bottom: ceiling() - value - lay.boardTop(0) }), this.app.moves.request()) });
       node.row = el("div", { className: "two" }, node.high);
       node.wall = el("div", { className: "two" }, node.fields);
-      node.loose = check({ label: "Placed freely", title: PLACING, pick: (on) => this.ask((edits, ref) => edits.free(ref, on)) });
+      node.loose = check({ label: "Placed freely", title: PLACING, pick: (on) => this.ask((edits, ref, blocked) => edits.free(ref, on, blocked)) });
       node.free = el("p", { className: "hint" });
       node.append(node.wall, node.row, node.loose, node.free, note);
       return node;

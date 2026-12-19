@@ -713,10 +713,11 @@ func (b *builder) worktop(f Frame, p plan.Placed, id string) {
 		return
 	}
 	hole := plan.OnTop(b.cat, p)
-	o.box("worktop", f, p.S0, p.S1, t0, hole.T0, z0, z1, skip, hidden)
-	o.box("worktop", f, p.S0, p.S1, hole.T1, t1, z0, z1, FaceBottom, sides)
-	o.box("worktop", f, p.S0, hole.S0, hole.T0, hole.T1, z0, z1, FaceBottom|FaceBack|FaceFront, sides&FaceLeft)
-	o.box("worktop", f, hole.S1, p.S1, hole.T0, hole.T1, z0, z1, FaceBottom|FaceBack|FaceFront, sides&FaceRight)
+	// Only the steel bowl faces into the cut-out. The four strips meet inside the slab.
+	o.box("worktop", f, p.S0, p.S1, t0, hole.T0, z0, z1, skip|FaceFront, hidden)
+	o.box("worktop", f, p.S0, p.S1, hole.T1, t1, z0, z1, skip|FaceBack, sides)
+	o.box("worktop", f, p.S0, hole.S0, hole.T0, hole.T1, z0, z1, skip|FaceBack|FaceFront|FaceRight, sides&FaceLeft)
+	o.box("worktop", f, hole.S1, p.S1, hole.T0, hole.T1, z0, z1, skip|FaceBack|FaceFront|FaceLeft, sides&FaceRight)
 }
 
 // sink: the bowls in the worktop, their rim and the tap.
@@ -733,7 +734,8 @@ func (b *builder) sink(f Frame, p plan.Placed, top float64, id string) {
 	end := hole.S0
 	for _, bowl := range hole.Bowls(sink.Bowls) {
 		if bowl.S0 > end {
-			steel.Box(f, end, bowl.S0, hole.T0, hole.T1, top-sink.Height, top+deck, FaceBack|FaceFront|FaceBottom)
+			// The two bowls already supply the divider's sides up to the rim.
+			steel.Box(f, end, bowl.S0, hole.T0, hole.T1, top, top+deck, FaceBack|FaceFront|FaceBottom)
 		}
 		steel.bowl(f, bowl.S0, bowl.S1, bowl.T0, bowl.T1, top-sink.Height, top)
 		end = bowl.S1

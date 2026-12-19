@@ -1,9 +1,9 @@
 // Moving things by hand, the same in the 3D view and on the plan: a press on a thing selects it, a drag moves it by
 // the placing rules (edit.js) and shows where it would stand, a thing taken from the tray is put down where it is
 // dropped. A view (viewer.js, plan.js) turns the pointer into a point of the room and draws the preview.
-import { NO_ROOM, at, carry, dragged, local, stand, track, unstood } from "./edit.js";
+import { at, carry, dragged, local, refused, together, track } from "./edit.js";
 import { el, mm } from "./dom.js";
-import { SEATS, furnish, unfit } from "./edits.js";
+import { SEATS, floorMove, furnish } from "./edits.js";
 
 const LABEL_OVER = 0.05; // m the measures stand over the worktop, or under what hangs on the wall
 
@@ -15,6 +15,34 @@ function carriedPreview(lay, ref, to, ok) {
 
 // measured are the free stretches either side of something at a line, so far into the room.
 const measured = (line, labels, t) => labels.map(({ s, length }) => ({ at: at(line, s, t), out: line.normal, text: String(mm(length)) }));
+
+// A queued refusal may arrive after a click, a key release or another move. Only the
+// current request can mark obstacles. A drag takes over the marks until its next frame.
+export class MoveFeedback {
+  constructor(paint, duration) {
+    this.paint = paint;
+    this.duration = duration;
+  }
+
+  reset(refs = []) {
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    this.current = null;
+    this.paint(refs);
+  }
+
+  request(code) {
+    if (!code || this.current?.code !== code) this.reset();
+    const request = { code };
+    this.current = request;
+    return (refs) => {
+      if (this.current !== request) return;
+      this.paint(refs);
+      if (!code) this.timer = setTimeout(() => this.reset(), this.duration);
+    };
+  }
+
+  release(code) { if (this.current?.code === code) this.reset(); }
+}
 
 export class Hands {
   // app is the page (app.js): its session, its edits, what is selected, the views.
@@ -62,7 +90,7 @@ export class Hands {
   }
 
   // follow follows a press that begin took to its end, the plan kept as it is meanwhile (Session.hold): click when it
-  // was no drag, start once it is one, then move; drop asks for the change and is given nothing to wait for, clear
+  // was no drag, start once it is one, then move returns the placement for feedback. Drop asks for the change, clear
   // takes back what was shown. A press that ended while it waited (over) is a click when it was no drag, else nothing.
   follow(e, { click, start, move, drop, clear }) {
     const { over } = this;
@@ -73,11 +101,11 @@ export class Hands {
     }
     const release = this.app.session.hold();
     let moving = false;
-    const ended = (act) => { try { act(); } finally { this.following = false; release(); } };
+    const ended = (act) => { try { act(); } finally { this.following = false; release(); if (moving) this.app.dragFeedback(); } };
     track(e, {
       move: (ev) => {
         if (!moving) { moving = true; start?.(); }
-        move(ev);
+        this.app.dragFeedback(move(ev));
       },
       end: (ev, moved) => ended(() => (moved ? drop(ev) : click())),
       cancel: () => ended(clear),
@@ -93,7 +121,7 @@ export class Hands {
     }
     if (!placed?.ok) {
       view.clearPreview();
-      if (placed) this.app.toast(placed.why || NO_ROOM);
+      if (placed) this.app.toast(placed.why);
       return;
     }
     const kept = view.kept.add(view.shown?.moves || []);
@@ -113,7 +141,7 @@ export class Hands {
     this.follow(e, {
       click: () => this.app.select(ref),
       start: () => this.app.select(ref),
-      move: (ev) => { placed = this.aim(view, lay, drag, ev) || placed; },
+      move: (ev) => { placed = this.aim(view, lay, drag, ev) || placed; return placed; },
       drop: () => this.land(view, placed, () => this.app.edits.drop(placed, ref)),
       clear: () => view.clearPreview(),
     });
@@ -169,6 +197,7 @@ export class Hands {
         placed = lay.change(ref, { ...module, width });
         const preview = this.placedPreview(lay, placed, ref);
         view.preview({ ...preview, moves: preview.moves.slice(0, -1), labels: measured(line, [{ s: placed.at + width / 2, length: width }], placed.unit.front) });
+        return placed;
       },
       drop: () => this.land(view, placed, () => { const { width } = placed; return this.app.edits.unit(ref, (m) => ({ ...m, width })); }),
       clear: () => view.clearPreview(),
@@ -182,20 +211,20 @@ export class Hands {
   piece(e, view, ref, point) {
     const { lay } = this, height = point.z ?? 0, start = view.planPoint(e.clientX, e.clientY, height), own = lay.frameAt(ref);
     const pick = () => { if (ref.type !== "run") this.app.select(ref); };
-    let delta = null, why = "";
+    let delta = null, placed = null;
     this.follow(e, {
       click: pick,
       start: pick,
       move: (ev) => {
         const now = view.planPoint(ev.clientX, ev.clientY, height);
-        if (!now || !start) return;
+        if (!now || !start) return placed;
         delta = lay.stepped(start, now, ev.altKey);
-        const still = !delta.x && !delta.y;
-        why = still ? "" : unfit(lay, ref, delta);
-        const to = !still && ref.type === "chair" ? lay.seatFrame(ref.item, lay.chairMove(ref.item, ref.chair, delta).seat) : { ...own, x: own.x + delta.x, y: own.y + delta.y };
-        view.preview(carriedPreview(lay, ref, to, !why));
+        placed = delta.x || delta.y ? floorMove(lay, ref, delta) : null;
+        const to = placed?.seat ? lay.seatFrame(ref.item, placed.seat) : { ...own, x: own.x + delta.x, y: own.y + delta.y };
+        view.preview(carriedPreview(lay, ref, to, placed?.ok ?? true));
+        return placed;
       },
-      drop: () => (delta?.x || delta?.y ? this.land(view, { ok: !why, why }, () => this.app.edits.shift(ref, delta)) : view.clearPreview()),
+      drop: () => placed ? this.land(view, placed, () => this.app.edits.shift(ref, delta)) : view.clearPreview(),
       clear: () => view.clearPreview(),
     });
   }
@@ -249,6 +278,7 @@ export class Hands {
           chip.classList.toggle("over", !!open);
           if (view?.flat && what.module) this.app.setLevel(lay.levelOf(what.module));
           if (open) placed = offer.aim(view, ev) || placed;
+          return placed;
         },
         drop: () => { chip.remove(); if (view) this.land(view, placed, () => offer.put(placed)); },
         clear: () => { chip.remove(); leave(); },
@@ -277,12 +307,12 @@ export class Hands {
         const placed = lay.chairAt(point, chair);
         if (placed) return show(view, placed, placed.pieces);
         view.preview(null);
-        return { ok: false, why: SEATS[chair].none };
+        return refused(SEATS[chair].none);
       } };
     }
     return { drag: {}, put: ({ point, fine }) => edits.addItems(what, point, fine), aim: (view, ev) => {
       const point = floor(view, ev), all = point && furnish(lay, what, point, ev.altKey);
-      return all && show(view, { ok: stand(all), why: unstood(all), point, fine: ev.altKey }, all.flatMap((p) => p.pieces));
+      return all && show(view, { ...together(all), point, fine: ev.altKey }, all.flatMap((p) => p.pieces));
     } };
   }
 }
