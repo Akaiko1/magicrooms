@@ -48,6 +48,7 @@ func TestCatalogErrors(t *testing.T) {
 		{"chairs pushed in past their middles", KitchenFile, "  tuck: 0.35                #", "  tuck: 0.6                 #", "kitchen.yaml: chair.tuck: 0.6: a share of the chair's depth, up to half"},
 		{"an edit grid of nothing", KitchenFile, "  grid: 0.05                # a dragged module", "  grid: 0                   # a dragged module", "kitchen.yaml: edit.grid: is 0: a number above 0"},
 		{"a size range upside down", KitchenFile, "free: {width: [0.20, 1.50]", "free: {width: [1.50, 0.20]", "kitchen.yaml: sizes.free.width"},
+		{"an explicit invalid base height", KitchenFile, "height: [0.50, 2.40]", "height: [0, 0]", "kitchen.yaml: sizes.base.height"},
 		{"a model larger than a unit can be", AppliancesFile, `name: "Freestanding, 70 cm", width: 0.70, depth: 0.68`, `name: "Freestanding, 70 cm", width: 0.70, depth: 1.68`, "is outside sizes.free of kitchen.yaml"},
 		{"a table of no shape", AppliancesFile, "shape: round, width: 1.00", "shape: star, width: 1.00", `"star" is not one of round, oval, rectangle`},
 		{"a round table that is not round", AppliancesFile, "shape: round, width: 1.00", "shape: round, width: 1.40", "appliances.yaml: appliances.dining.options[2]: a round table is as deep as it is wide: 1.4 x 1"},
@@ -104,6 +105,31 @@ func TestCatalogErrors(t *testing.T) {
 	}
 }
 
+func TestBaseHeightRange(t *testing.T) {
+	for _, tc := range []struct {
+		base string
+		want Range
+	}{
+		{"", Range{0.45, 2.6}},
+		{", height: [0.55, 1.80]", Range{0.55, 1.8}},
+	} {
+		dir := edited(t, func(name, text string) string {
+			if name == KitchenFile {
+				text = strings.Replace(text, ", height: [0.50, 2.40]", tc.base, 1)
+				text = strings.Replace(text, "height: [0.50, 2.40]", "height: [0.45, 2.60]", 1)
+			}
+			return text
+		})
+		cat, err := Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := *cat.Kitchen.Sizes.Base.Height; got != tc.want {
+			t.Errorf("base range %v, want %v", got, tc.want)
+		}
+	}
+}
+
 // A catalog made before there were bar counters and recesses loads, and offers neither: appliances.yaml without the
 // kind, kitchen.yaml without their sizes, their section and their rules, classes.yaml without the bar counter and the
 // stool, rooms.yaml without the recess and the plan's cut.
@@ -125,6 +151,7 @@ func TestCatalogOfAnEarlierVersion(t *testing.T) {
 		case AppliancesFile:
 			cut("  bar:\n    options:", "")
 		case KitchenFile:
+			cut(", height: [0.50, 2.40]", "}")
 			cut("  bar: {width:", "  wall_gap:")
 			cut("# A bar counter (appliances.yaml", "# The rules")
 			cut("  # A bar counter. Its legs", "\n\n")
@@ -142,6 +169,9 @@ func TestCatalogOfAnEarlierVersion(t *testing.T) {
 	}
 	if cat.Bars() || cat.Openings["niche"].Name != "" {
 		t.Errorf("a catalog of an earlier version, with bar counters %v, a recess %q", cat.Bars(), cat.Openings["niche"].Name)
+	}
+	if got := *cat.Kitchen.Sizes.Base.Height; got != *cat.Kitchen.Sizes.Free.Height {
+		t.Errorf("legacy base height range %v, want the freestanding range", got)
 	}
 }
 

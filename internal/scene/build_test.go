@@ -7,6 +7,43 @@ import (
 	"github.com/Akaiko1/magicrooms/internal/plan"
 )
 
+func TestDifferentBaseHeights(t *testing.T) {
+	cat, err := catalog.Load("../../catalog")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := plan.NewSpec(cat, "rectangle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Room.Openings = nil
+	spec.Runs = []plan.Run{{Wall: 0, Modules: []plan.Module{
+		{Kind: "drawers", At: 0.6, Width: 0.6},
+		{Kind: "cooking_oven", At: 1.2, Width: 0.6, Height: cat.Kitchen.Sizes.Base.Height[0]},
+	}}}
+	a := plan.Analyse(cat, spec)
+	// The taller slab has an exposed right end. The smaller oven must fit above the plinth.
+	end, oven := false, false
+	for _, o := range Build(cat, spec, a).Objects {
+		for _, mesh := range o.Meshes {
+			for i := 0; i < len(mesh.Positions); i += 3 {
+				if o.Class == "worktop" && o.Index == 0 && !mesh.Unseen && mesh.Normals[i] == 1 {
+					end = true
+				}
+				if o.Class == "oven" {
+					oven = true
+					if z := mesh.Positions[i+2]; z < float32(cat.Kitchen.Base.Plinth) || z > float32(a.Placed[1].Slab().Z0) {
+						t.Fatalf("oven vertex outside the cabinet at z=%g", z)
+					}
+				}
+			}
+		}
+	}
+	if !end || !oven {
+		t.Errorf("visible worktop end: %t, oven: %t", end, oven)
+	}
+}
+
 // Through the thickness of the slab each side of a bowl has just one face.
 // A worktop edge or a second steel face there would fight the bowl for depth.
 func TestSinkCutout(t *testing.T) {

@@ -391,6 +391,8 @@ select.input { padding: 0 4px; font-size: 12.5px; }
 .drawing g.blocked > :is(.module, .upper, .table, .chair, .chair-back, .line, .thin, .symbol, .overhang, .floor),
 .drawing .face-group.blocked > polygon { stroke: var(--violet); }
 .drawing .passage { pointer-events: none; fill: color-mix(in srgb, var(--violet) 15%, transparent); stroke: var(--violet); stroke-width: 8; stroke-dasharray: 24 16; }
+.drawing .blocked-wall { pointer-events: none; fill: var(--violet); opacity: 0.85; }
+.drawing.wall-hit rect.thin { fill: color-mix(in srgb, var(--violet) 18%, transparent); stroke: var(--violet); pointer-events: none; }
 .measure-label { font: 600 78px var(--mono); fill: var(--copper-press); text-anchor: middle; dominant-baseline: central; pointer-events: none;
   paint-order: stroke; stroke: var(--paper); stroke-width: 18; stroke-linejoin: round; }
 .grip { fill: var(--paper); stroke: var(--copper); } /* its ring's width and its cursor, the way it resizes: plan.js */

@@ -442,10 +442,10 @@ export class Viewer {
 
   clearPreview() { this.preview(null); }
 
-  // A cutaway hides the opening with its wall. Mark its volume without making it pickable.
-  block(keys, passages, openings) {
+  // A cutaway hides the opening with its wall. Mark their volumes without making them pickable.
+  block(keys, { passages, openings, walls }) {
     this.blocked = keys;
-    this.obstacles = [...passages.map((corners) => ({ corners, z0: 0, z1: 0.003 })), ...openings];
+    this.obstacles = [...passages.map((corners) => ({ corners, z0: 0, z1: 0.003 })), ...openings, ...walls];
     this.tryOn();
     this.showShapes(this.shown);
     this.invalidate();
@@ -726,7 +726,9 @@ export class Viewer {
         const fields = surface && layer?.finishes[surface];
         if (fields) mesh.material = this.made(layer.built, mesh, fields);
       }
-      if (this.blocked.has(keyOf(mesh.userData.ref))) mesh.material = this.violet;
+      const { ref, info } = mesh.userData;
+      const obstacle = ref || (info.class === "wall" ? { type: "wall", index: info.wall } : null);
+      if (this.blocked.has(keyOf(obstacle))) mesh.material = this.violet;
     }
   }
 

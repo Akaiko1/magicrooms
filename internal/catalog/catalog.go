@@ -210,9 +210,9 @@ type Sizes struct {
 
 // Limits are the least and the most each size can be.
 type Limits struct {
-	Width  Range `yaml:"width" json:"width"`
-	Depth  Range `yaml:"depth" json:"depth"`
-	Height Range `yaml:"height" json:"height"`
+	Width  Range  `yaml:"width" json:"width"`
+	Depth  Range  `yaml:"depth" json:"depth"`
+	Height *Range `yaml:"height" json:"height"` // optional in YAML, normalized by Load before use
 }
 
 // Range is the least and the most of a size, metres.
@@ -925,7 +925,7 @@ func (cat *Catalog) checkClasses() error {
 }
 
 func (cat *Catalog) checkKitchen() error {
-	k := cat.Kitchen
+	k := &cat.Kitchen
 	for _, value := range []struct {
 		key    string
 		number float64
@@ -1007,25 +1007,35 @@ func (cat *Catalog) checkKitchen() error {
 	if seat := k.Bench.SeatDepth; k.Sizes.Bench.Width[0] <= seat || k.Sizes.Bench.Depth[0] <= seat {
 		return fileError(KitchenFile, "sizes.bench", "from %g x %g: longer than the seat is deep, %g", k.Sizes.Bench.Width[0], k.Sizes.Bench.Depth[0], seat)
 	}
+	// Older catalogs had no base height range. Inherit the freestanding range
+	// and include the catalog's own worktop. An explicit range is always checked.
+	s := &k.Sizes
+	if s.Base.Height == nil && s.Free.Height != nil {
+		h := *s.Free.Height
+		s.Base.Height = &Range{min(h[0], k.WorktopTop()), max(h[1], k.WorktopTop())}
+	}
 	type limited struct {
 		key    string
-		of     Limits
+		of     *Limits
 		height bool // its height can be given by hand
 	}
-	all := []limited{{RowBase, k.Sizes.Base, false}, {RowTall, k.Sizes.Tall, true}, {RowFree, k.Sizes.Free, true}, {RowWall, k.Sizes.Wall, true},
-		{"table", k.Sizes.Table, false}, {"bench", k.Sizes.Bench, false}}
+	all := []limited{{RowBase, &s.Base, true}, {RowTall, &s.Tall, true}, {RowFree, &s.Free, true}, {RowWall, &s.Wall, true},
+		{"table", &s.Table, false}, {"bench", &s.Bench, false}}
 	if cat.Bars() {
 		if err := cat.checkBar(); err != nil {
 			return err
 		}
-		all = append(all, limited{KindBar, k.Sizes.Bar, true})
+		all = append(all, limited{KindBar, &s.Bar, true})
 	}
 	for _, limits := range all {
+		if limits.of.Height == nil {
+			limits.of.Height = &Range{} // fixed sizes keep the zero range on the wire
+		}
 		for _, size := range []struct {
 			name string
 			of   Range
 			set  bool
-		}{{"width", limits.of.Width, true}, {"depth", limits.of.Depth, true}, {"height", limits.of.Height, limits.height}} {
+		}{{"width", limits.of.Width, true}, {"depth", limits.of.Depth, true}, {"height", *limits.of.Height, limits.height}} {
 			key := "sizes." + limits.key + "." + size.name
 			switch {
 			case !size.set && size.of != (Range{}):
@@ -1324,7 +1334,7 @@ func checkFurniture(key string, option Appliance, limits Limits, least float64) 
 	if option.Height <= least {
 		return fileError(AppliancesFile, key+".height", "%g: more than the top or the seat of %s, %g", option.Height, KitchenFile, least)
 	}
-	if !limits.Width.Holds(option.Width) || !limits.Depth.Holds(option.Depth) || limits.Height != (Range{}) && !limits.Height.Holds(option.Height) {
+	if !limits.Width.Holds(option.Width) || !limits.Depth.Holds(option.Depth) || *limits.Height != (Range{}) && !limits.Height.Holds(option.Height) {
 		return fileError(AppliancesFile, key, "%g x %g x %g is outside sizes of %s", option.Width, option.Depth, option.Height, KitchenFile)
 	}
 	if option.Shape == ShapeRound && option.Width != option.Depth {
@@ -1413,7 +1423,7 @@ func housed(kind string, model Appliance) error {
 // heightBy is what sets a unit's height, "" when it is the unit's own.
 func heightBy(module Module) string {
 	switch {
-	case module.Row == RowBase:
+	case module.Row == RowBase && module.TwoWalls():
 		return "the worktop"
 	case module.Chimney():
 		return "the ceiling"

@@ -601,6 +601,23 @@ test("a chair: on open floor, facing the table beside it, never onto the units, 
   await sent(spec);
 });
 
+test("blocked walls follow the footprint across outer and inner corners and clear on contact", async () => {
+  const table = { kind: "dining", model: "table_120", x: 1, y: 1.8, angle: 0, chairs: [] };
+  const sizes = { width: 4.2, depth: 3.4, cut_width: 1.4, cut_depth: 1.2 };
+  for (const shape of ["rectangle", "oval"]) {
+    const lay = await open([], { shape: "l_shape", sizes, items: [{ ...table, shape }] });
+    for (const [x, y, walls] of [
+      [0.6, 0.4, []], [0, 0, [0, 5]], [-1, 1.8, [5]],
+      [2.1, 2.2, []], [2.8, 2.2, [2, 3]], [3.5, 2.2, [2]], [2.4, 2.85, [3]],
+    ]) {
+      const result = lay.itemMove(0, { x: x - table.x, y: y - table.y });
+      assert.equal(result.ok, !walls.length);
+      assert.deepEqual(result.blockers, walls.map((index) => ({ type: "wall", index })));
+      assert.deepEqual(lay.blockedShapes(result.blockers).walls.map((w) => w.wall), walls);
+    }
+  }
+});
+
 test("a table moves and turns with its chairs; one more goes where there is room", async () => {
   const layout = await furnished();
   const with_ = (change) => { const spec = structuredClone(layout.spec); change(spec.items[0]); return sent(spec); };

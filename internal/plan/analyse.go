@@ -577,8 +577,18 @@ func (p Placed) worktopFree() bool {
 
 // landing is the free worktop beside a module on one side: the base modules standing against it in a row,
 // up to the first that holds a sink or a hob or is not under the worktop, and past the row's end the worktop
-// of the units of other runs standing against it: the corner a run round the corner has there. A gap ends it.
+// of the units of other runs standing against it. A gap or change of level ends it.
 func (a *Analysis) landing(placed *Placed, side int) float64 {
+	// Beside a fridge or freestanding cooker the first worktop sets the level.
+	level := placed
+	continues := func(p Placed) bool {
+		return p.worktopFree() && (level.Kind.Row != catalog.RowBase || level.SameWorktopHeight(p))
+	}
+	extend := func(p Placed) {
+		if level.Kind.Row != catalog.RowBase {
+			level = &p
+		}
+	}
 	row := a.runModules(placed.Run)
 	slices.SortFunc(row, func(x, y Placed) int { return cmp.Compare(x.S0, y.S0) })
 	at := slices.IndexFunc(row, func(p Placed) bool { return p.Index == placed.Index })
@@ -595,9 +605,10 @@ func (a *Analysis) landing(placed *Placed, side int) float64 {
 		if math.Abs(edge-end) > Touching {
 			break
 		}
-		if !next.worktopFree() {
+		if !continues(next) {
 			return length
 		}
+		extend(next)
 		length += next.S1 - next.S0
 		end = next.S0
 		if side > 0 {
@@ -607,7 +618,7 @@ func (a *Analysis) landing(placed *Placed, side int) float64 {
 	for further := true; further; {
 		further = false
 		for _, other := range a.Placed {
-			if other.Run == placed.Run || !other.worktopFree() {
+			if other.Run == placed.Run || !continues(other) {
 				continue
 			}
 			for _, part := range other.Parts(other.Back, other.Depth) {
@@ -620,6 +631,7 @@ func (a *Analysis) landing(placed *Placed, side int) float64 {
 					edge = top.Hi
 				}
 				if more := (edge - end) * float64(side); more > Touching {
+					extend(other)
 					length, end, further = length+more, edge, true
 				}
 			}

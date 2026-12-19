@@ -253,7 +253,8 @@ func TestCheckRefuses(t *testing.T) {
 		{"a wall the room lacks", func(s *Spec) { s.Room.Openings[0].Wall = 9 }, "room.openings[0].wall is 9"},
 		{"a door wider than its wall", func(s *Spec) { s.Room.Openings[0].Width = 9 }, "does not fit wall A"},
 		{"a module wider than any", func(s *Spec) { s.Runs[0].Modules[0].Width = 3 }, "runs[0].modules[0].width is 3: from 0.15 to 1.5"},
-		{"a base unit of its own height", func(s *Spec) { s.Runs[0].Modules[0].Height = 0.7 }, "the worktop sets the height of"},
+		{"a base unit too low", func(s *Spec) { s.Runs[0].Modules[0].Height = 0.3 }, ".height is 0.3: from 0.5 to 2.4"},
+		{"a corner against both walls", func(s *Spec) { s.Runs[0].Modules[0] = Module{Kind: "corner_l", Width: 0.9, Height: 0.7} }, "the worktop sets the height of"},
 		{"a unit too far from its wall", func(s *Spec) { s.Runs[0].Modules[0].Gap = 0.5 }, ".gap is 0.5: from 0 to 0.3"},
 		{"a base unit hung at a height", func(s *Spec) { s.Runs[0].Modules[0] = Module{Kind: "drawers", Width: 0.6, Bottom: 1.5} }, "runs[0].modules[0].bottom is 1.5: drawers hangs where it comes"},
 		{"a shelf lower than the wall cabinets", func(s *Spec) {
@@ -750,17 +751,73 @@ func TestRecessTakes(t *testing.T) {
 	}
 }
 
-// The worktop beside a module counts the modules standing against it, not those across a gap.
+// A short cabinet can be previewed, with a warning for the appliance that would not fit.
+func TestBaseApplianceHeight(t *testing.T) {
+	cat := shipped(t)
+	for _, tc := range []struct{ kind, appliance string }{
+		{"washer", "washer"}, {"dishwasher", "dishwasher"}, {"cooking_oven", "oven"},
+	} {
+		module := Module{Kind: tc.kind, Width: 0.6, At: 1.8}
+		model := Model(cat, module)
+		minimum := cat.Kitchen.Worktop.Thickness
+		if tc.appliance == "oven" {
+			model, _ = Also(cat, module, tc.appliance)
+			minimum += cat.Kitchen.Base.Plinth
+		}
+		minimum += model.Height
+		for _, height := range []float64{0.5, minimum - 0.001, minimum, cat.Kitchen.WorktopTop()} {
+			spec := bareRun(t, cat)
+			module.Height = height
+			spec.Runs[0].Modules = append(spec.Runs[0].Modules, module)
+			if err := spec.Check(cat); err != nil {
+				t.Fatal(err)
+			}
+			var warned bool
+			for _, check := range Analyse(cat, spec).Checks {
+				if check.Rule == "fit" && check.Index == 2 {
+					warned = check.Severity == Warning && strings.Contains(check.Message, lower(model.Name)) && strings.Contains(check.Message, mm(minimum)+" high")
+					if !warned {
+						t.Errorf("%s: unexpected fit check %v", tc.kind, check)
+					}
+				}
+			}
+			if warned != (height < minimum-1e-6) {
+				t.Errorf("%s at %g: warning %t, minimum %g", tc.kind, height, warned, minimum)
+			}
+		}
+	}
+}
+
+func TestLandingBesideFreestandingAppliance(t *testing.T) {
+	cat := shipped(t)
+	for _, kind := range []string{"fridge", "cooker"} {
+		spec := bareRun(t, cat)
+		spec.Runs[0].Modules[0].Kind = kind
+		spec.Runs[0].Modules[1].Height = 0.7
+		spec.Runs[0].Modules = append(spec.Runs[0].Modules, Module{Kind: "doors", Width: 0.6, At: 1.8, Height: 1.1})
+		a := Analyse(cat, spec)
+		if got := a.landing(&a.Placed[0], 1); math.Abs(got-0.6) > 1e-9 {
+			t.Errorf("%s: landing %g, want the first worktop only", kind, got)
+		}
+	}
+}
+
+// A gap or a change of height interrupts the worktop even between runs.
 func TestLandingStopsAtAGap(t *testing.T) {
 	cat := shipped(t)
 	for _, example := range []struct {
-		drawersAt float64
-		run       int // the run of the wall the drawers are in
-		want      float64
-	}{{1.2, 0, 0.6}, {1.25, 0, 0}, {1.2, 1, 0.6}} {
+		drawersAt, sinkHeight, drawersHeight float64
+		run                                  int
+		want                                 float64
+	}{
+		{1.2, 0, 0, 0, 0.6}, {1.25, 0, 0, 0, 0}, {1.2, 0, 0, 1, 0.6},
+		{1.2, 0, 0.7, 0, 0}, {1.2, 0.7, 0.7, 0, 0.6},
+		{1.2, 0, 2.4, 1, 0}, {1.2, 1, 1, 1, 0.6},
+	} {
 		spec := bareRun(t, cat)
+		spec.Runs[0].Modules[0].Height = example.sinkHeight
 		drawers := &spec.Runs[0].Modules[1]
-		drawers.At = example.drawersAt
+		drawers.At, drawers.Height = example.drawersAt, example.drawersHeight
 		if example.run == 1 {
 			moved := *drawers
 			moved.Kind = "dishwasher" // the worktop goes on over it
@@ -769,7 +826,7 @@ func TestLandingStopsAtAGap(t *testing.T) {
 		}
 		a := Analyse(cat, spec)
 		if got := a.landing(a.find("sink"), 1); math.Abs(got-example.want) > 1e-9 {
-			t.Errorf("drawers at %g in run %d: landing %g, want %g", example.drawersAt, example.run, got, example.want)
+			t.Errorf("%+v: landing %g", example, got)
 		}
 	}
 }

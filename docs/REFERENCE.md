@@ -176,8 +176,16 @@ A size that cannot be taken stays in its field with the reason under it, until y
 
 **Sizes.** A unit's width, depth and height are any you type in, within limits (`kitchen.yaml`,
 `sizes`): a fridge of 800 × 730 mm stands on the plan as one. The widths a unit comes in are beside
-them, one press each. A base unit is as high as the worktop. When the others leave no room for a width,
-the reason says how much there is.
+them, one press each. A base unit's height includes its worktop. Changing it leaves the unit in place
+and turns on *Placed freely* for that unit alone. Move it under a counter, or line it up with an island
+and turn off *Placed freely* to join it. Corners that need two walls keep the usual worktop height.
+The planner warns if a built-in appliance needs more height. A change of worktop height ends the
+continuous landing area beside a sink or appliance.
+
+As you type a size for a unit or furniture, the view shows its proposed outline. If it cannot fit,
+the inspector says why and the obstacles, including walls, turn violet. Correct the size or press
+`Esc` to cancel. Pressing `Enter` or leaving the field applies a size that fits and restores the
+previous size otherwise. When other units leave too little room, the reason says how much there is.
 
 **At the wall.** *From the left* (or *the right*: see *Measured from a corner*) is how far the unit's
 nearer side is from its wall's corner; the units beside it make room for it there, on its other side if
@@ -467,6 +475,9 @@ microwaves are built into a wall cabinet or above the oven in a tall column.
 Everything a person may want to change is in `catalog/`, in YAML files. Each file explains its keys in
 comments. A wrong value or an unknown key stops the planner with an error that names the file and the
 key, and a test loads the shipped catalog.
+
+Older catalogs that omit `sizes.base.height` inherit `sizes.free.height`, extended if needed to
+include the catalog's standard worktop height.
 
 | File | What |
 |---|---|

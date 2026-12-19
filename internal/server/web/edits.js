@@ -52,7 +52,31 @@ export class Edits {
   // name is what a thing of the plan is called.
   name(ref) { return this.session.layout.name(ref); }
 
+  // Use the same placement on a scratch plan while typing and on the session's draft
+  // when confirmed. A furniture resize also puts its seats in place on that draft.
+  sizePlacement(lay, ref, change) {
+    if (ref.type === "item") return lay.resizePlacement(ref.item, change);
+    return this.unitPlacement(lay, ref, { ...lay.moduleAt(ref), ...change });
+  }
+
+  previewSize(ref, change) {
+    return this.sizePlacement(this.session.layoutOf(structuredClone(this.session.spec)), ref, change);
+  }
+
+  size(ref, change) {
+    return this.run([ref], (spec, lay, from) => {
+      const placed = this.sizePlacement(lay, from, change);
+      if (placed.module) put(spec, placed, from);
+      else check(placed);
+    });
+  }
+
   // ---- Units ---------------------------------------------------------------------------------------------------
+
+  unitPlacement(lay, from, next) {
+    const placed = lay.change(from, next), widest = placed.noRoom && lay.widest(from, next);
+    return widest ? { ...placed, why: `${placed.why}. There is room for ${mm(widest)} mm: make a unit beside it narrower, or take one away` } : placed;
+  }
 
   // unit gives a unit other sizes, a model or a kind where it stands: how(module, layout) is what it becomes, null when
   // that is not for the unit it is by then, the module itself when nothing changes (nor then does the plan). Too wide
@@ -62,9 +86,7 @@ export class Edits {
       const now = lay.moduleAt(from), next = how(now, lay);
       if (!next) throw new Refusal("It is another kind of unit by now: choose again");
       if (next === now) return;
-      const placed = lay.change(from, next), widest = placed.noRoom && lay.widest(from, next);
-      if (widest) check({ ...placed, why: `There is room for ${mm(widest)} mm: make a unit beside it narrower, or take one away` }, blocked);
-      put(spec, placed, from, { blocked });
+      put(spec, this.unitPlacement(lay, from, next), from, { blocked });
     });
   }
 

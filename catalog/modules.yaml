@@ -17,7 +17,7 @@
 #            oven
 #   widths   the widths it comes in, metres: the planner's quick picks. An appliance standing or hanging on
 #            its own has none: it comes as big as its model. A plan can give a unit any other width, depth
-#            and height within kitchen.yaml's sizes (not a height to a base unit, a shelf or a chimney hood);
+#            and height within kitchen.yaml's sizes (except heights of two-wall base corners, shelves and chimney hoods);
 #            one too small for its appliance is a warning
 #   below, above   wall units: the room it takes under its body and over it (a boiler's pipes and flue), metres
 #   corner   a corner unit, of row base or wall: blind (it stands at one wall, the run round the corner

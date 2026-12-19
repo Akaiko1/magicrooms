@@ -26,6 +26,7 @@ export class MoveFeedback {
 
   reset(refs = []) {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    this.current?.clear?.();
     this.current = null;
     this.paint(refs);
   }
@@ -42,6 +43,16 @@ export class MoveFeedback {
   }
 
   release(code) { if (this.current?.code === code) this.reset(); }
+
+  // A typed size lasts for the whole edit, with no timer. Leaving a stale field must
+  // not remove another field's preview or a drag that has already taken its place.
+  preview(view, drawing, placed) {
+    this.reset(placed.blockers);
+    const request = { clear: () => view?.clearPreview() };
+    this.current = request;
+    view?.preview(drawing);
+    return { why: placed.why, clear: () => { if (this.current === request) this.reset(); } };
+  }
 }
 
 export class Hands {
@@ -49,6 +60,14 @@ export class Hands {
   constructor(app) { this.app = app; }
 
   get lay() { return this.app.session.layout; }
+
+  size(view, ref, change) {
+    const placed = this.app.edits.previewSize(ref, change);
+    const drawing = placed.module ? this.placedPreview(this.lay, placed, ref) : {
+      ok: placed.ok, moves: [], labels: [], shapes: placed.pieces.flatMap((piece) => this.lay.pieceShapes(piece)),
+    };
+    return this.app.moves.preview(view, { ...drawing, ghost: true }, placed);
+  }
 
   // begin starts what a press (e) does by hand (go) and says whether it is taken: one at a time, and on the plan as
   // the page shows it. With a change not answered yet (a drop shown where the plan does not have it yet) it waits for
@@ -179,7 +198,7 @@ export class Hands {
     const moved = (ref, l, s0, u) => ({ ref: { type: "module", run: ref.run, index: ref.index }, from: lay.frameAt({ ...ref, type: "module" }), to: lay.frameOn(l, s0, lay.sunk(l, s0, u).gap) });
     return {
       ok, ghost: !from, shapes: lay.unitShapes(line, s, unit), labels: measured(line, labels, lay.sunk(line, s, unit).front),
-      labelZ: unit.floor ? Math.min(unit.z1, lay.worktop) + LABEL_OVER : unit.z0 - LABEL_OVER,
+      labelZ: unit.floor ? lay.surfaceHeight(unit) + LABEL_OVER : unit.z0 - LABEL_OVER,
       moves: [...moves.map((m) => moved(m, m.line, m.at, m.unit)), ...(from ? [moved(from, line, s, unit)] : [])],
     };
   }

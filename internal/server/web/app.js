@@ -9,7 +9,7 @@ import { Finishes } from "./finishes.js";
 import { Hands, MoveFeedback } from "./hands.js";
 import { Inspector } from "./inspector.js";
 import { Panel } from "./panel.js";
-import { PlanView, drawn, markBlocked, markDrawn, thingAt } from "./plan.js";
+import { PlanView, drawn, elevationView, markBlocked, markDrawn, thingAt } from "./plan.js";
 import { NO_ANSWER, Refusal, Session } from "./session.js";
 import { Viewer } from "./viewer.js";
 
@@ -38,14 +38,15 @@ const MESSAGE_MS = 5000;
 // The page, as its modules see it. pickId is a number of its own for each thing selected, turn for each selection
 // made; cloud is the point cloud shown ({of: its plan, count, spacing}), modelOf the plan whose model is.
 const app = {
-  post, tell, toast, dragFeedback, select, setLevel, viewAt, still, refuse, spacingOptions,
+  post, tell, toast, dragFeedback, select, setLevel, sizeView, viewAt, still, refuse, spacingOptions,
   moves: new MoveFeedback(highlight, MESSAGE_MS),
   selection: null, pickId: 0, turn: 0, tab: "3d", cloud: null, modelOf: null, checksOpen: false,
   view: { display: "model", colour: "finishes", cel: false, cutaway: true, pointSize: 2.5, spacing: 0.01, locked: remembered("locked") === "true" },
 };
 
 // shown is the view on screen things are moved in, null for the elevations.
-const shown = () => ({ "3d": app.viewer, plan: app.plan }[app.tab] || null);
+function shown() { return { "3d": app.viewer, plan: app.plan }[app.tab] || null; }
+function sizeView() { return shown() || elevationView($("elevations"), app.session.layout); }
 
 // ---- The plan ----------------------------------------------------------------------------------------------------
 
@@ -140,10 +141,10 @@ function highlight(refs) {
   const keys = new Set(refs.map(keyOf)), next = [...keys].join(" ");
   if (next === highlighted) return;
   highlighted = next;
-  const { passages, openings } = app.session.layout.blockedShapes(refs);
-  app.plan.block(keys, passages);
+  const shapes = app.session.layout.blockedShapes(refs);
+  app.plan.block(keys, shapes);
   markBlocked($("elevations"), keys);
-  app.viewer.block(keys, passages, openings);
+  app.viewer.block(keys, shapes);
 }
 
 // Keep the live reason separate from the last action's timed message and Undo button.
@@ -160,7 +161,10 @@ function toast(message, action = null) {
   node.replaceChildren(el("span", { textContent: message }), ...(action ? [el("button", { type: "button", textContent: action.label, onclick: () => { node.hidden = true; action.act(); } })] : []));
   node.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { node.hidden = true; }, action ? 8000 : MESSAGE_MS);
+  const hide = () => { if (toastTimer === timer) node.hidden = true; };
+  const timer = setTimeout(hide, action ? 8000 : MESSAGE_MS);
+  toastTimer = timer;
+  return hide;
 }
 
 // fresh is a new plan in a room of the same shape, the one before it an undo away.
@@ -207,7 +211,7 @@ function showSelection() {
   app.levelled = app.pickId;
   viewer.select(ref);
   const island = islandOf(ref);
-  viewer.setHandle(island && { type: "run", run: ref.run }, island && { ...island, z: layout.worktop + 0.03 });
+  viewer.setHandle(island && { type: "run", run: ref.run }, island && { ...island, z: layout.islandTop(ref.run) + 0.03 });
   markDrawn($("elevations"), ref);
   app.inspector.show();
   app.panel.showOpenings();
@@ -404,8 +408,9 @@ function showLegend() {
 function showElevations() {
   app.elevationsStale = false;
   const sheets = [...app.session.result.elevations].sort((a, b) => Number(b.runs) - Number(a.runs) || a.wall - b.wall);
-  $("elevations").replaceChildren(...sheets.map(({ runs, svg }) => {
+  $("elevations").replaceChildren(...sheets.map(({ wall, runs, svg }) => {
     const card = el("div", { className: runs ? "elevation" : "elevation bare", innerHTML: svg }), drawing = card.querySelector("svg");
+    drawing.dataset.wall = wall;
     for (const size of ["width", "height"]) drawing.removeAttribute(size);
     return card;
   }));
@@ -432,7 +437,7 @@ function keyed(e, ref) {
   if (e.code === "KeyR") return ref.type === "opening" ? null : (blocked) => edits.turn(ref, blocked);
   if (e.code === "KeyD") return ref.type === "module" ? () => edits.duplicate(ref) : ref.item >= 0 && spec.items[ref.item].kind in SEATS ? () => edits.addChair(ref.item) : null;
   if (!arrow) return null;
-  if (ref.type === "module" && e.shiftKey) return () => edits.unit(ref, (module, lay) => ({ ...module, width: lay.nextWidth(module, arrow.x + arrow.y) }));
+  if (ref.type === "module" && e.shiftKey) return (blocked) => edits.unit(ref, (module, lay) => ({ ...module, width: lay.nextWidth(module, arrow.x + arrow.y) }), blocked);
   return (blocked) => edits.step(ref, { x: arrow.x * step, y: arrow.y * step }, (line) => along(line, arrow, tab) * step, blocked);
 }
 

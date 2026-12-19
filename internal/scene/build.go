@@ -587,8 +587,8 @@ func (b *builder) base(f Frame, p plan.Placed, id string) {
 	case "washer":
 		b.washer(o, f, p, depth+k.Base.Front)
 	case "hob":
-		if oven, ok := plan.Also(b.cat, p.Module, "oven"); ok && oven.Place == "under_hob" {
-			ovenHeight := oven.Height
+		if oven, ok := p.UnderHob(b.cat); ok {
+			ovenHeight := math.Min(oven.Height, carcassTop-plinth)
 			b.fronts(o, "fronts", f, p, s0, s1, depth, plinth, carcassTop-ovenHeight, frontPanel, false)
 			b.oven(f, p, s0, s1, depth+k.Base.Front, carcassTop-ovenHeight, carcassTop, id)
 		} else {
@@ -699,7 +699,7 @@ func (b *builder) worktop(f Frame, p plan.Placed, id string) {
 	o, slab := b.object(id+":worktop", "worktop", "Worktop", p.Run, p.Index, "worktop"), p.Slab()
 	t0, t1, z0, z1, skip := slab.Back, slab.Front, slab.Z0, slab.Z1, FaceBottom
 	sides := b.ends(p) | sides(b.a.Placed, p, func(other plan.Placed) bool {
-		return other.Slab().Back <= t0+plan.Touching && other.Depth >= p.Depth-plan.Touching
+		return p.SameWorktopHeight(other) && other.Slab().Back <= t0+plan.Touching && other.Depth >= p.Depth-plan.Touching
 	})
 	hidden := sides
 	if p.Line.Wall != plan.Island && t0 < plan.Touching {

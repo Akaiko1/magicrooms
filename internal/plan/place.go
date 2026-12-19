@@ -253,6 +253,11 @@ type Volume struct{ Back, Front, Z0, Z1 float64 }
 // Slab is a base unit's worktop: it reaches back to the wall over the space a unit standing off it leaves.
 func (p Placed) Slab() Volume { return p.slab }
 
+// SameWorktopHeight reports whether two worktops can continue at one level.
+func (p Placed) SameWorktopHeight(other Placed) bool {
+	return p.Kind.Row == catalog.RowBase && other.Kind.Row == catalog.RowBase && math.Abs(p.slab.Z1-other.slab.Z1) < Touching
+}
+
 // volumes are what a module takes: its body, and a base unit's worktop; a boiler's pipes and flue go to the
 // wall behind it. An open shelf takes its board and the room over it, for what stands on it.
 func (p Placed) volumes() []Volume {
@@ -353,15 +358,12 @@ const Aside = 0.005
 // SinkRim is how wide the rim round a sink's cut-out is.
 const SinkRim = 0.02
 
-// HobEdge is how much of a worktop stays round a hob, both sides together.
-const HobEdge = 0.01
-
-// around is how much of a worktop stays round what is set in it, both sides together.
-func around(p Placed) float64 {
-	if p.Holds() == "sink" {
+// CutoutEdge is how much of the worktop stays round a sink or hob, both sides together.
+func CutoutEdge(holds string) float64 {
+	if holds == "sink" {
 		return 2 * SinkRim
 	}
-	return HobEdge
+	return 0.01
 }
 
 // OnTop is where a module's sink or hob sits on it: in the middle of a worktop, as large as the unit has
@@ -372,8 +374,9 @@ func OnTop(cat *catalog.Catalog, p Placed) Cut {
 		return Cut{p.S0 + Aside, p.S1 - Aside, p.Gap, p.Depth}
 	}
 	centre, middle := (p.S0+p.S1)/2, (p.Gap+p.Depth)/2+BehindTap
-	width := math.Min(model.Width, p.S1-p.S0-around(p))
-	depth := math.Min(model.Depth, 2*(p.Depth-middle)-around(p))
+	edge := CutoutEdge(p.Holds())
+	width := math.Min(model.Width, p.S1-p.S0-edge)
+	depth := math.Min(model.Depth, 2*(p.Depth-middle)-edge)
 	return Cut{centre - width/2, centre + width/2, middle - depth/2, middle + depth/2}
 }
 
@@ -389,11 +392,12 @@ const (
 	TapRadius = 0.018
 	TapHeight = 0.305
 	TapReach  = 0.16
+	TapBehind = 0.035 // centre of the tap behind the cut-out
 )
 
 // Tap is where a sink's tap stands: behind the middle of its cut-out, before the sill of a window over it.
 func (c Cut) Tap() (s, t float64) {
-	return (c.S0 + c.S1) / 2, math.Max(c.T0-0.035, Proud+TapRadius)
+	return (c.S0 + c.S1) / 2, math.Max(c.T0-TapBehind, Proud+TapRadius)
 }
 
 // divider is the width between two bowls of a sink.
@@ -418,6 +422,12 @@ func held(cat *catalog.Catalog, p Placed) float64 {
 		height += micro.Height
 	}
 	return height
+}
+
+// UnderHob is the built-in oven between the plinth and worktop, if any.
+func (p Placed) UnderHob(cat *catalog.Catalog) (catalog.Appliance, bool) {
+	oven, ok := Also(cat, p.Module, "oven")
+	return oven, ok && oven.Place == "under_hob"
 }
 
 // OvenAt is how high a tall unit's oven stands: at the worktop's height, lower in a unit with no room for that.
@@ -510,20 +520,31 @@ func needs(cat *catalog.Catalog, p Placed) (wide, deep, high need) {
 	own := Model(cat, p.Module)
 	widest := cat.Widest(p.Kind, own)
 	wide, deep, high = need{widest, widest.Module}, need{own, own.Depth}, need{of: own}
-	if p.Kind.Row == catalog.RowBase && (p.Holds() == "sink" || p.Holds() == "hob") {
-		deep.size += 2*BehindTap + around(p)
+	k := cat.Kitchen
+	switch p.Kind.Row {
+	case catalog.RowBase:
+		// A machine stands on the floor under the slab. A bowl or hob is
+		// set into the worktop, with room down to the plinth.
+		high.size = k.Worktop.Thickness + own.Height
+		if p.Holds() == "sink" || p.Holds() == "hob" {
+			deep.size += 2*BehindTap + CutoutEdge(p.Holds())
+			high.size = k.Base.Plinth + own.Height
+		}
+		if oven, ok := p.UnderHob(cat); ok {
+			if height := k.Base.Plinth + oven.Height + k.Worktop.Thickness; height > high.size {
+				high = need{oven, height}
+			}
+		}
+	case catalog.RowTall:
+		high.size = k.Base.Plinth + held(cat, p)
+	case catalog.RowWall:
+		high.size = held(cat, p)
 	}
 	for _, kind := range slices.Sorted(maps.Keys(p.Kind.Also)) {
 		also, _ := Also(cat, p.Module, kind)
 		if also.Depth > deep.size {
 			deep = need{also, also.Depth}
 		}
-	}
-	switch p.Kind.Row {
-	case catalog.RowTall:
-		high.size = cat.Kitchen.Base.Plinth + held(cat, p)
-	case catalog.RowWall:
-		high.size = held(cat, p)
 	}
 	return wide, deep, high
 }

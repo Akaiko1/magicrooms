@@ -429,8 +429,9 @@ func (a *Analysis) fixtures(cat *catalog.Catalog, spec *Spec) []Fixture {
 		if p.Holds() != "sink" {
 			continue
 		}
-		ts, tt := OnTop(cat, p).Tap()
-		tap := p.Line.Rect(ts-TapRadius, ts+TapRadius, tt-TapRadius, OnTop(cat, p).T0+TapReach)
+		cut := OnTop(cat, p)
+		ts, tt := cut.Tap()
+		tap := p.Line.Rect(ts-TapRadius, ts+TapRadius, tt-TapRadius, cut.T0+TapReach)
 		b := rectBody(tap, p.slab.Z1, p.slab.Z1+TapHeight)
 		out = append(out, Fixture{"the tap of the " + lower(p.Name), refUnit(&p), b.outline, b.z0, b.z1})
 	}

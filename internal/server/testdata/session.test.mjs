@@ -6,7 +6,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { NO_ANSWER, Refusal, Session } from "../web/session.js";
 import { at } from "../web/edit.js";
 import { Edits, floorMove } from "../web/edits.js";
-import { Hands } from "../web/hands.js";
+import { Hands, MoveFeedback } from "../web/hands.js";
 import { ask, m } from "./server.mjs";
 
 const served = await ask("/api/catalog");
@@ -33,6 +33,125 @@ const nudge = (edits, ref) => edits.step(ref, null, () => 0.05);
 const table120 = { kind: "dining", model: "table_120", x: 1, y: 1.8, angle: 0, chairs: null };
 const passage = { kind: "door", wall: 0, offset: 0.2, width: 0.8, height: 2, sill: 0 };
 
+test("a draft size draws the same collision as confirmation without touching the plan", async () => {
+  const item = { type: "item", item: 0 }, door = { type: "opening", index: 0 }, wall = (index) => ({ type: "wall", index });
+  const table = { ...table120, x: 1.15, y: 1.45, angle: 90 };
+  const bench = { kind: "bench", model: "nook_150", x: 1.5, y: 3.5, angle: 0 };
+  const bar = { kind: "bar", model: "counter_160", x: 2.9, y: 0.25, angle: 0, height: 0.918, legs: 0, chairs: [] };
+  const drawers = [{ wall: 0, modules: [m("drawers", 0.8, 2.2), m("drawers", 0.8, 3)] }];
+  const row = [{ wall: 0, modules: [m("drawers", 0.6, 2), m("wall_cabinet", 0.6, 2)] }];
+  for (const [runs, items, ref, change, why, blockers] of [
+    [[], [table], item, { width: 1.4 }, /passage.*door/, [door]],
+    [[], [table], item, { width: 3 }, /passage.*door/, [wall(0), door]],
+    [[], [bench], item, { depth: 2.4 }, /outside.*wall C/, [wall(2)]],
+    [drawers, [bar], item, { height: 0.85 }, /drawers/, [unit(0, 0), unit(0, 1)]],
+    [row, [], unit(0, 0), { height: 1.6 }, /wall cabinet/, [unit(0, 1)]],
+  ]) {
+    const { session, edits } = await open(runs, items, [passage]);
+    const saved = structuredClone(session.spec), history = session.history.length;
+    let marked, drawing;
+    const moves = new MoveFeedback((refs) => { marked = refs; }, 0);
+    const view = { preview(p) { drawing = p; }, clearPreview() { drawing = null; } };
+    const hands = new Hands({ session, edits, moves }), draft = hands.size(view, ref, change);
+    assert.match(draft.why, why);
+    assert.ok(!drawing.ok && drawing.ghost && drawing.shapes.length);
+    assert.deepEqual(marked, blockers);
+    assert.deepEqual(session.spec, saved);
+    draft.clear();
+    assert.deepEqual([drawing, marked], [null, []]);
+    assert.equal(await edits.size(ref, change), draft.why);
+    assert.deepEqual(session.spec, saved);
+    assert.equal(session.history.length, history);
+  }
+});
+
+test("a resize checks taps and brackets of stationary counters against the server", async () => {
+  const item = (item) => ({ type: "item", item });
+  const sink = (height, y = 1.45) => [{ wall: -1, free: true, origin: { x: 1.7, y }, modules: [m("sink", 0.6, 0, { height })] }];
+  const bar = { kind: "bar", model: "counter_160", x: 2, y: 1.55, height: 1.05, legs: 2, chairs: [] };
+  const table = { ...table120, x: 2, y: 0.6, depth: 0.6, chairs: [] };
+  const shelf = { ...bar, y: 0.25, width: 1, height: 0.9, legs: 0 };
+  // The only bracket between these windows clears the cabinet, but not its raised tap.
+  const windows = [1.1, 2.1].map((offset) => ({ kind: "window", wall: 0, offset, width: 0.8, height: 1.4, sill: 0.75 }));
+  for (const [runs, items, change, reason, openings] of [
+    [sink(0.65), [bar], { height: 0.83 }, /tap/],
+    [sink(0.65), [bar], { height: 0.7 }],
+    [sink(0.83), [{ ...bar, x: 3, legs: 1 }], { width: 1.2 }, /tap/],
+    [sink(0.83), [bar], { height: 0.9 }], // a pre-existing tap collision
+    [sink(0.5, 0), [{ ...shelf, width: 0.6, height: 1.05 }], { height: 0.65 }, /bracket/, windows],
+    [[], [table, shelf], { depth: 0.9 }, /bracket/],
+    [[], [table, { ...shelf, width: 1.8 }], { depth: 0.9 }], // brackets at both ends still fit
+    [[], [table, { ...shelf, y: 0.35 }], { depth: 0.9 }], // already unsupported
+  ]) {
+    const { session, edits } = await open(runs, items, openings);
+    const ref = runs.length ? unit(0, 0) : item(0), counter = item(items.length - 1);
+    const before = session.result, proposed = structuredClone(session.spec);
+    Object.assign(runs.length ? proposed.runs[0].modules[0] : proposed.items[0], change);
+    const errors = ({ analysis }) => analysis.checks.filter((c) => c.severity === "error");
+    const built = await ask("/api/build", proposed);
+    assert.equal(errors(built).length > errors(before).length, !!reason);
+    const draft = edits.previewSize(ref, change);
+    assert.equal(draft.ok, !reason);
+    assert.deepEqual(draft.blockers, reason ? [counter] : []);
+    if (reason) {
+      assert.match(draft.why, reason);
+      assert.match(errors(built).at(-1).message, /tap|stands on nothing/);
+    }
+    assert.equal(await edits.size(ref, change), draft.why || null);
+    assert.equal(session.result === before, !!reason);
+  }
+});
+
+test("an island handle follows its actual worktops, including after reopening", async () => {
+  for (const [heights, top, kind = "drawers"] of [
+    [[0.5, 0.6], 0.6], [[0.7, 1.1], 1.1], [[0, 0.5], null], [[0], null, "fridge"],
+  ]) {
+    const modules = heights.map((height, i) => m(kind, 0.6, 0.6 * i, { height }));
+    const { session } = await open([{ wall: -1, origin: { x: 2, y: 2 }, modules }]);
+    const { session: loaded } = await open(JSON.stringify(await ask("/api/file", session.spec)));
+    for (const { layout } of [session, loaded]) assert.equal(layout.islandTop(0), top ?? layout.worktop);
+  }
+});
+
+test("changing one base height frees just that cabinet and it can go under a bar or join an island", async () => {
+  const bar = { kind: "bar", model: "counter_160", x: 3, y: 1.8, angle: 0, height: 1.05, legs: 2, chairs: [] };
+  const island = { wall: -1, origin: { x: 2, y: 3.3 }, angle: 0, modules: [m("doors", 0.6, 0), m("drawers", 0.6, 0.6)] };
+  const { session, edits, log } = await open([{ wall: 0, modules: [m("drawers", 0.6, 1), m("doors", 0.6, 1.6)] }, island], [bar]);
+  const start = structuredClone(session.spec), ref = unit(0, 0), change = { height: 0.7 };
+  const preview = edits.previewSize(ref, change);
+  assert.ok(preview.ok && preview.line.free && preview.unit.z1 === change.height);
+  assert.deepEqual(session.spec, start);
+  assert.equal(await edits.size(ref, change), null);
+  let now = log.moved(ref);
+  assert.ok(session.layout.placedFreely(now.run));
+  assert.deepEqual(session.spec.runs[0].modules, [start.runs[0].modules[1]]);
+  assert.deepEqual(session.spec.runs[now.run].origin, { x: 1, y: 0 });
+  assert.equal(await session.undo(), null);
+  assert.deepEqual(session.spec, start);
+  assert.equal(await session.redo(), null);
+  for (const point of [{ x: 3, y: 1.85 }, { x: 3.5, y: 3.6 }]) {
+    const lay = session.layout, placed = lay.drag({ module: lay.moduleAt(now), from: now, grab: 0.3, behind: 0.3, point, metresPerPixel: 0.003 });
+    assert.ok(placed.ok && placed.line.free, placed.why);
+    assert.equal(await edits.drop(placed, now), null);
+    now = log.moved(now);
+    assert.equal(session.layout.placedAt(now).unit.z1, change.height);
+  }
+  assert.equal(await edits.free(now, false), null);
+  now = log.moved(now);
+  assert.ok(session.layout.island(now.run));
+  const { session: loaded } = await open(JSON.stringify(await ask("/api/file", session.spec)));
+  assert.equal(loaded.layout.placedAt(now).unit.z1, change.height);
+  assert.equal(loaded.layout.placedAt(unit(now.run, 0)).unit.z1, session.layout.worktop);
+  assert.equal(await edits.size(now, { height: 1.1 }), null);
+  now = log.moved(now);
+  assert.ok(session.layout.placedFreely(now.run));
+  assert.equal(session.layout.moduleAt(now).height, 1.1);
+  assert.equal(session.spec.runs[1].modules.length, 2);
+  assert.equal(await edits.size(now, { height: 1.2 }), null);
+  assert.deepEqual(log.moved(now), now);
+  assert.equal(session.layout.ofKind(session.layout.moduleAt(now), "doors").height, 1.2);
+});
+
 test("a refused move names the part in trouble and marks every obstacle, by drag or key", async () => {
   const radiator = { kind: "radiator", wall: 2, offset: 2.85, width: 0.8, height: 0.5, sill: 0.12 };
   const { session, edits } = await open([{ wall: 0, modules: [m("doors", 0.6, 1.4), m("drawers", 0.6, 2)] }], [table120], [passage, radiator]);
@@ -40,7 +159,7 @@ test("a refused move names the part in trouble and marks every obstacle, by drag
   for (const [ref, x, y, reason, blockers] of [
     [table, 0.4, -0.3, /Chair 1.*passage.*door on wall A/, [{ type: "opening", index: 0 }]],
     [table, 0.85, 1.95, /Chair 3.*radiator on wall C/, [{ type: "opening", index: 1 }]],
-    [table, -0.45, 0, /Table.*outside the room/, []],
+    [table, -0.45, 0, /Table.*outside the room at wall D/, [{ type: "wall", index: 3 }]],
     [table, 0.95, -0.85, /Table.*doors on wall A/, [unit(0, 0), unit(0, 1)]],
     [chair, 0, 0.2, /Chair 1.*under the table/, [table]],
     [chair, 0.05, 0, /Chair 1.*Chair 2/, [{ ...chair, chair: 1 }]],
@@ -134,7 +253,7 @@ test("drag feedback follows the pointer and ends on release or cancellation", as
     send("pointermove", 1450, 1500);
     frame();
     assert.deepEqual([live.ok, live.why, live.blockers], [true, "", []]);
-    assert.deepEqual(session.layout.blockedShapes(live.blockers), { passages: [], openings: [] });
+    assert.deepEqual(session.layout.blockedShapes(live.blockers), { passages: [], openings: [], walls: [] });
     send("pointermove", 1400, 1500);
     frame();
     assert.equal(live.why, why);

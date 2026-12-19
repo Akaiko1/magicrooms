@@ -33,7 +33,7 @@ export class Inspector {
   constructor(app) {
     this.app = app;
     this.box = $("inspector");
-    this.box.addEventListener("input", () => app.moves.reset());
+    this.box.addEventListener("input", () => { this.hideRefusal?.(); app.moves.reset(); }, true);
     this.box.addEventListener("keydown", (e) => { if (e.key === "Escape") app.moves.reset(); }, true);
   }
 
@@ -140,14 +140,23 @@ export class Inspector {
     ];
   }
 
+  // A size previews and commits the same change, including both axes of a diameter.
+  sizeField(note, label, key, range, title = "", change = (value) => ({ [key]: value })) {
+    const { app } = this;
+    return measure({ label, name: key, title, note, range,
+      preview: (value) => { this.hideRefusal?.(); return app.hands.size(app.sizeView(), this.ref, change(value)); },
+      commit: (value) => app.edits.size(this.ref, change(value)),
+      rejected: (why) => { this.hideRefusal = app.toast(why); } });
+  }
+
   // unitSize is a unit's width, depth and height, any within its limits, and the widths it comes in.
   unitSize() {
     const limits = () => this.lay.limits(this.unit);
     return { name: "size", make: () => {
-      const note = fieldNote(this.app.toast), size = (label, key, title = "") => measure({ label, name: key, title, note, range: () => limits()[key] || [0, 0],
-        commit: (value) => this.app.edits.unit(this.ref, (module) => ({ ...module, [key]: value })) });
+      const note = fieldNote(this.app.toast), size = (label, key, title) => this.sizeField(note, label, key, () => limits()[key] || [0, 0], title);
       const node = section("Size"), picks = el("div", { className: "widths", role: "group", "aria-label": "Widths it comes in" });
-      node.fields = { width: size("Width", "width"), depth: size("Depth", "depth"), height: size("Height", "height") };
+      node.fields = { width: size("Width", "width"), depth: size("Depth", "depth"), height: size("Height", "height",
+        () => this.lay.kind(this.unit.kind).row === "base" ? "Includes the worktop. Changing the height places this unit freely." : "") };
       node.picks = picks;
       node.append(el("div", { className: "three" }, Object.values(node.fields)), note, picks);
       return node;
@@ -158,7 +167,7 @@ export class Inspector {
       const own = kind.shelf ? "Its board and the room kept over it for what stands on it, set" : "Set";
       fields.height.show(z1 - z0, limits().height ? "" : `${own} by ${kind.height_by}`);
       picks.hidden = widths.length < 2;
-      keyed(picks, widths.map((width) => ({ key: mm(width), make: () => el("button", { type: "button", textContent: mm(width), title: `${mm(width)} mm wide`, onclick: () => this.ask((edits, ref) => edits.unit(ref, (module) => ({ ...module, width }))) }),
+      keyed(picks, widths.map((width) => ({ key: mm(width), make: () => el("button", { type: "button", textContent: mm(width), title: `${mm(width)} mm wide`, onclick: () => this.ask((edits, ref, blocked) => edits.unit(ref, (module) => ({ ...module, width }), blocked)) }),
         show: (button) => button.setAttribute("aria-pressed", String(Math.abs(width - unit.width) < SHOWN)) })));
     } };
   }
@@ -283,7 +292,7 @@ export class Inspector {
     };
     return { name: `size bar ${shape}`, make: () => {
       const note = fieldNote(this.app.toast), node = section("Size");
-      const field = (label, key, title = "") => measure({ label, name: key, title, note, range: ranges[key], commit: (value) => this.app.edits.item(this.ref, { [key]: value }) });
+      const field = (label, key, title) => this.sizeField(note, label, key, ranges[key], title);
       node.fields = {
         width: shape === "arc" ? field("Width", "width", "Across its straight back") : field("Length", "width"),
         depth: field("Depth", "depth", shape === "arc" ? "Of its top, from its round edge in" : "Of its top"),
@@ -319,8 +328,8 @@ export class Inspector {
     const limits = () => this.app.catalog.kitchen.sizes[of === "bench" ? "bench" : "table"], round = of === "round";
     const both = ([a, b], [c, d]) => [Math.max(a, c), Math.min(b, d)];
     return { name: `size ${of}`, make: () => {
-      const note = fieldNote(this.app.toast), size = (label, key, title = "") => measure({ label, name: key, title, note,
-        range: () => (round ? both(limits().width, limits().depth) : limits()[key]), commit: (value) => this.app.edits.item(this.ref, round ? { width: value, depth: value } : { [key]: value }) });
+      const note = fieldNote(this.app.toast), size = (label, key, title) => this.sizeField(note, label, key,
+        () => round ? both(limits().width, limits().depth) : limits()[key], title, round ? (value) => ({ width: value, depth: value }) : undefined);
       const node = section("Size");
       node.fields = round ? [size("Diameter", "width")] : of === "bench" ? [size("One side", "width", "Seen from its corner, the one to the right"), size("Other side", "depth", "Seen from its corner, the one to the left")] : [size("Width", "width"), size("Depth", "depth")];
       node.append(el("div", { className: "two" }, node.fields), note);
