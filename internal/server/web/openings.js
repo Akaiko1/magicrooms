@@ -1,5 +1,5 @@
-// The fields of a door, an arch, a window, a radiator or the water riser, one set for the Room tab and for the
-// inspector.
+// The fields of a door, an arch, a window, a radiator, the water riser or a recess (a niche), one set for the Room tab and
+// for the inspector.
 import { choice, el, fieldNote, measure, seg, svgIcon } from "./dom.js";
 import { angleOf } from "./edit.js";
 import { ARCH_TOPS, OPENING_ICONS } from "./glyphs.js";
@@ -9,22 +9,25 @@ import { ARCH_TOPS, OPENING_ICONS } from "./glyphs.js";
 export const fromCorner = (lay) => ({ label: `From the ${lay.corner}`, title: `From the wall's ${lay.corner} corner, as seen from the room, to its nearer side` });
 
 // SIZES are what an opening has, of those its kind has: a short label, from where it is measured (each a function of the
-// layout where that is the plan's to say), and why one is not shown, "" for one that is (as all are with no off). The
-// offset is shown and typed from the corner the plan measures from, its nearer edge (read, write).
+// layout, and of the kind, where that is the plan's to say), and why one is not shown, "" for one that is (as all are
+// with no off). The offset is shown and typed from the corner the plan measures from, its nearer edge (read, write); a
+// recess's depth is its kind's until it is given one.
 const SIZES = [
   { key: "offset", label: (lay) => fromCorner(lay).label, title: (lay) => fromCorner(lay).title, of: () => true,
     read: ({ wall, offset, width }, lay) => lay.near(lay.walls[wall], offset, offset + width),
     write: (opening, value, lay) => { opening.offset = lay.startAt(lay.walls[opening.wall], value, opening.width); } },
   { key: "width", label: "Width", of: () => true },
   { key: "height", label: "Height", of: (kind, { height }) => height > 0 },
-  { key: "sill", label: "Sill", title: "Its bottom, above the floor", of: (kind, { height }) => height > 0, off: ({ sill }, { clear }) => (clear !== "passage" || sill > 0 ? "" : "It stands on the floor") }, // one that does not can be put there
+  { key: "sill", label: (lay, { clear }) => (clear === "recess" ? "Bottom" : "Sill"), title: "Its bottom, above the floor", of: (kind, { height }) => height > 0, off: ({ sill }, { clear }) => (clear !== "passage" || sill > 0 ? "" : "It stands on the floor") }, // one that does not can be put there
+  { key: "depth", label: "Depth", title: "How deep it goes into the wall", of: (kind, { clear }) => clear === "recess", read: (opening, lay) => lay.nicheDepth(opening) },
   { key: "rise", label: "Rise", title: "How high its curve rises over its straight sides: half its width for a half circle", of: (kind) => kind === "arch", off: ({ rise }) => (rise > 0 ? "" : "Its top is flat") },
 ];
 
 // range is what a size of an opening may be in its wall and under the ceiling, the others as they are.
 function range(key, opening, lay) {
   const { wall, offset, width, height, sill, rise = 0 } = opening, { hi } = lay.ends(lay.walls[wall]), ceiling = lay.spec.room.height, least = lay.edit.fine;
-  return { offset: lay.nearLimits(lay.walls[wall], lay.offsets(opening), width), width: [least, hi - offset], height: [Math.max(least, rise), ceiling - sill], sill: [0, ceiling - height], rise: [0, height] }[key];
+  return { offset: lay.nearLimits(lay.walls[wall], lay.offsets(opening), width), width: [least, hi - offset], height: [Math.max(least, rise), ceiling - sill], sill: [0, ceiling - height], rise: [0, height],
+    depth: [least, lay.catalog.openings[opening.kind].deepest] }[key];
 }
 
 // openingFields are those of an opening of a kind, ref() its place in the plan now: wall, sizes by key, the form its kind
@@ -33,7 +36,7 @@ function range(key, opening, lay) {
 export function openingFields({ session, edits, catalog, served, tell, toast }, kind, ref) {
   const note = fieldNote(toast), own = () => session.spec.room.openings[ref().index];
   const list = choice({ label: "Wall", pick: (to) => tell(edits.openingTo(ref(), Number(to))) }), wall = el("label", { className: "field" }, el("span", { textContent: list.label }), list);
-  const laid = (text) => (typeof text === "function" ? () => text(session.layout) : text);
+  const laid = (text) => (typeof text === "function" ? () => text(session.layout, catalog.openings[kind]) : text);
   const sizes = Object.fromEntries(SIZES.filter(({ of }) => of(kind, catalog.openings[kind])).map(({ key, label, title, write = (opening, value) => { opening[key] = value; } }) => [key, measure({
     label: laid(label), title: laid(title), note, name: key, range: () => range(key, own(), session.layout),
     commit: (value) => edits.opening(ref(), (opening, spec, at, lay) => write(opening, value, lay)),

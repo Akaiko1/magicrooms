@@ -53,6 +53,7 @@ shapes:
 
 height: {label: Ceiling height, default: 2.7, min: 2.2, max: 4.0}
 wall_thickness: 0.12       # drawn on the plan and in 3D, outside the room
+plan_cut: 1.2              # how high the plan is drawn at: a niche across it is drawn cut, the wall round it; any other dashed
 
 # What stands in a wall: the sizes a new one comes with, metres. A plan file keeps each opening's own sizes,
 # and its offset from the wall's start (the wall's left end on the plan when it runs along the bottom). A new one
@@ -60,14 +61,21 @@ wall_thickness: 0.12       # drawn on the plan and in 3D, outside the room
 #   width, height, sill   the opening; sill is how far its bottom is from the floor. A riser has no height or
 #                         sill: it runs from the floor to the ceiling
 #   rise                  an arch: how high its curve rises over its straight sides; 0 is a flat top
-#   depth                 a radiator: how deep it is; nothing else has one (a riser is as deep as it is wide)
+#   depth                 a radiator: how deep it is; a niche: how deep a new one goes into the wall (a plan file keeps
+#                         each niche's own); nothing else has one (a riser is as deep as it is wide)
+#   deepest               a niche: the deepest one may go
 #   standoff              a radiator or a riser: how far from the wall
 # What each keeps clear goes with what it is: a door and an arch the floor one walks through them on, a
-# window the wall before its glass, a radiator its own room. Units along the walls keep kitchen.yaml's
-# rules.door_clearance from it, at its sides and with their fronts.
+# window the wall before its glass, a radiator its own room, a niche its mouth from what would hang there. Units along
+# the walls keep kitchen.yaml's rules.door_clearance from it, at its sides and with their fronts (from a niche none).
 openings:
   door: {name: Door, width: 0.80, height: 2.00, sill: 0}
   arch: {name: Arch, width: 0.90, height: 2.10, sill: 0, rise: 0.45}
   window: {name: Window, width: 1.20, height: 1.40, sill: 0.90}
   radiator: {name: Radiator, width: 0.80, height: 0.50, sill: 0.12, depth: 0.10, standoff: 0.04}
   riser: {name: Water riser, width: 0.10, standoff: 0.02}
+  # A niche, named Recess (not the shape niche above, whose walls go round a bay of the room), is a recess in the wall,
+  # from its sill (its bottom) up as high as it is: a window, a radiator or the riser
+  # within it stands at its back, a tall unit or an appliance standing free that fits into one from the floor stands in
+  # it. A new one holds a window of the size above and a tall unit (kitchen.yaml sizes).
+  niche: {name: Recess, width: 1.40, height: 2.40, sill: 0, depth: 0.30, deepest: 1.20}

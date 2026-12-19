@@ -66,7 +66,7 @@ type Room struct {
 	Openings []Opening          `json:"openings"`
 }
 
-// Opening is a door, an arch, a window, a radiator or a water riser in a wall.
+// Opening is a door, an arch, a window, a radiator, a water riser or a niche in a wall.
 type Opening struct {
 	Kind   string  `json:"kind"`
 	Wall   int     `json:"wall"`
@@ -77,6 +77,7 @@ type Opening struct {
 	Rise   float64 `json:"rise,omitempty"`  // an arch's: how high its curve rises over its straight sides
 	Hinge  string  `json:"hinge,omitempty"` // a door's: HingeEnd at the end of its opening along the wall, else at its start
 	Swing  string  `json:"swing,omitempty"` // a door's: SwingOut out of the room, else into it
+	Depth  float64 `json:"depth,omitempty"` // a niche's: how deep it goes into the wall, 0 for its kind's (NicheDepth)
 }
 
 // How a door opens when not as a plain one does.
@@ -221,8 +222,9 @@ func DefaultOpening(cat *catalog.Catalog, kind string, wall int, offset, ceiling
 	return Opening{Kind: kind, Wall: wall, Offset: offset, Width: sizes.Width, Height: sizes.Under(ceiling), Sill: sizes.Sill, Rise: sizes.Rise}
 }
 func DefaultOpenings(cat *catalog.Catalog, ceiling float64) []Opening {
-	openings := make([]Opening, len(catalog.OpeningKeys))
-	for i, kind := range catalog.OpeningKeys {
+	kinds := cat.OpeningKinds()
+	openings := make([]Opening, len(kinds))
+	for i, kind := range kinds {
 		openings[i] = DefaultOpening(cat, kind, 0, 0, ceiling)
 	}
 	return openings
@@ -293,7 +295,7 @@ func (s *Spec) Check(cat *catalog.Catalog) error {
 	for i, opening := range s.Room.Openings {
 		key := fmt.Sprintf("room.openings[%d]", i)
 		if _, ok := cat.Openings[opening.Kind]; !ok {
-			return fmt.Errorf("%s.kind %q is not one of %s", key, opening.Kind, strings.Join(catalog.OpeningKeys, ", "))
+			return fmt.Errorf("%s.kind %q is not one of %s", key, opening.Kind, strings.Join(cat.OpeningKinds(), ", "))
 		}
 		if opening.Wall < 0 || opening.Wall >= len(walls) {
 			return fmt.Errorf("%s.wall is %d: the room has walls 0 to %d", key, opening.Wall, len(walls)-1)
@@ -309,6 +311,9 @@ func (s *Spec) Check(cat *catalog.Catalog) error {
 		}
 		if h, w := opening.Hinge, opening.Swing; !slices.Contains(Hinges, h) || !slices.Contains(Swings, w) || h+w != "" && opening.Kind != "door" {
 			return fmt.Errorf("%s: hinge %q, swing %q: a door's, %q and %q or left out", key, h, w, HingeEnd, SwingOut)
+		}
+		if kind := cat.Openings[opening.Kind]; opening.Depth < 0 || opening.Depth > 0 && (kind.Clear != catalog.ClearRecess || opening.Depth > kind.Deepest+1e-9) {
+			return fmt.Errorf("%s.depth is %g: a niche's, no deeper than its kind's deepest (%s), or left out", key, opening.Depth, catalog.RoomsFile)
 		}
 	}
 	if !slices.Contains(Layouts, s.Layout) {

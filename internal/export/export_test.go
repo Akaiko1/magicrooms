@@ -330,7 +330,7 @@ func TestDrawings(t *testing.T) {
 			return cat, spec, a, scene.Build(cat, spec, a)
 		}, []string{`<polygon class="triangle"`}},
 		// The radiator under wall C's window is under the half-moon's top: dashed over it, to pick.
-		{"furnished", furnished, []string{`<ellipse class="table"`, `<circle class="upper"`, `<polyline class="overhang"`, `<polygon class="way"`,
+		{"furnished", furnished, []string{`data-item="2"><title>Bar counter<`, `<ellipse class="table"`, `<circle class="upper"`, `<polyline class="overhang"`, `<polygon class="way"`,
 			`<g class="opening" data-opening="2"><polygon class="overhang"`}},
 		{"with corner units of two walls and a blind one on the wall", func(t *testing.T) (*catalog.Catalog, *plan.Spec, *plan.Analysis, *scene.Scene) {
 			cat, spec, a, _ := kitchen(t)
@@ -435,6 +435,21 @@ func checkDrawings(t *testing.T, build func(*testing.T) (*catalog.Catalog, *plan
 		}
 		if sizes["side"] == 0 || sizes["0"] == 0 { // how far each edge is from the corner, on every wall
 			t.Errorf("sizes the elevation of wall %s is without: %v", plan.WallName(i), sizes)
+		}
+		// A bar counter is drawn on the elevation of a wall its top comes up to, as this test reckons it: a corner of its
+		// top within the brackets' reach of the wall, between its ends; its stools, which stand free, on none.
+		for _, bar := range a.Bars {
+			w, near := a.Walls[i], false
+			for _, p := range bar.Outline {
+				local := p.Sub(w.A)
+				near = near || local.Dot(w.Normal) <= cat.Kitchen.Bar.Bracket.Reach && local.Dot(w.Dir) >= 0 && local.Dot(w.Dir) <= w.Length
+			}
+			if drawn := strings.Contains(elevation, fmt.Sprintf(`data-item="%d"><title>%s<`, bar.Item, cat.Class("bar").Name)); drawn != near {
+				t.Errorf("the elevation of wall %s draws the bar counter %v, its top at the wall %v", plan.WallName(i), drawn, near)
+			}
+		}
+		if strings.Contains(elevation, "<title>"+cat.Class("stool").Name+"<") {
+			t.Errorf("the elevation of wall %s draws a bar stool", plan.WallName(i))
 		}
 		// The page selects a door or a window clicked on an elevation by its group's id.
 		for k, opening := range spec.Room.Openings {

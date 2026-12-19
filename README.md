@@ -29,6 +29,7 @@ Kitchens work today. Bathrooms, living rooms and bedrooms come next.
 | MIT | the MIT Licence (three.js) |
 | SIL OFL | the Open Font Licence of SIL International (the IBM Plex fonts) |
 | Elevation | one wall drawn as seen from inside the room |
+| Recess | a niche in a wall; not the room shape Niche, a bay of the room |
 | Work triangle | the sink, the hob and the fridge, and the walk between them |
 
 </details>
@@ -54,6 +55,9 @@ The builds aren't signed by Apple or Microsoft, so the first start needs one ext
 
 1. **Room tab.** Pick the shape, type the sizes in millimetres, add the doors, arches, windows, radiator
    and water riser. A door opens the way you choose: into the room or out of it, hinges on either side.
+   A new window comes with a radiator under it where there is room, in a recess under it too. A recess
+   is a niche in a wall, as wide, high and deep as you set it: a window or a radiator in it stands at its
+   back, and a fridge or a tall unit put in one from the floor stands in it.
 2. **Kitchen tab.** Choose a layout (Straight, L, U, Galley, Island) and the planner arranges it. Or
    press Empty and drag things in from the list below: base units, tall units, appliances (a gas boiler
    too), wall cabinets, tables, chairs, a corner bench, bar counters and bar stools. Corner units come
@@ -71,7 +75,9 @@ The builds aren't signed by Apple or Microsoft, so the first start needs one ext
    table is rectangular, oval or round. A bar counter is straight, with a rounded end, L-shaped or a
    half-moon, as long, deep and high as you type, on 0 to 6 legs of the kind you pick (pipes to the floor
    or the ceiling, square posts, end panels) or held by brackets at a wall. Its top goes over whatever is
-   lower than it, a radiator or base units; the plan warns where it wants another leg.
+   lower than it, a radiator or base units; the plan warns where it wants another leg. One with nothing
+   to hold it turns red as you drag it, and is refused with the reason; so is moving the unit it rests on
+   from under it.
 5. **Finishes.** Double-click a wall, the floor, a front or the worktop in 3D and pick a texture or a
    colour, or recolour the texture you picked. Hovering over a sample tries it on.
 6. **Views.** 3D as solid shapes or, to look at, as a point cloud, with cel shading if you like. Cutaway hides the

@@ -12,16 +12,16 @@ const served = await ask("/api/catalog");
 const { spec: room } = await ask("/api/new", { shape: "rectangle" });
 const unit = (run, index) => ({ type: "module", run, index });
 
-// open is a session with a plan: the runs and items given in a bare room, or a file's text. picked are what its changes selected,
-// down makes the server fail to answer.
-async function open(runs, items = []) {
+// open is a session with a plan: the runs, items and openings given in a bare room (more: of the plan besides), or a
+// file's text. picked are what its changes selected, down makes the server fail to answer.
+async function open(runs, items = [], openings = [], more = {}) {
   const log = { picked: [], failed: 0, down: false };
   const post = async (path, body) => {
     if (log.down) throw new TypeError("no answer");
     try { return await ask(path, body); } catch (error) { throw new Refusal(error.message); }
   };
   const session = new Session({ post, served, accepted: ({ moved, picked }) => { log.picked.push(picked); log.moved = moved; }, failed: () => { log.failed++; }, busy: () => {} });
-  const body = typeof runs === "string" ? runs : { ...structuredClone(room), runs, items, room: { ...room.room, openings: [], sizes: { width: 5.2, depth: 4.6 } } };
+  const body = typeof runs === "string" ? runs : { ...structuredClone(room), runs, items, ...more, room: { ...room.room, openings, sizes: { width: 5.2, depth: 4.6 } } };
   await session.run({ plan: () => ({ path: body === runs ? "/api/open" : "/api/build", body }) });
   return { session, log, edits: new Edits(session, served.catalog) };
 }
@@ -114,6 +114,7 @@ test("a plan saved by an earlier version is worked on with all there is now, its
       ["a corner bench", () => edits.addItems({ kind: "bench", model: "nook_150" }), { kind: "bench", model: "nook_150" }, true],
       ["a bar counter", () => edits.addItems({ kind: "bar", model: "bar_160" }), { kind: "bar", model: "bar_160" }, true],
       ["the bar counter higher, and no more", () => edits.item({ type: "item", item: session.spec.items.length - 1 }, { height: 1.1 }), { kind: "bar", height: 1.1 }],
+      ["a recess", () => edits.addOpening("niche"), { kind: "niche" }, true],
       ["an arch", () => edits.addOpening("arch"), { kind: "arch" }, true], // the last: where it is in the way of units they move next
     ];
     for (const [name, change, want, adds] of changes) {
@@ -167,6 +168,57 @@ test("a new window is no higher than a low ceiling leaves it, the openings there
   const { openings: [first, window_], height } = session.spec.room;
   assert.deepEqual(first, radiator);
   assert.ok(Math.abs(window_.sill + window_.height - height) < 1e-6);
+});
+
+// A new window comes with a radiator under it, in the middle, where the wall is free under it; over base units, without.
+// So it does where a recess at the start of a wall would hold a radiator there, which tells nothing of the window's place.
+// Over a recess under the window that holds it whole it stands at the recess's back, the base units before it or not,
+// a cooker sunk there standing less deep before it, unless the recess is too shallow for both; half in one, lower than
+// it, it does not come.
+test("a new window comes with a radiator under it where there is room", async () => {
+  const drawers = [0, 1, 2, 3].map((wall) => ({ wall, modules: [m("drawers", 0.9, 0.9), m("drawers", 0.9, 1.8), m("drawers", 0.9, 2.7)] }));
+  const recesses = [0, 1, 2, 3].map((wall) => ({ kind: "niche", wall, offset: 0, width: 0.9, sill: 0, height: 2.4 }));
+  const under = (height, depth = 0.3) => [0, 1, 2, 3].map((wall) => ({ kind: "niche", wall, offset: 0.5, width: 3.6, sill: 0, height, depth }));
+  const cookers = [0, 1, 2, 3].map((wall) => ({ wall, modules: [m("cooker", 0.6, wall % 2 ? 2 : 2.3)] })); // under the middle of each wall
+  for (const [runs, openings, radiators, edited = false] of [[[], [], 1], [drawers, [], 0], [drawers, recesses, 0], [[], under(0.8), 1], [drawers, under(0.8), 1], [cookers, under(0.89), 1, true], [cookers, under(0.89, 0.1), 0, true], [[], under(0.5), 0]]) {
+    const { session, edits } = await open(runs, [], structuredClone(openings), { edited });
+    assert.equal(await edits.addOpening("window"), null);
+    const [window_, ...rest] = session.spec.room.openings.slice(openings.length);
+    assert.deepEqual(rest.map(({ kind, wall, offset, width }) => [kind, wall, Math.round((offset + width / 2) * 1000)]), Array(radiators).fill(["radiator", window_.wall, Math.round((window_.offset + window_.width / 2) * 1000)]));
+    assert.deepEqual(session.result.analysis.checks.filter((c) => c.severity === "error").map((c) => c.message), []);
+  }
+});
+
+// A recess moved along its wall, by the keys or its offset, or to another wall carries the window and the radiator at its
+// back as they stand in it; a window beside it stays.
+test("a recess moved carries what stands at its back", async () => {
+  const { session, edits } = await open([]);
+  const placed = [{ kind: "niche", wall: 0, offset: 1, width: 1.4, sill: 0, height: 2.4 }, { kind: "window", wall: 0, offset: 1.1, width: 1.2, sill: 0.9, height: 1.4 },
+    { kind: "radiator", wall: 0, offset: 1.2, width: 0.8, sill: 0.12, height: 0.5 }, { kind: "window", wall: 0, offset: 3.5, width: 1.2, sill: 0.9, height: 1.4 }];
+  assert.equal(await edits.room((spec) => { spec.room.openings = structuredClone(placed); }), null);
+  const recess = { type: "opening", index: 0 }, where = () => session.spec.room.openings.map(({ wall, offset }) => [wall, Math.round(offset * 1000)]);
+  assert.equal(await edits.opening(recess, (o) => { o.offset += 0.5; }), null);
+  assert.deepEqual(where(), [[0, 1500], [0, 1600], [0, 1700], [0, 3500]]);
+  assert.equal(await edits.openingTo(recess, 2), null);
+  const [{ offset }] = session.spec.room.openings;
+  assert.deepEqual(where(), [[2, Math.round(offset * 1000)], [2, Math.round((offset + 0.1) * 1000)], [2, Math.round((offset + 0.2) * 1000)], [0, 3500]]);
+  assert.deepEqual(session.result.analysis.checks.filter((c) => c.rule === "openings").map((c) => c.message), []);
+  // To a wall with a fridge at it, where the recess alone could stand anywhere: it goes where what it carries is clear
+  // of the fridge too. In the middle of the wall, its window would be behind the fridge.
+  const tall = await open([{ wall: 2, modules: [m("fridge", 0.6, 2)] }]), errors = () => tall.session.result.analysis.checks.filter((c) => c.severity === "error").map((c) => c.rule);
+  const along = (wall, at) => tall.edits.room((spec) => { spec.room.openings = placed.slice(0, 3).map((o) => ({ ...o, wall, offset: o.offset - 1 + at })); }, { arrange: false });
+  assert.equal(await along(2, 1.9), null);
+  assert.deepEqual(errors(), ["blocked"], "in the middle: the window behind the fridge");
+  assert.equal(await along(0, 1), null);
+  assert.equal(await tall.edits.openingTo(recess, 2), null);
+  const [moved, carried] = tall.session.spec.room.openings;
+  assert.ok(moved.wall === 2 && (carried.offset + carried.width <= 2 + 1e-6 || carried.offset >= 2.6 - 1e-6), `the window at ${carried.offset}`);
+  assert.deepEqual(errors(), []);
+  // To a wall whose window it could go round: the window it carries goes clear of that one as well.
+  const glazed = await open([]), [hole, glass, , other] = placed;
+  assert.equal(await glazed.edits.room((spec) => { spec.room.sizes = { width: 4, depth: 3 }; spec.room.openings = [{ ...hole, wall: 1, offset: 0.5 }, { ...glass, wall: 1, offset: 0.6 }, { ...other, offset: 1.4 }]; }, { arrange: false }), null);
+  assert.equal(await glazed.edits.openingTo(recess, 0), null);
+  assert.deepEqual(glazed.session.result.analysis.checks.filter((c) => c.severity === "error").map((c) => c.message), []);
 });
 
 test("what is refused, and a server that does not answer, leave the plan as it was", async () => {

@@ -1,7 +1,11 @@
 // Package geom has the plane geometry of the plan: points, segments, polygons and oriented rectangles.
 package geom
 
-import "math"
+import (
+	"cmp"
+	"math"
+	"slices"
+)
 
 // Vec2 is a point or a direction on the plan, metres; x to the right, y up the plan.
 type Vec2 struct {
@@ -303,6 +307,28 @@ func Common(a, b []Vec2) []Vec2 {
 		a = Clip(a, p, b[(i+1)%len(b)].Sub(p).Left())
 	}
 	return a
+}
+
+// Hull is the convex outline round points, counter-clockwise, with none of them on its edges (Andrew's monotone chain).
+func Hull(points []Vec2) []Vec2 {
+	p := slices.Clone(points)
+	slices.SortFunc(p, func(a, b Vec2) int { return cmp.Or(cmp.Compare(a.X, b.X), cmp.Compare(a.Y, b.Y)) })
+	if len(p) < 3 {
+		return p
+	}
+	var out []Vec2
+	for range 2 { // the lower chain, then the upper one back
+		start := len(out)
+		for _, q := range p {
+			for len(out) >= start+2 && out[len(out)-1].Sub(out[len(out)-2]).Cross(q.Sub(out[len(out)-2])) <= 0 {
+				out = out[:len(out)-1]
+			}
+			out = append(out, q)
+		}
+		out = out[:len(out)-1]
+		slices.Reverse(p)
+	}
+	return out
 }
 
 // Interval is a stretch [Lo, Hi] along a line.

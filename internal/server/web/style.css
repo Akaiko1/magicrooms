@@ -375,6 +375,7 @@ select.input { padding: 0 4px; font-size: 12.5px; }
 .item.selected .chair-back, .chair-group.selected .chair-back, .chair-group:hover .chair-back { stroke: var(--copper); }
 .opening.selected :is(.line, .thin, .symbol, .overhang) { stroke: var(--copper); }
 .opening.selected .gap { fill: rgba(181, 98, 54, 0.28); }
+.opening.selected .floor { stroke: var(--copper); stroke-width: 16; } /* a recess's floor, ringed: a tint would darken over the wall */
 .hide-triangle .triangle, .hide-triangle .triangle-text { display: none; }
 /* Outside the walls: the running rows at the plan's asking, and a unit's distances to its wall's ends while it is
    selected, in the copper of what is selected; while something moves, its measures are those of where it would go. */

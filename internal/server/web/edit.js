@@ -8,6 +8,8 @@ export const SHOWN = MM / 2; // less is no distance to show, and no other size t
 const NONE = new Set();
 export const NO_ROOM = "There is no room for it there";
 const NO_SEATS = "There is no room for all its chairs: take one away";
+const ON_NOTHING = "It would stand on nothing there: give it legs, or stand it at a wall or on a unit"; // a bar counter held by none of them
+const LEFT_ON_NOTHING = "A bar counter would stand on nothing then: give it legs first"; // a unit moved from under the one it held up
 export const IN_CORNER = "A corner unit stands in a corner of the room, against both walls"; // why it goes nowhere else
 export const HANGS = "It hangs on the wall: it faces the room"; // why it cannot be turned
 
@@ -84,9 +86,10 @@ export function className(catalog, key) { return catalog.classes.find((c) => c.k
 // chairs each model of a table comes with (seats), the model a new table of each shape is (tables), how far a floor
 // may reach out of the room and still be in it (inside), how many corners stand for an ellipse, how far an island's
 // worktop reaches behind its units (overhang), how a hob sits on its unit (cooktop: forward of the worktop's middle,
-// the edge left round it, what a cooker keeps off its neighbours), how far a window's sill stands out of its wall (proud).
+// the edge left round it, what a cooker keeps off its neighbours), how far a window's sill stands out of its wall (proud),
+// how far a bar counter's underside may be from the top of a unit and still rest on it (rest_on).
 export class Layout {
-  constructor(spec, analysis, { catalog, seats, tables, inside: tolerance, ellipse: corners, leg_corners: legCorners, overhang, cooktop, proud, touching }) {
+  constructor(spec, analysis, { catalog, seats, tables, inside: tolerance, ellipse: corners, leg_corners: legCorners, rest_on: restOn, overhang, cooktop, proud, touching }) {
     this.spec = spec;
     this.names = new Map(things(spec));
     this.catalog = catalog;
@@ -101,6 +104,7 @@ export class Layout {
     this.oval = (rect) => ellipse(rect, corners);
     this.ellipseCorners = corners;
     this.legCorners = legCorners;
+    this.restOn = restOn;
     this.kinds = new Map(catalog.modules.map((m) => [m.id, m]));
     this.sizes = catalog.kitchen.sizes;
     this.edit = catalog.kitchen.edit;
@@ -117,7 +121,7 @@ export class Layout {
     this.pieces = [
       ...analysis.dining.flatMap(({ table, item, chairs }) => [this.piece("table", item, rectCorners(table)), ...seated(item, chairs)]),
       ...analysis.benches.flatMap(({ item, seats }) => seats.map((rect, part) => this.piece("bench", item, rectCorners(rect), { part }))),
-      ...analysis.bars.flatMap(({ item, box, outline, parts, legs, under, chairs }) => [this.piece("bar", item, rectCorners(box), { outline, parts, under, legs: legs.map(({ outline, z0, z1 }) => ({ outline, z0, z1 })) }), ...seated(item, chairs)]),
+      ...analysis.bars.flatMap(({ item, box, outline, parts, path, legs, under, chairs }) => [this.piece("bar", item, rectCorners(box), { outline, parts, path, under, legs: legs.map(({ outline, z0, z1 }) => ({ outline, z0, z1 })) }), ...seated(item, chairs)]),
     ].map((piece) => ({ ...piece, bodies: this.pieceBodies(piece) }));
     this.known = new Map(); // what had found of the things asked about
     this.worktop = Math.max(...catalog.modules.filter((m) => m.row === "base").flatMap((m) => Object.values(m.sizes).map((s) => s.height))); // its top
@@ -179,7 +183,7 @@ export class Layout {
   comes(module) { return this.kind(module.kind).sizes[this.modelOf(module)]; }
 
   // unit settles a module's sizes as the server does (plan.place) on a line (none: a wall's): its own where the plan
-  // gives them, else those it comes in. From its line: back is where the floor it takes starts, gap where its body does,
+  // gives them, else those it comes in; where it stands in a recess, sunk says how. From its line: back is where the floor it takes starts, gap where its body does,
   // front its front; volumes are what it takes of the room: its body and, on a base unit, its worktop, which reaches
   // back to the wall, and off the walls past the line by the line's overhang (over the seats of an island, none for a
   // unit placed freely); a boiler's pipes and flue go to the wall.
@@ -209,6 +213,91 @@ export class Layout {
     return rest;
   }
 
+  // sunk is a unit as it stands from a start on a line (plan.place): so far behind the line as setback says, its floor,
+  // its body and its front with it, else as it is. It is settled from the unit as it comes (base), so that one moved on
+  // stands as it does where it goes. Given an end further on (to), it is as it stands anywhere from the start to there:
+  // as far back as it stands at the least. sunkBy is a unit as it comes (base) so far behind its line (back).
+  sunk(line, at, unit, to = at + (unit.base || unit).width) { const base = unit.base || unit; return this.sunkBy(base, this.setback(line, base, at, to)); }
+  sunkBy(base, back) {
+    if (!back) return base;
+    const by = (v) => ({ ...v, back: v.back - back, front: v.front - back });
+    return { ...base, base, setback: back, back: base.back - back, gap: base.gap - back, front: base.front - back, volumes: base.volumes.map(by) };
+  }
+
+  // setback is how far behind its line a unit on the floor stands for a recess of its wall it stands in, from s0 to s1
+  // (plan.setback): a tall unit or one standing free, not a corner unit of two walls, whose stretch lies within a recess
+  // from the floor as high as it or higher stands as deep in it as the recess is free there, before what stands at its
+  // back at its heights (a radiator, the riser) where it comes within the stretch that keeps it off (backs, but those
+  // gone, their places; and more given there), but no further than its front comes to the wall; 0 for any other.
+  // recessOf is the place of that recess in the plan's openings, -1 for none.
+  setback(line, unit, s0, s1, more = [], gone = NONE) {
+    const recess = this.recessOf(line, unit, s0, s1), { z1, front } = unit;
+    if (recess < 0) return 0;
+    const deep = this.nicheDepth(this.spec.room.openings[recess]);
+    const free = [...this.backs(recess, z1, gone), ...more].filter((b) => shares(s0, s1, b.lo, b.hi)).reduce((free, b) => Math.min(free, deep - b.out), deep);
+    return Math.max(0, Math.min(free, front));
+  }
+  recessOf(line, { kind, z1 }, s0, s1) {
+    if (line.wall < 0 || kind.row !== "tall" && kind.row !== "free" || kind.two_walls) return -1;
+    return this.spec.room.openings.findIndex((n) => n.wall === line.wall && this.catalog.openings[n.kind].clear === "recess" &&
+      this.span(n).z0 <= EPS && n.offset <= s0 + EPS && s1 <= n.offset + n.width + EPS && z1 <= this.span(n).z1 + EPS);
+  }
+
+  // backs are what stands at the back of a recess (its place) at the heights of a unit from the floor up to z1 (backOf),
+  // but those gone (their places).
+  // backOf is what a radiator or the riser at the back of a recess keeps a unit standing in it off (plan.back): its
+  // stretch with the clearance round it of one that keeps its body clear (lo, hi; aside: the riser keeps nothing), and
+  // how far out from that back it comes (out, depthOf); null for an opening of any other kind.
+  backs(recess, z1, gone = NONE) {
+    return this.spec.room.openings.flatMap((o, i) => {
+      const back = this.backOf(o), { z0, z1: top } = this.span(o);
+      return back && !gone.has(i) && this.nicheFor(o, i) === recess && shares(0, z1, z0, top) ? [back] : [];
+    });
+  }
+  backOf(o) {
+    const { clear } = this.catalog.openings[o.kind], side = clear === "body" ? this.aside(clear) : 0;
+    return clear === "body" || clear === "none" ? { lo: o.offset - side, hi: o.offset + o.width + side, out: this.depthOf(o, 0)[1] } : null;
+  }
+
+  // shallower are the units of a line among those given (occupants) that stand sunk in a recess not given (host, its place;
+  // skip) as deep as they would not with an opening at its back where they come within what it keeps them off (backOf),
+  // and without those gone (their places) where they were: each with that stretch for the opening's place (lo, hi) and
+  // as it would stand then (there, sunkBy). unmoored is a unit (o, as standing has it) as it would stand without those
+  // gone: itself where that is as it stands.
+  shallower(line, opening, host, occupants, skip, gone = NONE) {
+    const back = host >= 0 && !skip.has(host) && this.backOf({ ...opening, offset: 0 });
+    if (!back) return [];
+    const { z0, z1 } = this.span(opening);
+    return occupants.flatMap((o) => {
+      if (!o.unit?.setback || o.line?.wall !== line.wall || !shares(0, o.unit.z1, z0, z1) || this.recessOf(line, o.unit.base, o.s0, o.s1) !== host) return [];
+      const deep = this.setback(line, o.unit.base, o.s0, o.s1, [{ ...back, lo: o.s0, hi: o.s1 }], gone);
+      if (deep > o.unit.setback - EPS) return [];
+      const unit = this.sunkBy(o.unit.base, deep);
+      return [{ o, lo: o.s0 - back.hi + opening.width, hi: o.s1 - back.lo, there: { ...o, unit, bodies: this.bodiesOf(o.line, o.s0, unit) } }];
+    });
+  }
+  unmoored(o, gone) {
+    if (!gone.size || !o.unit || !(o.line?.wall >= 0)) return o;
+    const base = o.unit.base || o.unit, unit = this.sunkBy(base, this.setback(o.line, base, o.s0, o.s1, [], gone));
+    return near(unit.setback || 0, o.unit.setback || 0) ? o : { ...o, unit, bodies: this.bodiesOf(o.line, o.s0, unit) };
+  }
+
+  // sinks are the recesses of a line's wall a unit stands sunk in (sunk), by the starts it has in each between which the
+  // same of what stands at the recess's back keeps it off (backs): those starts (lo, hi), and the unit as it stands
+  // there. A start where it only touches one of those, deeper there than to either side of it, comes first, alone.
+  sinks(line, unit) {
+    const base = unit.base || unit, { width } = base;
+    if (line.wall < 0 || !base.floor) return [];
+    return this.spec.room.openings.flatMap((n, i) => {
+      if (n.wall !== line.wall || this.catalog.openings[n.kind].clear !== "recess" || n.width < width - EPS) return [];
+      const lo = n.offset, hi = Math.max(lo, n.offset + n.width - width), edges = this.backs(i, base.z1).flatMap((b) => [b.lo - width, b.hi]);
+      const cuts = [lo, ...edges.filter((s) => s > lo + EPS && s < hi - EPS).sort((p, q) => p - q), hi];
+      const sunk = (from, to) => ({ lo: from, hi: to, unit: this.sunk(line, from, base, to + width) }), deeper = (one, than) => (one.unit.setback || 0) > (than.unit.setback || 0) + EPS;
+      const spans = cuts.slice(1).map((to, k) => sunk(cuts[k], to)), points = cuts.map((s) => sunk(s, s)).filter((p, k) => [spans[k - 1], spans[k]].some((s) => s && deeper(p, s)));
+      return [...points, ...spans].filter((s) => s.unit !== base);
+    });
+  }
+
   // higher is why a unit is refused for the room's height, "" when it is not: one too high already (where it stands now,
   // from) may still be moved, as it is no worse off.
   higher(unit, from) {
@@ -216,9 +305,10 @@ export class Layout {
     return over ? "It is higher than the room" : "";
   }
 
-  // bodies are a unit's volumes where it stands: of a corner unit of two walls in its corner, the parts it fills of the
-  // floor along both (cornerParts).
-  bodies(line, at, unit) {
+  // bodies are a unit's volumes where it stands (sunk there; bodiesOf, as it is given): of a corner unit of two walls in
+  // its corner, the parts it fills of the floor along both (cornerParts).
+  bodies(line, at, unit) { return this.bodiesOf(line, at, this.sunk(line, at, unit)); }
+  bodiesOf(line, at, unit) {
     const bend = unit.kind.two_walls && this.bendOf(line, at, unit.width);
     return unit.volumes.flatMap((v) => (bend ? this.cornerParts(line, bend, unit.width, unit.kind.corner, v.back, v.front) : [footprint(line, at, unit.width, v.back, v.front)])
       .map((outline) => ({ outline, z0: v.z0, z1: v.z1 })));
@@ -247,18 +337,23 @@ export class Layout {
 
   // floors are the floor a unit as standing has it takes, as convex outlines (floorOf; plan.Placed.Parts): of a corner
   // unit of two walls in its corner its arms, or the arms with the slant between them; floorOut is how much of them is
-  // out of the room.
+  // out of the room: of one in a recess (sunk), what is before its wall, the rest being in the recess, none when it is
+  // all in it (plan.within).
   floors(o) {
     const bend = o.unit.kind.two_walls && this.bendOf(o.line, o.s0, o.width);
     return bend ? this.cornerParts(o.line, bend, o.width, o.unit.kind.corner, o.unit.back, o.unit.front) : [floorOf(o)];
   }
-  floorOut(o) { return this.floors(o).reduce((out, floor) => out + this.outOf(floor, this.tolerance.unit), 0); }
+  floorOut(o) {
+    const back = o.unit.setback ? Math.max(o.unit.back, 0) : o.unit.back;
+    if (o.unit.front - back < 1e-9) return 0;
+    return this.floors({ ...o, unit: { ...o.unit, back } }).reduce((out, floor) => out + this.outOf(floor, this.tolerance.unit), 0);
+  }
 
   // standing are units ({run, index, line, at, unit}) where they stand or hang in the room together: each with
-  // its name (id), its stretch of the line and its bodies, a chimney hood at the height the hobs under it ask for
-  // (plan.hangHood).
+  // its name (id), its stretch of the line and its bodies, sunk where it stands in a recess, and a chimney hood at the
+  // height the hobs under it, as they stand, ask for (plan.hangHood).
   standing(units) {
-    const all = units.map(({ at, ...o }) => ({ ...o, id: unitId(o), s0: at, s1: at + o.unit.width, width: o.unit.width }));
+    const all = units.map(({ at, ...o }) => ({ ...o, unit: this.sunk(o.line, at, o.unit), id: unitId(o), s0: at, s1: at + o.unit.width, width: o.unit.width }));
     const { above_gas, above_electric, height } = this.catalog.kitchen.hood;
     return all.map((o) => {
       let { unit } = o;
@@ -444,10 +539,11 @@ export class Layout {
   }
 
   // occupants are the units along a line that a unit has to keep clear of: those that would run into it side by side,
-  // without the one excluded and those passed over (by their names); of units, as they may come to hang, or as they are.
-  // A corner unit of two walls is in its corner, where nothing moves it: an obstacle.
+  // both as they stand on the line (one sunk in a recess may come out of it, another go into it: sideBySide), without the
+  // one excluded and those passed over (by their names); of units, as they may come to hang, or as they are. A corner
+  // unit of two walls is in its corner, where nothing moves it: an obstacle.
   occupants(line, unit, exclude, over = NONE, units = this.units) {
-    return units.filter((o) => this.along(line, o) && !o.unit.kind.two_walls && !same(o, exclude) && !over.has(o.id) && meet(o.unit.volumes, unit.volumes));
+    return units.filter((o) => this.along(line, o) && !o.unit.kind.two_walls && !same(o, exclude) && !over.has(o.id) && sideBySide(o.unit, unit));
   }
 
   // obstacles are the stretches of a line a unit may not take: what the openings keep clear (of a unit at a wall, with
@@ -468,13 +564,19 @@ export class Layout {
   }
 
   // lets says whether what an opening keeps clear lets a unit of a line stand in it, and the clearance the unit keeps
-  // round it if not (plan.Analysis.lets): a window lets a base unit standing at its wall (an arm of a corner unit of two
-  // walls by the other arm too: arms) stand before its glass and its sill, its worktop warned of instead, and asks no
-  // clearance round them but their own; the rest rules.door_clearance.
+  // round it if not (aside; plan.Analysis.lets): a window lets a base unit standing at its wall (an arm of a corner unit
+  // of two walls by the other arm too: arms) stand before its glass and its sill, its worktop warned of instead; a
+  // recess's mouth lets what stands on the floor stand before it or in it, not what hangs.
   lets(keep, line, unit) {
-    if (keep.clear !== "light") return { lets: false, clearance: this.catalog.kitchen.rules.door_clearance };
-    return { lets: unit.kind.row === "base" && (keep.wall === line.wall || keep.wall === unit.round), clearance: 0 };
+    const clearance = this.aside(keep.clear);
+    if (keep.clear === "recess") return { lets: !!unit.floor, clearance };
+    if (keep.clear !== "light") return { lets: false, clearance };
+    return { lets: unit.kind.row === "base" && (keep.wall === line.wall || keep.wall === unit.round), clearance };
   }
+
+  // aside is the clearance a unit keeps round what an opening keeps clear (clear; plan.aside): none round a window's
+  // glass and sill or a recess's mouth, which ask none but their own; rules.door_clearance round the rest.
+  aside(clear) { return clear === "light" || clear === "recess" ? 0 : this.catalog.kitchen.rules.door_clearance; }
 
   // arms are a unit as standing has it at each wall it stands at (plan.Placed.Arms): itself; a corner unit of two walls in
   // its corner also as a unit of the wall round it, from the corner as far as it is wide, each with the other's wall
@@ -531,15 +633,54 @@ export class Layout {
 
   // keepoutsOf are what an opening keeps clear where it is (plan.keepouts): a door's or an arch's the floor one walks
   // through it on, from the floor to the ceiling, as deep as a leaf opening into the room sweeps, else as a walkway or as
-  // it is wide; a window's its glass and its sill, proud of the wall, from the sill up (span); a radiator's its own room.
-  keepoutsOf(opening) {
-    const { kind, wall, offset, width } = opening, { clear } = this.catalog.openings[kind], { rules } = this.catalog.kitchen;
-    const line = this.walls[wall], span = this.span(opening);
-    const keep = ([t0, t1], { z0, z1 }) => this.keepout({ zone: { Origin: at(line, offset, t0), Dir: line.dir, Length: width, Depth: t1 - t0 }, wall, from: z0, to: z1, clear });
+  // it is wide; a window's the wall along its glass and, at its back in a recess (back: recessed, unless given), the
+  // glass and its sill, proud of it, from the sill up (span); a radiator's its own room; a recess's its mouth.
+  keepoutsOf(opening, back = this.recessed(opening)) {
+    const { kind, wall, width } = opening, { clear } = this.catalog.openings[kind], { rules } = this.catalog.kitchen;
+    const span = this.span(opening), keep = (depth, { z0, z1 }) => this.keepout({ zone: this.zoneOf(opening, depth), wall, from: z0, to: z1, clear });
     if (clear === "passage") return [keep([0, swingsIn(opening) ? width : Math.min(width, rules.walkway)], { z0: 0, z1: this.spec.room.height })];
-    if (clear === "light") return [keep([0, 0], span), keep([0, this.proud], span)];
-    return clear === "body" ? [keep(this.depthOf(opening), span)] : [];
+    if (clear === "light") return [keep([0, 0], span), keep([-back, this.proud - back], span)];
+    if (clear === "recess") return [keep([0, 0], span)];
+    return clear === "body" ? [keep(this.depthOf(opening, back), span)] : [];
   }
+
+  // zoneOf is the floor of an opening's stretch of its wall between two distances from its line (t0, t1; depthOf).
+  zoneOf({ wall, offset, width }, [t0, t1]) { const line = this.walls[wall]; return { Origin: at(line, offset, t0), Dir: line.dir, Length: width, Depth: t1 - t0 }; }
+
+  // nicheFor is the place in the plan's openings of the recess (a niche) an opening stands in, at its back (plan.NicheOf):
+  // the first of its wall but itself (its place, index) that holds it; -1 for none, and for a recess, a door or an arch,
+  // which stand in none (inside). recessed is how far behind its wall that puts it (plan.Recessed), nicheDepth how deep a
+  // recess goes (plan.NicheDepth): its own depth, else its kind's.
+  nicheFor(opening, index = this.spec.room.openings.indexOf(opening)) {
+    if (!this.inside(opening)) return -1;
+    return this.spec.room.openings.findIndex((n, i) => i !== index && this.holds(n, opening));
+  }
+  recessed(opening) { const n = this.nicheFor(opening); return n < 0 ? 0 : this.nicheDepth(this.spec.room.openings[n]); }
+  nicheDepth({ kind, depth }) { return depth || this.catalog.openings[kind].depth; }
+
+  // holds says whether a recess (n) holds an opening whole: its stretch of their wall and its heights. inside says whether
+  // an opening is of a kind that may stand in one.
+  holds(n, opening) {
+    const { z0, z1 } = this.span(opening), { offset, width } = opening;
+    return this.catalog.openings[n.kind].clear === "recess" && n.wall === opening.wall && n.offset <= offset + EPS && offset + width <= n.offset + n.width + EPS &&
+      n.sill <= z0 + EPS && z1 <= n.sill + n.height + EPS;
+  }
+  inside({ kind }) { const { clear } = this.catalog.openings[kind]; return clear !== "recess" && clear !== "passage"; }
+
+  // hosts are the places of the recesses of a line's wall an opening (its place, index) could stand in: each that would
+  // hold it from its start. guests, of a recess, are the places of the openings of the wall it would hold from theirs, but
+  // those that go with it (moving).
+  hosts(line, opening, index = -1) {
+    if (!this.inside(opening)) return [];
+    return this.spec.room.openings.flatMap((n, i) => (i !== index && this.holds(n, { ...opening, wall: line.wall, offset: n.offset }) ? [i] : []));
+  }
+  guests(line, recess, moving) {
+    if (this.catalog.openings[recess.kind].clear !== "recess") return [];
+    return this.spec.room.openings.flatMap((o, i) => (!moving.has(i) && o.wall === line.wall && this.inside(o) && this.holds({ ...recess, wall: line.wall, offset: o.offset }, o) ? [i] : []));
+  }
+
+  // inNiche are the places in the plan's openings of what stands at the back of a recess (its place).
+  inNiche(index) { return this.spec.room.openings.flatMap((o, i) => (this.nicheFor(o, i) === index ? [i] : [])); }
 
   // sweptOf is the floor a door's leaf sweeps opening into the room (plan.Opening.Sweep): its hinges, then the arc between
   // where it is shut and where it stands open, counter-clockwise (from shut for hinges at its start, from open for hinges
@@ -597,24 +738,43 @@ export class Layout {
     return line.wall < 0 ? [] : this.spec.room.openings.filter((o) => o.wall === line.wall).map((o) => ({ lo: o.offset, hi: o.offset + o.width }));
   }
 
-  // clear says whether units stand or hang (placed: {line, at, unit, run, index}) in the room, off what its
-  // openings keep clear, the furniture, every other unit and each other, but for what each had (strict: for all). So
-  // must a hood that hangs at another height then, its hob moved from under it or to it.
-  clear(placed, strict = false) {
+  // unclear is why units cannot stand or hang (placed: {line, at, unit, run, index}) where they are given, "" when they
+  // can (clear): out of the room, in what its openings keep clear, the furniture, every other unit or each other, but for
+  // what each had (strict: for all), NO_ROOM; so must a hood that hangs at another height then, its hob moved from under
+  // it or to it. Nor may they leave a bar counter that something holds up on nothing (leaves), LEFT_ON_NOTHING.
+  unclear(placed, strict = false) {
     const rest = toStand(this.units.filter((o) => !placed.some((p) => same(o, p))));
     const all = this.standing([...placed, ...rest]), hung = (o) => !o.unit.kind.chimney || near(o.unit.z0, this.placedAt(o).unit.z0);
     const still = all.slice(placed.length).filter(hung), moved = all.filter((o) => !still.includes(o));
-    return moved.every((o, i) => {
-      const { into, out } = this.had(strict ? "" : o.id);
-      return this.floorOut(o) <= out + EPS && this.meets(o, [...still, ...moved.slice(0, i)]).every((id) => into.has(id));
+    const fits = moved.every((o, i) => this.fitsAs(o, [...still, ...moved.slice(0, i)], strict));
+    return !fits ? NO_ROOM : this.leaves(moved, all) ? LEFT_ON_NOTHING : "";
+  }
+  clear(placed, strict) { return !this.unclear(placed, strict); }
+
+  // fitsAs says whether a unit as standing has it is no further out of the room and runs into nothing of what the
+  // openings keep clear (keepouts), the furniture (pieces) and the units given that it did not run into where it stands
+  // in the plan (had; strict: anything).
+  fitsAs(o, units, strict = false, pieces = this.pieces, keepouts = this.keepouts) {
+    const { into, out } = this.had(strict ? "" : o.id);
+    return this.floorOut(o) <= out + EPS && this.meets(o, units, pieces, keepouts).every((id) => into.has(id));
+  }
+
+  // leaves says whether units moved (as standing has them, among all of them) leave a bar counter that something holds
+  // up now on nothing (held): one under whose top, from the floor to it, a moved one stands, there or where it was.
+  leaves(moved, all) {
+    return this.pieces.some((piece) => {
+      if (!piece.parts) return false;
+      const under = piece.parts.map((outline) => ({ outline, z0: 0, z1: piece.under + this.restOn + EPS }));
+      const near = moved.some((o) => collide(o.bodies, under) || collide(this.placedAt(o)?.bodies || [], under));
+      return near && this.held(piece, this.pieces) && !this.held(piece, this.pieces, all);
     });
   }
 
-  // meets are the names of what a unit as standing has it runs into: what the openings keep clear, the furniture,
-  // and of the units given.
-  meets(o, units) {
+  // meets are the names of what a unit as standing has it runs into: what the openings keep clear (keepouts: all), the
+  // furniture (pieces: all), and of the units given.
+  meets(o, units, pieces = this.pieces, keepouts = this.keepouts) {
     const { line, bodies } = o, kept = (keep) => (line.wall < 0 ? collide(bodies, [keep.body]) : this.arms(o).some((arm) => this.inWay(keep, arm.line, arm.unit, arm.s0, arm.s1)));
-    return [...this.keepouts.filter(kept), ...[...this.pieces, ...units].filter((o) => collide(bodies, o.bodies))].map((o) => o.id);
+    return [...keepouts.filter(kept), ...[...pieces, ...units].filter((o) => collide(bodies, o.bodies))].map((o) => o.id);
   }
 
   // outOf is how much of a convex outline, or with oval of the ellipse in a rectangle given by its corners, is out of the
@@ -727,31 +887,42 @@ export class Layout {
   }
 
   // span is how high an opening is in its wall: from the floor to the ceiling for one of a kind that has no height. depthOf
-  // is how far off its wall it is, from and to (plan.Radiator, plan.Riser): one through the wall in the wall's thickness,
-  // one standing before it (a radiator, a riser) from its standoff, as deep as it is (a riser as deep as it is wide).
+  // is how far off its wall it is, from and to (plan.Stands, plan.Radiator, plan.Riser): a recess from its back; one
+  // through the wall in the wall's thickness, one standing before it (a radiator, a riser) from its standoff, as deep as
+  // it is (a riser as deep as it is wide), each further back by the recess it stands in (back: recessed, unless given).
   span({ kind, sill, height }) { return this.catalog.openings[kind].height ? { z0: sill, z1: sill + height } : { z0: 0, z1: this.spec.room.height }; }
-  depthOf({ kind, width }) {
-    const { through, depth, standoff } = this.catalog.openings[kind];
-    return through ? [-this.catalog.wall_thickness, 0] : [standoff, standoff + (depth || width)];
+  depthOf(opening, back = this.recessed(opening)) {
+    const { through, depth, standoff, clear } = this.catalog.openings[opening.kind];
+    if (clear === "recess") return [-this.nicheDepth(opening), 0];
+    return through ? [-this.catalog.wall_thickness - back, -back] : [standoff - back, standoff + (depth || opening.width) - back];
   }
 
   // openingSpot is where a new opening goes, on the walls given (all): the middle of the longest stretch of a wall, between
   // its ends, free of the other openings it cannot share the wall with or that are in its way or it in theirs (blocking:
   // a radiator and a door, on any wall), and with nothing in what it keeps clear (keptOff: the units, the furniture);
-  // where no wall has one, with no unit in it (furniture moves easily); else free of the openings alone. A door opening
-  // into the room goes where its leaf has room to open (swingOf), unless no such stretch has a start for that: what is
-  // given up last at each of those steps, never for a unit or furniture in its way. null when no stretch is long enough.
-  // index is its own place in the plan when it is there already.
-  openingSpot(opening, walls = this.walls.map((line) => line.wall), index = -1) {
-    const { openings } = this.spec.room, through = (o) => this.catalog.openings[o.kind].through, own = this.span(opening), { width } = opening;
-    for (const occupants of [[...this.units, ...this.pieces], this.units, []]) {
-      const free = walls.map((wall) => this.walls[wall]).flatMap((line) => {
-        const keeps = this.keepoutsOf({ ...opening, wall: line.wall, offset: 0 }), others = this.keepouts.filter((other) => other.opening !== index);
-        const taken = [...openings.filter((o, i) => i !== index && o.wall === line.wall && (through(o) && through(opening) || high(this.span(o), own))).map((o) => ({ lo: o.offset, hi: o.offset + o.width })),
-          ...keeps.flatMap((keep) => others.filter((other) => blocking(keep, other)).flatMap((other) => this.keptOff(line, keep, { bodies: [other.body] }))),
-          ...occupants.flatMap((o) => keeps.flatMap((keep) => this.keptOff(line, keep, o)))].filter(Boolean);
-        return this.freeStretches(this.ends(line), taken).filter((s) => roomFor(s, width)).map((s) => ({ ...s, line }));
-      });
+  // where no wall has one, with no unit in it (furniture moves easily); else free of the openings alone. At each of those
+  // steps it goes at the wall, else at the back of a recess that holds it whole (hosts), within it. A recess may go round
+  // an opening it would hold (guests), never across part of one; one that is moved goes where what stands at its back
+  // (carried, their places) has room as far along it as now, clear of those it would go round as well. A door opening into the room goes where its leaf has room to
+  // open (swingOf), unless no such stretch has a start for that: what is given up last at each of those steps, never for
+  // a unit or furniture in its way. null when no stretch is long enough. index is its own place in the plan when it is
+  // there already.
+  openingSpot(opening, walls = this.walls.map((line) => line.wall), index = -1, carried = []) {
+    const { width } = opening, { openings } = this.spec.room, moving = new Set([index, ...carried]);
+    // stretches are those of a line it may take, each from a start it may have to as far as it reaches from the last.
+    const stretches = (line, occupants, host) => {
+      const guests = this.guests(line, opening, moving), skip = new Set([...moving, ...guests]);
+      let at = startsIn(this.roomOn(line, opening, index, occupants, host, skip), width);
+      if (host >= 0) at = both(at, [{ lo: openings[host].offset, hi: openings[host].offset + openings[host].width - width }]);
+      at = without(at, guests.flatMap((g) => { const { offset, width: wide } = openings[g]; return [{ lo: offset - width, hi: offset + wide - width }, { lo: offset, hi: offset + wide }]; }));
+      for (const c of carried) {
+        const o = openings[c], by = o.offset - opening.offset;
+        at = both(at, startsIn(this.roomOn(line, { ...o, wall: line.wall }, c, occupants, index, moving), o.width).map(({ lo, hi }) => ({ lo: lo - by, hi: hi - by })));
+      }
+      return at.map(({ lo, hi }) => ({ lo, hi: hi + width, line }));
+    };
+    for (const occupants of [[...this.units, ...this.pieces], this.units, []]) for (const hosted of [false, true]) {
+      const free = walls.map((wall) => this.walls[wall]).flatMap((line) => (hosted ? this.hosts(line, opening, index) : [-1]).flatMap((host) => stretches(line, occupants, host)));
       for (const leaf of swingsIn(opening) ? [true, false] : [false]) {
         let best = null;
         for (const { lo, hi, line } of free) {
@@ -764,6 +935,39 @@ export class Layout {
       }
     }
     return null;
+  }
+
+  // roomOn are the stretches of a line's wall an opening may take (its place in the plan, index, when it is there): free
+  // of the other openings it cannot share the wall with or that are in its way or it in theirs (blocking), and with none
+  // of the occupants in what it keeps clear (keptOff). A recess at its heights is one of those it cannot share the wall
+  // with, but for the one it stands in (host, the place of that recess; -1 for none): what it keeps clear is of one at
+  // its back there, else of one at the wall. A unit standing sunk in that recess that would stand less deep with it at
+  // its back (shallower) is in its way only where it would not stand clear so of the occupants and of what the openings
+  // would keep clear then, its own there, not where it was; each as it would stand without it there (unmoored). A recess goes into no other
+  // behind an inside corner at their heights, past touching (plan.Analysis.checkOpenings). Those given (skip, their
+  // places) are not in its way. fitsAt says whether one
+  // may be where it is, of the units and the furniture as well: at the wall, or at the back of a recess that holds it
+  // whole (nicheFor), never half in one.
+  roomOn(line, opening, index, occupants, host = -1, skip = NONE) {
+    const { openings } = this.spec.room, through = (o) => this.catalog.openings[o.kind].through, own = this.span(opening), recess = (o) => this.catalog.openings[o.kind].clear === "recess";
+    let behind = null; // what a recess takes behind its wall, up to touching (plan.Touching)
+    if (recess(opening)) { const [back, front] = this.depthOf(opening); behind = { volumes: [{ ...own, back: back + this.touching, front: front - this.touching }] }; }
+    // Moved out of the recess it stands in on its own (not with that recess), it leaves the units there as they would stand without it.
+    const was = openings[index], gone = was && this.backOf(was) && !skip.has(this.nicheFor(was, index)) ? new Set([index]) : NONE, standing = occupants.map((o) => this.unmoored(o, gone));
+    const back = host < 0 ? 0 : this.nicheDepth(openings[host]), shallower = this.shallower(line, opening, host, standing, skip, gone);
+    const keeps = this.keepoutsOf({ ...opening, wall: line.wall, offset: 0 }, back), others = this.keepouts.filter((other) => other.opening !== index);
+    const units = standing.filter((o) => !this.pieces.includes(o)), pieces = standing.filter((o) => this.pieces.includes(o));
+    const corner = (o) => { const at = this.reach(line, behind, { outline: inset(rectCorners(this.zoneOf(o, this.depthOf(o))), this.touching), ...this.span(o) }); return at && at.hi - at.lo > 2 * this.touching ? { lo: at.lo + this.touching, hi: at.hi - this.touching } : null; };
+    const taken = [...openings.filter((o, i) => i !== index && i !== host && !skip.has(i) && o !== opening && o.wall === line.wall && (through(o) && through(opening) || high(this.span(o), own))).map((o) => ({ lo: o.offset, hi: o.offset + o.width })),
+      ...keeps.flatMap((keep) => others.filter((other) => blocking(keep, other)).flatMap((other) => this.keptOff(line, keep, { bodies: [other.body] }))),
+      ...standing.filter((o) => !shallower.some((c) => c.o === o)).flatMap((o) => keeps.flatMap((keep) => this.keptOff(line, keep, o))),
+      ...shallower.filter(({ o, there }) => !this.fitsAs(there, units.filter((u) => u !== o), false, pieces, [...others, ...this.keepoutsOf({ ...opening, wall: line.wall, offset: o.s0 }, back)])),
+      ...(behind ? openings.filter((o, i) => i !== index && !skip.has(i) && o.wall !== line.wall && recess(o)).map(corner) : [])].filter(Boolean);
+    return this.freeStretches(this.ends(line), taken);
+  }
+  fitsAt(opening, index = -1) {
+    const { offset, width } = opening, host = this.nicheFor(opening, index);
+    return this.roomOn(this.walls[opening.wall], opening, index, [...this.units, ...this.pieces], host).some(({ lo, hi }) => lo <= offset + EPS && offset + width <= hi + EPS);
   }
 
   // swingOf is where in a free stretch of a wall a door whose leaf opens into the room goes, wanted at a start: there when
@@ -814,14 +1018,19 @@ export class Layout {
   // one of those comes to stand. The last let what hangs go past a unit that stays where it is. Unless strict, what
   // each already runs into where it is (had) is not in its way, nor the end of the wall it reaches past. Each way says
   // where everything goes and whether there is room (ok). A hob that goes takes the hood's height with it: after the ways
-  // with the hoods as they hang come those with them as they would hang in one of the ways before. Of the units given
-  // (rest), standing as standing has them: all but the one placed.
+  // with the hoods as they hang come those with them as they would hang in one of the ways before. Before each way where
+  // a hob goes along its line comes the same with the hood over it going with it (trailing), with all those that may go,
+  // then with fewer of them, so that one that cannot go leaves the others to: whoever places the unit, dragged, a corner
+  // unit put in its corner or one turned at its wall, takes the first that is clear. Of the units given (rest), standing
+  // as standing has them: all but the one placed.
   *ways(line, unit, x, from, strict, rest = this.units.filter((o) => !same(o, from))) {
     const heights = (units) => JSON.stringify(units.map((o) => o.unit.z0));
     const plans = [{ unit, units: rest }], known = new Set([heights([{ unit }, ...rest])]);
     const hoods = [{ unit }, ...rest].some((o) => o.unit.kind.chimney);
     for (const plan of plans) {
       for (const way of this.waysPast(plan.units, line, plan.unit, x, from, strict)) {
+        const goes = this.trailing(line, way, from, unit);
+        for (let n = goes.length; n > 0; n--) for (const some of choose(goes, n)) yield { ...way, moves: [...way.moves, ...some] };
         yield way;
         if (!hoods) continue;
         const [own, ...units] = this.standing([{ ...from, line, unit, at: way.at }, ...toStand(rest, way.moves)]);
@@ -839,22 +1048,29 @@ export class Layout {
     const over = (id) => this.had(strict ? "" : id).into, beside = this.occupants(line, unit, from, over(unitId(from)), units), met = [...beside];
     for (const o of met) met.push(...this.occupants(line, o.unit, from, over(o.id), units).filter((p) => !met.includes(p))); // who those beside it may push in their turn
     // room is the stretch round c that what is not along the line leaves a unit (own, where it is in the plan), with the
-    // ends (its bounds, unless strict) and what is in its way it was found between (bounds, blocked).
+    // ends (its bounds, unless strict) and what is in its way it was found between (bounds, blocked), the unit as it comes
+    // (base); and of each recess along the line it stands sunk in (sinks), the room it has there as it stands there
+    // (sunk), for the starts it has in it. roomAt is the room a unit so found has at a start.
     const room = (u, c, own) => {
-      const bounds = this.bounds(line, strict ? null : own), blocked = this.obstacles(line, u, from, over(unitId(own)), units);
-      return { ...this.stretch(bounds, blocked, c, u.width), bounds, blocked };
+      const base = u.base || u, bounds = this.bounds(line, strict ? null : own), past = over(unitId(own)), blocked = this.obstacles(line, base, from, past, units);
+      const sunk = this.sinks(line, base).map(({ lo, hi, unit: there }) => {
+        const ends = { lo: Math.max(bounds.lo, lo), hi: Math.min(bounds.hi, hi + base.width) };
+        return { starts: { lo, hi }, ...this.stretch(ends, this.obstacles(line, there, from, past, units), c, base.width) };
+      });
+      return { ...this.stretch(bounds, blocked, c, base.width), bounds, blocked, sunk };
     };
+    const roomAt = (o, start) => o.sunk?.find(({ starts }) => beyond(start, starts.lo, starts.hi) < EPS) || o;
     // One judged by its own bodies where it goes (loose: a turned unit's floor) has no room of its own to keep to.
     const asked = { unit, width, over: over(unitId(from)), ...(unit.loose ? { lo: -Infinity, hi: Infinity } : room(unit, x + width / 2, from)) };
     const others = met.map((o) => ({ ...o, beside: beside.includes(o), over: over(o.id), ...room(o.unit, centre(o), o) })).sort((a, b) => a.s0 - b.s0);
-    const bars = (o, p) => !o.over.has(p.id) && meet(p.unit.volumes, o.unit.volumes);
+    const bars = (o, p) => !o.over.has(p.id) && sideBySide(p.unit, o.unit);
     // pass is where everything goes with the unit at start and left of those that may go either way on its left: what
     // moves, and how far something is out of its room (short of its start, beyond its end). What hangs has the units that
     // stay standing beside it for the ends of its room, or goes past them (hop).
     const pass = (start, hop, left, either) => {
       const moves = [], stay = () => toStand(others.filter((p) => p.unit.floor && !moves.some((m) => same(m, p))));
       const within = (o, c) => (o.unit.floor || !o.blocked ? o : this.stretch(o.bounds, [...o.blocked, ...stay().filter((p) => bars(o, p)).map((p) => ({ lo: p.s0, hi: p.s1 }))], c, o.width));
-      const own = within(asked, x + width / 2);
+      const own = roomAt(within(asked, x + width / 2), start);
       let short = own.lo - start, beyond = start + width - own.hi;
       for (const floor of unit.floor ? [true, false] : [false]) {
         const barriers = hop && !floor ? stay() : [];
@@ -867,7 +1083,7 @@ export class Layout {
             let at = o.beside ? side * Math.max(side * o.s0, side * past({ at: start, width })) : o.s0;
             for (let p; (p = [...moves, ...barriers].find((q) => bars(o, q) && shares(q.at, q.at + q.width, at, at + o.width))); ) at = past(p);
             if (near(at, o.s0)) continue;
-            const has = hop ? o : within(o, centre(o));
+            const has = roomAt(hop ? o : within(o, centre(o)), at);
             moves.push({ ...o, at });
             if (side < 0) short = Math.max(short, has.lo - at);
             else beyond = Math.max(beyond, at + o.width - has.hi);
@@ -929,6 +1145,7 @@ export class Layout {
     const why = this.higher(unit, from) || (ends.length ? "" : IN_CORNER);
     if (why) return placed(x, [], why);
     const { run, index } = from || {}, rest = this.units.filter((o) => !same(o, from));
+    let left = ""; // a way with room that would leave a bar counter on nothing (placeBy)
     for (const strict of this.tangled ? [true, false] : [true]) {
       for (const at of ends) {
         const { round, hi } = this.bendOf(line, at, width), across = hi ? 0 : round.length - width;
@@ -937,12 +1154,15 @@ export class Layout {
           const moved = this.standing(toStand(rest, turn.moves));
           for (const way of this.ways(line, { ...unit, round: round.wall }, at, from, strict, moved)) {
             const moves = [...turn.moves, ...way.moves];
-            if (way.ok && near(way.at, at) && this.clear([{ run, index, line, at, unit }, ...moves], strict)) return placed(at, moves, "");
+            if (!way.ok || !near(way.at, at)) continue;
+            const not = this.unclear([{ run, index, line, at, unit }, ...moves], strict);
+            if (!not) return placed(at, moves, "");
+            left ||= not === LEFT_ON_NOTHING ? not : "";
           }
         }
       }
     }
-    return placed(ends[0], [], NO_ROOM);
+    return placed(ends[0], [], left || NO_ROOM);
   }
 
   // placeBy is place's search for a unit as it stands on the line (candidate, unitOn), clear of everything (strict) or not.
@@ -951,19 +1171,37 @@ export class Layout {
     const rest = toStand(this.units), hung = (at) => this.hanging(own, at, rest);
     let unit = hung(x);
     // The first way with room for all is the one to take, unless it has the unit far from where it was asked to (for an
-    // exact place, anywhere else) and another has it nearer.
+    // exact place, anywhere else) and another has it nearer. Where each way puts it, it stands as it does there (unclear).
     const off = (way) => Math.abs(way.at - x), far = exact ? EPS : unit.width / 2;
-    let first = null, best = null;
-    for (const way of this.ways(line, unit, x, from, strict)) {
-      first ||= way;
-      if (!way.ok || best && off(way) > off(best) - EPS || !this.clear([{ ...own, at: way.at }, ...way.moves], strict)) continue;
-      best = way;
+    let first = null, best = null, left = ""; // left: a way with room that would leave a bar counter on nothing
+    for (const found of this.ways(line, unit, x, from, strict)) {
+      first ||= found;
+      if (!found.ok || best && off(found) > off(best) - EPS) continue;
+      const not = this.unclear([{ ...own, at: found.at }, ...found.moves], strict);
+      if (not) { left ||= not === LEFT_ON_NOTHING ? not : ""; continue; }
+      best = found;
       if (off(best) < far) break;
     }
     const { at, moves } = best || first, ok = !!best;
     unit = hung(at); // a hood over another hob, or over none, than where it was asked to
-    const why = this.higher(unit, from) || (ok ? "" : NO_ROOM);
+    const why = this.higher(unit, from) || (ok ? "" : left || NO_ROOM);
     return { line, module: candidate.module, unit, asked: x, at, width: unit.width, ok: !why, why, moves, labels: this.labels(line, unit, at, moves, from) };
+  }
+
+  // trailing are the moves of each hood (a chimney one or a hood cabinet) that may go with a way: one that hangs over a
+  // hob of its own line going along it (the unit placed, a hob itself, on the line it stood on, from where it was, or one
+  // stepping aside) going with it as far, where it hangs over no hob of its line that stays or goes otherwise (covers, as
+  // the units stand now) and goes no further than a move of its own could take it (startLimits).
+  trailing(line, way, from, unit) {
+    const was = from && this.placedAt(from), own = unit.kind.holds === "hob" && was && this.along(line, was);
+    const hobs = [...way.moves, ...(own ? [{ ...was, at: way.at }] : [])];
+    const by = new Map(this.units.filter((o) => o.unit.kind.holds === "hob").map((hob) => [hob, hobs.find((h) => same(h, hob))?.at - hob.s0 || 0]));
+    return this.units.flatMap((hood) => {
+      if (hood.unit.kind.holds !== "hood" || same(hood, from) || way.moves.some((m) => same(m, hood))) return [];
+      const under = [...by].filter(([hob]) => this.along(hood.line, hob) && this.covers(hood, hob)).map(([, d]) => d), at = hood.s0 + under[0];
+      const [lo, hi] = this.startLimits(hood.line, hood.width, hood);
+      return under.length && under.every((d) => near(d, under[0])) && !near(under[0], 0) && at > lo - EPS && at < hi + EPS ? [{ ...hood, at }] : [];
+    });
   }
 
   // hanging is a unit ({run, index, line, unit}) as it hangs at a start on its line among the others (rest, as standing
@@ -972,9 +1210,10 @@ export class Layout {
     return own.unit.kind.chimney ? this.standing([{ ...own, at }, ...rest])[0].unit : own.unit;
   }
 
-  // labels are the free stretches either side of a placed unit: to its neighbours, the obstacles, the other walls
-  // (wallsIn) or the wall's ends.
+  // labels are the free stretches either side of a placed unit, as it stands there (sunk): to its neighbours, the
+  // obstacles, the other walls (wallsIn) or the wall's ends.
   labels(line, unit, at, moves, exclude) {
+    unit = this.sunk(line, at, unit);
     const end = at + unit.width;
     let { lo: left, hi: right } = this.ends(line);
     const consider = (lo, hi) => {
@@ -1032,7 +1271,7 @@ export class Layout {
   put(line, at, module, from, moves = [], strict = false) {
     const unit = this.unitOn(module, line), { run, index } = from || {};
     const why = this.higher(unit, from) || (unit.kind.two_walls && !this.bendOf(line, at, unit.width) ? IN_CORNER : "") ||
-      (this.clear([{ line, at, unit, run, index }, ...moves], strict) ? "" : NO_ROOM);
+      this.unclear([{ line, at, unit, run, index }, ...moves], strict);
     return { line, module: unit.module, unit, asked: at, at, width: unit.width, ok: !why, why, moves, labels: [] };
   }
 
@@ -1093,7 +1332,8 @@ export class Layout {
 
   // quarter is a unit turned a quarter round its middle, with the whole island it belongs to; one at a wall
   // leaves it, the units beside it stepping aside where it needs the room, its middle where it was along the wall and
-  // its side as far from the wall as its back was. A unit at a wall or standing on its own that turns its back to a wall
+  // its side as far from the wall as its back was on the line (out of a recess it stood sunk in, at the wall's line). A
+  // unit at a wall or standing on its own that turns its back to a wall
   // goes to it the other way round where there is room, else as it turned (turnedTo); one whose back comes close enough
   // to be a wall's stands at it (backed). One placed freely only turns, staying so. It returns the placement, or an
   // island's new place ({run, origin, angle}); null for what hangs on a wall and for a corner unit of two walls.
@@ -1101,10 +1341,10 @@ export class Layout {
     const from = { run, index }, own = this.placedAt(from), line = this.lineOf(run);
     if (stays(own.unit.kind)) return null;
     if (line.wall >= 0) {
-      const unit = this.unitOn(own.unit.module, this.offWall()), { module, z0, z1 } = unit, shape = { s0: 0, width: own.width, unit };
+      const unit = this.unitOn(own.unit.module, this.offWall()), { module, z0, z1 } = unit, shape = { s0: 0, width: own.width, unit }, { gap } = own.unit.base || own.unit;
       // Turned, its width runs away from the wall and its front looks back along it: backAt(s) is the line it stands
       // on with its back at s along the wall.
-      const angle = turned(angleOf(line.dir) + 90), backAt = (s) => this.freeLine(at(line, s, own.unit.gap), angle);
+      const angle = turned(angleOf(line.dir) + 90), backAt = (s) => this.freeLine(at(line, s, gap), angle);
       const asks = this.turnedTo(backAt(own.s0 + (own.width + unit.front) / 2), shape, from).map((to) => local(line, to.origin).s - unit.front);
       // The floor it will take, as a plain box where each line it tries puts it (the last, its body in the middle of
       // where it was, also to stand free): as at a wall it may come to, else with the overhang its worktop has standing
@@ -1117,7 +1357,7 @@ export class Layout {
       // first line it tries; where it was asked to (off: how far the box moved from there), else at a wall, else the
       // nearest: the box is only a guess at what is in its way, so the unit keeps its middle where its bodies let it.
       const tries = (this.tangled ? [true, false] : [true]).flatMap((strict) => asks.flatMap((asked, i) => [false, true].flatMap((loose) => [...new Set([0, unit.back])].flatMap((back) => {
-        const deep = unit.front - back, volume = { back: own.unit.gap, front: own.unit.gap + own.width, z0, z1 };
+        const deep = unit.front - back, volume = { back: gap, front: gap + own.width, z0, z1 };
         return [...this.ways(line, { ...volume, width: deep, floor: true, free: true, loose, kind: {}, volumes: [volume] }, asked, from, strict)].flatMap((way) => {
           const free = backAt(way.at + unit.front), off = Math.round(Math.abs(way.at - asked) / EPS), last = i === asks.length - 1;
           let stood = null;
@@ -1208,13 +1448,14 @@ export class Layout {
 
   // ---- Units placed freely --------------------------------------------------------------------------------------
 
-  // detach is a unit of the floor placed freely where it stands (plan.Run.Free): its body where it was, on a line of its
-  // own along its back, with no distance to a wall and no seating overhang behind its worktop. Null for what hangs on a
-  // wall and for a corner unit of two walls, which stands against both.
+  // detach is a unit of the floor placed freely where it stands (plan.Run.Free): its body where it was on its line (out of
+  // a recess it stood sunk in, at the wall's line), on a line of its own along its back, with no distance to a wall and no
+  // seating overhang behind its worktop. Null for what hangs on a wall and for a corner unit of two walls, which stands
+  // against both.
   detach(from) {
     const { line, s0, unit } = this.placedAt(from);
     if (stays(unit.kind)) return null;
-    return this.put(this.freeLine(at(line, s0, unit.gap), turned(angleOf(line.dir)), null, true), 0, unit.module, from);
+    return this.put(this.freeLine(at(line, s0, (unit.base || unit).gap), turned(angleOf(line.dir)), null, true), 0, unit.module, from);
   }
 
   // attach is a unit placed freely lined up again: at the wall its back is along, as far off it as its back is, when
@@ -1325,9 +1566,11 @@ export class Layout {
   }
 
   // freeFor are the free stretches of a line for a unit: between its ends, clear of what is in its way there, of the
-  // units it would run into and of the room's other walls (wallsIn).
+  // units it would run into and of the room's other walls (wallsIn); and in each recess of its wall it stands sunk in
+  // (sinks), those there for it as it stands there.
   freeFor(line, unit) {
-    return this.freeStretches(this.ends(line), [...this.obstacles(line, unit), ...this.occupants(line, unit).map((o) => ({ lo: o.s0, hi: o.s1 })), ...this.wallsIn(line, unit)]);
+    const free = (u, ends) => this.freeStretches(ends, [...this.obstacles(line, u), ...this.occupants(line, u).map((o) => ({ lo: o.s0, hi: o.s1 })), ...this.wallsIn(line, u)]);
+    return [free(unit, this.ends(line)), ...this.sinks(line, unit).map((r) => free(r.unit, { lo: r.lo, hi: r.hi + unit.width }))].flat();
   }
 
   // wallsIn are the stretches of a line that the room's other walls take for a unit: where they come into its depth (a
@@ -1343,14 +1586,15 @@ export class Layout {
 
   // piece is a piece of furniture on the floor (plan.piece): the corners of its rectangle, from its back; a
   // round or an oval table and a stool are the ellipse in it; a bar counter's, the box round it, with its top's edge
-  // (outline) and its top in convex parts (parts) from its underside (under) up, and the bodies of its legs (legs). item is the place of its table, bench
-  // or counter in the plan, or what the plan would say of it; of is then its place, where it has one: it, with the number
-  // of a chair or a stool (both "chair") or of a bench's seat (part), is the piece's name (id).
+  // (outline), its top in convex parts (parts) from its underside (under) up, its middle line (path), as deep as it is
+  // across that line (depth), and the bodies of its legs (legs). item is the place of its table, bench or counter in the
+  // plan, or what the plan would say of it; of is then its place, where it has one: it, with the number of a chair or a
+  // stool (both "chair") or of a bench's seat (part), is the piece's name (id).
   piece(name, item, corners, { of = item, ...rest } = {}) {
-    const own = this.spec.items[item] || item, { oval, height } = this.furniture(own), stool = own.kind === "bar";
+    const own = this.itemOf({ item }), { oval, height, depth } = this.furniture(own), stool = own.kind === "bar";
     const id = typeof of === "number" ? keyOf({ type: name, item: of, index: rest.part, chair: rest.chair }) : "";
     const seat = stool ? height - this.catalog.kitchen.bar.stool.below : this.catalog.kitchen.chair.back;
-    return { id, name, item, corners, oval: name === "table" && oval || name === "chair" && stool, height: name === "chair" ? seat : height, ...rest };
+    return { id, name, item, corners, oval: name === "table" && oval || name === "chair" && stool, height: name === "chair" ? seat : height, ...(name === "bar" ? { depth } : {}), ...rest };
   }
 
   // pieceBodies are what a piece of furniture takes of the room: all its height, a table its top and, in from
@@ -1363,15 +1607,20 @@ export class Layout {
     return [{ outline: floor(0), z0: height - top, z1: height }, { outline: floor(inner), z0: 0, z1: height - top }];
   }
 
-  // standsClear says whether pieces of furniture stand in the room, off the units, what the openings keep
-  // clear and the other furniture but what skip picks, each but for what it had.
-  standsClear(pieces, skip = () => false, also = []) {
+  // hindrance is why pieces of furniture cannot stand where they are given, "" when they can (standsClear): out of the
+  // room, in the units, what the openings keep clear or the other furniture but what skip picks (NO_ROOM), a bar counter
+  // with nothing to hold it (ON_NOTHING); each but for what it had.
+  hindrance(pieces, skip = () => false, also = []) {
     const others = [...this.pieces.filter((p) => !skip(p)), ...also];
-    return pieces.every((piece) => {
-      const { into, out } = this.had(piece.id);
-      return this.pieceOut(piece) <= out + EPS && this.clashes(piece, others).every((id) => into.has(id));
-    });
+    let why = "";
+    for (const piece of pieces) {
+      const { into, out } = this.had(piece.id), now = this.clashes(piece, others).filter((id) => !into.has(id));
+      if (this.pieceOut(piece) > out + EPS || now.some((id) => id !== unheld(piece))) return NO_ROOM;
+      if (now.length) why = ON_NOTHING;
+    }
+    return why;
   }
+  standsClear(pieces, skip, also) { return !this.hindrance(pieces, skip, also); }
 
   // pieceOut is how much of a piece of furniture's floor is out of the room (outOf): of a bar counter's, of all its top.
   pieceOut({ corners, oval, parts }) {
@@ -1379,11 +1628,53 @@ export class Layout {
   }
 
   // clashes are the names of what a piece of furniture runs into: the units, what the openings keep clear, a bar
-  // counter the fixtures and its own legs one another (plan.legsMeet), and of the pieces given.
+  // counter the fixtures, its own legs one another (plan.legsMeet) and nothing under it (held: unheld), and of the
+  // pieces given.
   clashes(piece, pieces) {
     const own = this.pieceBodies(piece), fixtures = piece.parts ? this.fixtures : [], legs = piece.legs && legsMeet(piece.legs.map((l) => l.outline)) ? [{ id: `${piece.id}:legs` }] : [];
-    return [...this.units.filter((o) => collide(own, o.bodies)), ...this.keepouts.filter((keep) => this.blocksPiece(piece, keep)), ...fixtures.filter((f) => collide(own, f.bodies)), ...legs, ...pieces.filter((other) => this.clash(piece, other))].map((o) => o.id);
+    const nothing = piece.parts && !this.held(piece, pieces) ? [{ id: unheld(piece) }] : [];
+    return [...this.units.filter((o) => collide(own, o.bodies)), ...this.keepouts.filter((keep) => this.blocksPiece(piece, keep)), ...fixtures.filter((f) => collide(own, f.bodies)), ...legs, ...nothing, ...pieces.filter((other) => this.clash(piece, other))].map((o) => o.id);
   }
+
+  // held says whether something holds a bar counter up (plan.checkBars): a leg of its own, a bracket at a wall (brackets),
+  // a unit its top rests on (restsOn), the unit's top no further than restOn from its underside; others are the pieces
+  // beside it, units the units as they stand (those of the plan, unless given).
+  held(piece, others, units = this.units) {
+    const rests = (body) => Math.abs(body.z1 - piece.under) <= this.restOn && restsOn(piece, body.outline);
+    return piece.legs.length > 0 || units.some((o) => o.bodies.some(rests)) || this.brackets(piece, others, units).length > 0;
+  }
+
+  // brackets are the floor and heights of the brackets that hold a bar counter at the walls its top runs along within
+  // reach (plan.AtWall, plan.bracketsOf): evenly along each stretch (kitchen.yaml, bar.bracket), each where there is wall to
+  // fix it to (walled) and in no unit (of those given, as held has them), nothing an opening keeps clear, no fixture and no
+  // piece of another item.
+  brackets(piece, others, units = this.units) {
+    const { reach, in: from, every, thick, depth, height } = this.catalog.kitchen.bar.bracket, z0 = piece.under - height, z1 = piece.under;
+    const theirs = others.filter((p) => this.itemOf(p) !== this.itemOf(piece)).flatMap((p) => this.pieceBodies(p));
+    const free = (body) => ![...units, ...this.fixtures, ...this.keepouts.map((keep) => ({ bodies: [keep.body] })), { bodies: theirs }].some((o) => collide([body], o.bodies));
+    return this.walls.flatMap((line) => merged(piece.parts.flatMap((part) => alongWall(line, part, reach))).flatMap((stretch) => evenly(stretch, from, every))
+      .filter((s) => this.walled(line.wall, s - thick / 2, s + thick / 2, z0, z1))
+      .map((s) => ({ outline: footprint(line, s - thick / 2, thick, 0, Math.min(depth, piece.depth)), z0, z1 }))
+      .filter(free));
+  }
+
+  // walled says whether a wall's face (its place in the walls) is there to fix a thing to over a stretch of it between two
+  // heights (plan.Walled): nowhere along the stretch do the holes there (ways through it and recesses in it that stand
+  // in no recess) take all of those heights between them.
+  walled(wall, s0, s1, z0, z1) {
+    const holes = this.spec.room.openings.filter((o, i) => {
+      const { through, clear } = this.catalog.openings[o.kind];
+      return o.wall === wall && (through || clear === "recess") && this.nicheFor(o, i) < 0 && shares(s0, s1, o.offset, o.offset + o.width);
+    });
+    const cuts = [s0, s1, ...holes.flatMap((o) => [o.offset, o.offset + o.width])].map((s) => Math.min(Math.max(s, s0), s1)).sort((a, b) => a - b);
+    return !cuts.slice(1).some((hi, k) => {
+      const middle = (cuts[k] + hi) / 2, there = holes.filter((o) => o.offset < middle && middle < o.offset + o.width).map((o) => { const { z0: lo, z1: hi } = this.span(o); return { lo, hi }; });
+      return hi - cuts[k] > EPS && merged(there).some((h) => h.lo <= z0 + EPS && z1 <= h.hi + EPS);
+    });
+  }
+
+  // itemOf is the item of the plan a piece of furniture is of: by its place, or a new one itself.
+  itemOf({ item }) { return typeof item === "number" ? this.spec.items[item] : item; }
 
   // blocksPiece says whether a piece of furniture stands in what an opening keeps clear (plan.inWayOfPiece): a bar
   // counter's top may go before a window, as a worktop may (the server warns of it), never its legs.
@@ -1392,8 +1683,8 @@ export class Layout {
   // clash says whether two pieces stand in one place (plan.clash). A table's top may reach over the edge of a bench's
   // seat; its own chairs, a counter's own stools, stand under its top (chairFits says how far), never in its legs.
   clash(one, other) {
-    const [seat, of] = one.name === "chair" ? [one, other] : [other, one], whose = ({ item }) => (typeof item === "number" ? this.spec.items[item] : item); // a piece's item: its place, or itself
-    if (seat.name === "chair" && of.name !== "chair" && whose(seat) === whose(of)) return collide(this.pieceBodies(seat), of.legs || []);
+    const [seat, of] = one.name === "chair" ? [one, other] : [other, one];
+    if (seat.name === "chair" && of.name !== "chair" && this.itemOf(seat) === this.itemOf(of)) return collide(this.pieceBodies(seat), of.legs || []);
     const bodies = (p, by) => this.pieceBodies(p.name === "bench" && by.name === "table" ? { ...p, corners: this.seatEdge(p.corners) } : p);
     return collide(bodies(one, other), bodies(other, one));
   }
@@ -1438,7 +1729,7 @@ export class Layout {
     if (item.kind === "bar") {
       const { bar } = of, piece = this.furniture(item), under = piece.height - this.catalog.kitchen.bar.top, { kind, outlines } = this.barLegs(piece, bar);
       const legs = outlines.map((outline) => ({ outline: mapped(outline), z0: 0, z1: kind.ceiling ? this.spec.room.height : under }));
-      return [this.piece("bar", item, on([-x, -y], [x, -y], [x, y], [-x, y]), { of: index, outline: mapped(bar.outline), parts: bar.parts.map(mapped), under, legs }), ...chairs()];
+      return [this.piece("bar", item, on([-x, -y], [x, -y], [x, y], [-x, y]), { of: index, outline: mapped(bar.outline), parts: bar.parts.map(mapped), path: mapped(bar.path), under, legs }), ...chairs()];
     }
     // Each of a bench's seats goes from its back: one along its width, one back along its depth (plan.furnish).
     if (item.kind === "bench") return [on([-x, -y], [x, -y], [x, deep - y], [-x, deep - y]), on([-x, y], [-x, deep - y], [deep - x, deep - y], [deep - x, y])].map((corners, part) => this.piece("bench", item, corners, { of: index, part }));
@@ -1458,19 +1749,21 @@ export class Layout {
     return !legsMeet(this.barLegs(piece, barShape(piece, this.ellipseCorners)).outlines);
   }
 
-  // itemFits says whether a table with its chairs, or a bench, moved by delta (and turned by turn degrees round
-  // its middle) stands clear.
-  itemFits(index, delta, turn = 0) {
+  // itemMove is why a table with its chairs, a bench or a bar counter with its stools cannot stand moved by delta (and
+  // turned by turn degrees round its middle), "" when it can (hindrance); itemFits whether it can.
+  itemMove(index, delta, turn = 0) {
     const item = this.spec.items[index], moved = { ...item, x: item.x + delta.x, y: item.y + delta.y, angle: (item.angle || 0) + turn };
-    return this.standsClear(this.piecesOf(moved, this.seats(index), index), (p) => p.item === index);
+    return this.hindrance(this.piecesOf(moved, this.seats(index), index), (p) => p.item === index);
   }
+  itemFits(index, delta, turn = 0) { return !this.itemMove(index, delta, turn); }
 
   // quarterItem is a table with its chairs or a bench turned a quarter round its middle, in from the walls it would
-  // reach past: its new place, and whether it stands clear there.
+  // reach past: its new place, whether it stands clear there and why not (itemMove).
   quarterItem(index) {
     const item = this.spec.items[index], angle = turned((item.angle || 0) + 90);
-    const { shift, ok } = this.inward(this.piecesOf({ ...item, angle }, this.seats(index)).flatMap((p) => this.pieceBodies(p).flatMap((b) => b.outline)), (by) => this.itemFits(index, by, 90));
-    return { item: { x: item.x + shift.x, y: item.y + shift.y, angle }, ok };
+    const { shift } = this.inward(this.piecesOf({ ...item, angle }, this.seats(index)).flatMap((p) => this.pieceBodies(p).flatMap((b) => b.outline)), (by) => this.itemFits(index, by, 90));
+    const why = this.itemMove(index, shift, 90);
+    return { item: { x: item.x + shift.x, y: item.y + shift.y, angle }, ok: !why, why };
   }
 
   // newItem is a new table or bench standing where an item says, as it would be drawn and whether it stands clear;
@@ -1481,8 +1774,8 @@ export class Layout {
     const { width, depth, height } = this.furniture(item), comes = item.chairs || this.comesWith[item.kind]?.[item.model] || [];
     const seats = comes.filter((seat) => this.standsClear(this.piecesOf(item, [seat]).slice(1), skip, [...also, own]));
     const full = seats.length === comes.length, { corners: [corner] } = own;
-    return { item: full ? item : { ...item, chairs: seats }, pieces: this.piecesOf(item, seats), full, line: this.freeLine(corner, item.angle), at: 0, width, depth, height,
-      ok: this.standsClear(this.piecesOf(item, [], index), skip, also) };
+    const why = this.hindrance(this.piecesOf(item, [], index), skip, also);
+    return { item: full ? item : { ...item, chairs: seats }, pieces: this.piecesOf(item, seats), full, line: this.freeLine(corner, item.angle), at: 0, width, depth, height, ok: !why, why };
   }
 
   // itemAt is where a new table, bench or bar counter of a model goes for a point of the floor: a table or a counter
@@ -1584,7 +1877,8 @@ export class Layout {
       const all = chairs.every((_, c) => { const at = to.get(c) || this.placeAt(now, (seat) => fits(seat, -1)) || this.placeAt(now, (seat) => fits(seat, c)); if (at) to.set(c, at); return at; });
       return all ? to : null;
     };
-    if (!this.standsClear([whole], own)) return NO_ROOM;
+    const why = this.hindrance([whole], own);
+    if (why) return why;
     const places = seated((seat) => this.reseated(seat, was, now)) || seated(() => null) || seated((seat) => seat);
     for (const [c, at] of places || []) Object.assign(chairs[c], at);
     return places ? "" : NO_SEATS;
@@ -1608,7 +1902,7 @@ export class Layout {
     if (kind === "bench") return this.resize(index, { model, width: null, depth: null });
     const placed = this.newItem(this.keptBack({ kind, model, x, y, angle }, this.frameOf(item)), [], index);
     become(item, placed.item);
-    return placed.ok ? "" : NO_ROOM;
+    return placed.why;
   }
 
   // keptBack is a bar counter as an item has it once its box is another (was: its frame before), its back where it was,
@@ -1840,7 +2134,8 @@ function become(object, next) {
   Object.assign(object, next);
 }
 
-// near says whether two lengths are the same, stand whether all of a set of new things (Layout.newItem) stand clear.
+// near says whether two lengths are the same, stand whether all of a set of new things (Layout.newItem) stand clear,
+// unstood why the first that does not cannot, "" when all do.
 function near(a, b) { return Math.abs(a - b) < EPS; }
 
 // shares says whether two stretches (from a0 to a1, from b0 to b1: of a line, of heights, of distances from a line)
@@ -1854,7 +2149,8 @@ function hull(stretches) {
 }
 function roomFor({ lo, hi }, width) { return hi - lo > width - EPS; }
 function starts({ lo, hi }, width) { return [lo, Math.max(lo, hi - width)]; }
-export function stand(all) { return all.every((placed) => placed.ok); }
+export function stand(all) { return !unstood(all); }
+export function unstood(all) { const not = all.find((placed) => !placed.ok); return not ? not.why || NO_ROOM : ""; }
 
 // toStand are units as Layout.standing takes them: each from its start, startOf, or from where one of the moves given
 // puts it.
@@ -1877,10 +2173,23 @@ function unitId(ref) { return ref?.run === undefined ? "" : keyOf({ type: "modul
 function floorOf({ line, s0, width, unit }) { return footprint(line, s0, width, unit.back, unit.front); }
 function bodyOf({ line, s0, width, unit }) { return footprint(line, s0, width, unit.gap, unit.front); }
 
-// high says whether two volumes or bodies are at the same height somewhere, meet whether two units side by
-// side on a line would run into each other.
+// Starts are where along a line a thing so wide may start, as stretches from the first to the last ({lo, hi}, the ends
+// in them). startsIn are those it has in free stretches; both, those in both of two; without, those but for the ones
+// strictly between the ends of each given.
+function startsIn(stretches, width) { return stretches.map(({ lo, hi }) => ({ lo, hi: hi - width })).filter((s) => s.hi > s.lo - EPS); }
+function both(one, other) { return one.flatMap((a) => other.map((b) => ({ lo: Math.max(a.lo, b.lo), hi: Math.min(a.hi, b.hi) }))).filter((s) => s.hi > s.lo - EPS); }
+function without(starts, gone) {
+  return gone.reduce((left, { lo, hi }) => left.flatMap((s) => [{ lo: s.lo, hi: Math.min(s.hi, lo) }, { lo: Math.max(s.lo, hi), hi: s.hi }].filter((p) => p.hi > p.lo - EPS)), starts);
+}
+
+// choose are the ways to take n of a list, in its order.
+function choose(list, n) { return n === 0 ? [[]] : list.flatMap((first, i) => choose(list.slice(i + 1), n - 1).map((rest) => [first, ...rest])); }
+
+// high says whether two volumes or bodies are at the same height somewhere, sideBySide whether two units side by side
+// on a line would run into each other, each as it comes (not sunk in a recess): one sunk in a recess keeps the floor
+// before it as deep as it comes, where its door opens, and what would stand there steps aside or makes it.
 function high(v, w) { return shares(v.z0, v.z1, w.z0, w.z1); }
-function meet(one, other) { return one.some((v) => other.some((w) => high(v, w) && shares(v.back, v.front, w.back, w.front))); }
+function sideBySide(one, other) { return (one.base || one).volumes.some((v) => (other.base || other).volumes.some((w) => high(v, w) && shares(v.back, v.front, w.back, w.front))); }
 
 // A body is a part of the room something takes: a convex outline on the floor between two heights. collide
 // says whether two things take the same room somewhere.
@@ -2037,6 +2346,57 @@ function roundTangent(round, p) { const out = { x: p.x - round.x, y: p.y - round
 
 // legsMeet says whether any two of a counter's legs, their outlines, stand in one another (plan.legsMeet).
 function legsMeet(outlines) { return outlines.some((one, i) => outlines.slice(0, i).some((other) => overlap(one, other))); }
+
+// unheld is the name a bar counter with nothing to hold it runs into (Layout.held): what clashes calls it.
+function unheld(piece) { return `${piece.id}:nothing`; }
+
+// restsOn says whether a convex outline holds a bar counter's top from under it (plan.restsOn): it shares floor with a
+// part of the top over some of the part's own piece of the middle line (part i along points i to i+1 of its path).
+function restsOn({ parts, path }, outline) {
+  const sides = edges(counterClockwise([...outline]));
+  return parts.some((part, i) => {
+    const common = sides.reduce((kept, [p, q]) => cut(kept, (x) => turn(p, q, x)), part);
+    if (common.length < 3 || Math.abs(turning(common)) / 2 <= 1e-8) return false;
+    const a = path[i], b = path[i + 1], length = Math.hypot(b.x - a.x, b.y - a.y), dir = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
+    const along = common.map((p) => dot(p, dir) - dot(a, dir));
+    return Math.max(0, Math.min(...along)) <= Math.min(length, Math.max(...along));
+  });
+}
+
+// alongWall is the stretch of a wall (its line), along it from its start, that a convex outline runs along within reach
+// of it, none when it is further off (plan.AtWall): what of it is between the wall and reach in front of it, no less.
+function alongWall(line, outline, reach) {
+  const near = [(p) => p.y + 1e-6, (p) => reach + 1e-6 - p.y, (p) => p.x, (p) => line.length - p.x].reduce(cut, outline.map((p) => inFrame(line, p)));
+  if (near.length < 3 || Math.abs(turning(near)) / 2 <= 1e-9) return [];
+  const along = near.map((p) => p.x);
+  return [{ lo: Math.min(...along), hi: Math.max(...along) }];
+}
+
+// cut is what of a convex outline lies where a value, linear over the plan, is 0 or more.
+function cut(outline, value) {
+  return edges(outline).flatMap(([p, q]) => {
+    const a = value(p), b = value(q), kept = a >= 0 ? [p] : [];
+    return (a >= 0) === (b >= 0) ? kept : [...kept, { x: p.x + ((q.x - p.x) * a) / (a - b), y: p.y + ((q.y - p.y) * a) / (a - b) }];
+  });
+}
+
+// merged are stretches with those that overlap or touch made one, in order (plan.merged); evenly are places along a
+// stretch, the end ones in in from its ends, the rest evenly between no more than every apart, one in the middle of a
+// stretch too short for two (plan.evenly).
+function merged(stretches) {
+  return [...stretches].sort((a, b) => a.lo - b.lo).reduce((out, { lo, hi }) => {
+    const last = out[out.length - 1];
+    if (last && lo <= last.hi + EPS) last.hi = Math.max(last.hi, hi);
+    else out.push({ lo, hi });
+    return out;
+  }, []);
+}
+function evenly({ lo, hi }, from, every) {
+  const span = hi - lo - 2 * from;
+  if (span <= EPS) return [(lo + hi) / 2];
+  const n = Math.ceil(span / every - 1e-9);
+  return Array.from({ length: n + 1 }, (_, k) => lo + from + (k * span) / n);
+}
 
 // legSpots are how far along a counter's middle line its legs stand (plan.legSpots): one alone its kind's in from the
 // right end, more evenly from in in from the left end to in in from the right; a panel no further right than the top

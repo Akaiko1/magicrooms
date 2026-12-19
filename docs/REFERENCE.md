@@ -46,7 +46,9 @@ How the planner behaves in detail, what it writes, and what you can change in it
 | YAML | YAML Ain't Markup Language: the catalog's files |
 | Elevation | a wall drawn as seen from inside the room, with what stands and hangs on it |
 | Landing | free worktop beside the sink, the hob or the fridge |
-| Opening | a door, an arch, a window, a radiator or the water riser: what stands in a wall |
+| Opening | a door, an arch, a window, a radiator, the water riser or a recess: what stands in a wall |
+| Recess | a niche in a wall, of its own width, height, bottom and depth: a window, a radiator or the riser in it stands at its back, a tall unit or an appliance may stand in it from the floor. Not the room shape *Niche*, a bay of the room |
+| Plan cut | the height the plan is drawn at, 1200 mm: a recess across it is drawn cut through the wall, any other dashed |
 | Run | the units along one wall, or an island |
 | Module, unit | one cabinet, appliance or shelf of a run, standing where it starts along its wall |
 | Floor unit | a base unit, a tall unit or a freestanding appliance: it stands on the floor |
@@ -106,14 +108,39 @@ numbers it showed then.
 Doors, arches, windows, radiators and the water riser stand in a wall, at a distance from its corner,
 each in its own sizes. *Opens* is how a door opens, drawn as the plan draws it: into the room or out of it,
 with its hinges on one side or the other. An arch has a *rise*: how high its curve goes over its
-straight sides, 0 for a flat top.
+straight sides, 0 for a flat top. A new window comes with a radiator under it, in its middle and no wider
+than it, where there is room for one: at the wall, or at the back of a recess under the window that holds
+it whole.
+
+A *Recess* is a niche in a wall: its *Width*, its *Height*, its *Bottom* (from the floor) and its *Depth*
+into the wall, up to 1200 mm, are yours to set. A window, a radiator or the riser that stands within its
+stretch and its heights stands at its back, as deep in the wall as it is: a window in a niche, a radiator
+under it in the niche, a pipe in a chase. One that stands half in it is an error. Moved, a recess takes
+what stands at its back with it. A recess from the floor takes what stands on the floor and fits in it: a
+fridge, a tall pantry or an oven column goes into it as deep as the recess is free behind it (before a
+radiator or a pipe at its back, and before a radiator beside it closer than the room a radiator keeps at
+its sides, `rules.door_clearance` in `kitchen.yaml`, 100 mm), its front no deeper than the wall. Base
+units and wall cabinets stay at the wall, and the worktop runs straight past it. As you drag such a unit
+into a recess it is shown sunk there, and what stands before it has the room it leaves; one stepping
+aside for another may step into a recess as it would stand there, and one clicked in goes into a recess
+where its wall has no other room for it. Turned or placed freely, it comes out of the recess to the
+wall's line. A window, a radiator or the riser added, or moved to another wall, goes at the wall where
+there is room for it, else at the back of a recess that holds it whole, where what stands sunk in the
+recess, standing less deep before it, still stands clear; so does a new window's radiator. A recess
+added, or moved to another wall, goes where what it carries has room too, clear of the openings there; it
+may go round a window, a radiator or the riser it holds whole, never round part of one, and never into
+another recess behind an inside corner. An empty recess is a place for a cupboard; one under a window,
+from the floor to its sill, is the old cold cupboard of many flats. The plan draws a recess cut through
+the wall when it crosses the plan's height (1200 mm, `plan_cut` in `rooms.yaml`), else dashed; 3D shows
+it as a niche; the elevations its mouth, with what stands in it, and its heights.
 
 A door keeps its opening and its swing clear, an arch its opening. A window keeps its glass clear from
 the sill up: a tall unit or a wall cabinet stands beside it, up to its edge, not in front of it. A base
 run of its own wall stands under it; where its worktop rises over the sill, the plan warns
 (`rules.window_sill_over_worktop` in `catalog/kitchen.yaml` warns of one nearer the sill than that). A
 radiator keeps its own room: a unit can stand before it when it is set off the wall far enough, and the
-plan says how far. One stretch of a wall takes one opening through it; a radiator
+plan says how far. A recess keeps its mouth clear of what would hang there; what stands on the floor may
+stand in it. One stretch of a wall takes one opening through it; a radiator
 may hang under a window, but not in a door's swing or before an arch, round the corner either. A door
 that opens into the room needs room for its leaf to swing: by a corner cut off, a wall past it may lean
 over the door. A new door goes where its leaf clears the walls, unless that would put it before a unit or
@@ -173,8 +200,11 @@ last 100 changes can be undone, *New* too.
 neighbour's edge, a wall's end or a door's or window's edge it lines up with it. Hold `Alt` for 10 mm
 steps without lining up. Units in its way step aside along the wall while there is room; dropped onto a
 neighbour in a packed row, the two swap. Where it does not fit, its outline turns red and the drop is
-refused. It never goes in front of a door, over another run's corner unit or onto furniture, and a wall
-unit never in front of a window or into a tall unit: a unit, an island or furniture cannot be dragged,
+refused. A hob that goes along its wall, moved or stepping aside for a unit put on that wall, a corner unit
+put in its corner or a unit turned beside it, takes the hood over it along with it where the hood has room
+there and stays on its wall, as far as it could be moved itself; elsewhere the hood stays, and the hood
+of another hob moved along with it still goes where it has room. It never goes in front of a door, over
+another run's corner unit or onto furniture, and a wall unit never in front of a window or into a tall unit: a unit, an island or furniture cannot be dragged,
 turned or given a size to where the planning rules would call it an error. (Moving a door or a window
 can still leave units in its way; the issues then say so.) While you drag, the floor shows its grid and
 the free stretches either side of the unit are measured.
@@ -286,8 +316,13 @@ They stand under the middle of the top, evenly: with two or more the outer ones 
 (an end panel 20 mm), one alone at its right end (an L-shaped counter's: the end of its other arm). A
 number of legs that would stand in one another is greyed out. Where the edge of the top runs along a wall,
 no farther than 50 mm from it, brackets hold it, at most 450 mm apart; a bracket that would stand in
-something, such as a radiator under the top, is left out. A counter with no legs has to be held by a wall or rest on units. The
-plan draws its legs and brackets, and says where it wants another leg (see *Planning rules*).
+something, such as a radiator under the top, or before a recess with no wall to fix it to, is left out. A
+counter with no legs has to be held by a wall or rest on units: one that nothing would hold turns red as
+you drag it, and is refused there, saying why; so is a change of its legs or sizes that would leave it so,
+and a unit moved, turned or resized from under it that something else would not hold it up after.
+The plan draws its legs and brackets, and says where it wants another leg (see *Planning rules*). The
+elevation of a wall it stands at draws it, its legs and brackets, how high its top is and where along the
+wall it runs; its stools stand free and are left out.
 
 **Bar stools.** A stool is a round seat 400 mm across, 280 mm under the counter's top. A model comes
 with its stools, along its front, 600 mm apart and a quarter of each under the top; a half-moon's
@@ -328,7 +363,8 @@ have the recoloured texture too.
   and nothing else: the units standing against them stay, closed from behind.
 - **Plan**: DW marks the dishwasher and WM the washing machine; wall units are dashed; a chair's back
   is its bold edge.
-- **Elevations** shows each wall from the room, with the unit widths and the heights.
+- **Elevations** shows each wall from the room, with the unit widths and the heights, a recess's
+  mouth and a bar counter at the wall.
 
 | Mouse, in 3D and on the plan | |
 |---|---|
@@ -380,7 +416,8 @@ and offers it as a file.
 
 What is left out of a plan file is as it comes: a unit's `depth`, `height` and `gap` (how far its back is
 off the wall), an open shelf's `bottom` (how high its board hangs, metres), a table's `shape`, `width` and `depth`, a bar counter's `width`, `depth`, `height`, `side` (an L-shaped one's other arm), `legs` (how many) and `leg` (their kind, an id of `bar.legs` in `kitchen.yaml`), a door's `hinge` (`"end"`: at the end of its
-opening along the wall, else at its start) and `swing` (`"out"`: out of the room, else into it). A finish
+opening along the wall, else at its start) and `swing` (`"out"`: out of the room, else into it), a recess's
+`depth` (how deep it goes into the wall, metres; a recess is the opening `kind: "niche"`). A finish
 is a `texture`, a `colour`, or both for a recoloured texture.
 
 A table's `chairs` lists where each chair stands in the table's own frame, so that they move and turn
@@ -439,7 +476,7 @@ key, and a test loads the shipped catalog.
 | `spaces.yaml` | the kinds of room in the switcher, and which of them the planner plans |
 | `materials.yaml` | fixed materials (carcass, steel, glass…), the finished surfaces with their defaults, the plain colour palette |
 | `textures.yaml`, `textures/` | the textures: what each is for, the real size one tile covers, source (a web address), author, licence |
-| `rooms.yaml` | the room shapes with their sizes, defaults and ranges; what stands in walls, how far off the wall, and what it keeps clear |
+| `rooms.yaml` | the room shapes with their sizes, defaults and ranges; what stands in walls, how far off the wall, how deep a recess goes, and what it keeps clear; `plan_cut`, the height the plan is drawn at |
 | `classes.yaml` | the point classes |
 
 ## Planning rules
@@ -464,7 +501,10 @@ edited it. Their numbers are in `kitchen.yaml`, `rules`.
   corner base unit stand before it by either arm, as it lets the base units of its own wall.
 - **Window sill**: a worktop under a window stays under its sill.
 - **Openings**: one through a stretch of a wall; no radiator in a door's swing or before an arch; a door
-  opening into the room swings clear of the walls.
+  opening into the room swings clear of the walls. A window, a radiator or the riser stands in a recess
+  whole, or out of it, not half in it; two recesses, or a recess and a door or an arch, do not share a
+  stretch of a wall at the same heights; two recesses at an inside corner do not run into each other
+  behind it.
 - **Seating**: every chair inside the room, off the units and the doors' way. Behind one that stands so
   and faces its table, 800 mm from the table's edge to a wall or a cabinet; behind an island with seats
   the same.
@@ -496,6 +536,11 @@ Sources:
 - [a wall-hung boiler's size and the room it wants, Viessmann](https://res.cloudinary.com/wholesale-plumbing/image/upload/Documents2/Viessmann_B1KA_Specification_Sheet.pdf)
 - [SP 402.1325800.2018, gas in homes](https://meganorm.ru/mega_doc/norm/pravila/0/sp_402_1325800_2018_svod_pravil_zdaniya_zhilye_pravila.html) (in Russian)
 - [niche sizes of built-in appliances](https://www.mediamarkt.nl/en/content/kitchen/refrigerators/niche-sizes-built-in-appliances)
+- recesses: [niches in walls as objects of their own, Live Home 3D](https://www.livehome3d.com/support/help/mac/en/working-with-objects-niches-and-wall-panels);
+  [a niche in a wall, Graphisoft Archicad](https://help.graphisoft.com/MEP/30/INT/Topics/040_ElementsVB/040_ElementsVB-262.html);
+  [measuring a room with its niches, Room Survey](https://roomsurvey.support.compusoftgroup.com/hc/articles/12897551750673);
+  [measuring the niche of a built-in fridge, Coolblue](https://www.coolblue.nl/en/advice/measure-niche-dimensions-build-in-fridge.html);
+  [the cupboard under a kitchen window in older flats, T—J](https://t-j.ru/vopros-o-dizaine-kak-obygrat-shkafchik-pod-oknom-v-khrushchevke/) (in Russian)
 - corner units: [blind, L-shaped and diagonal, Home Decorators](https://homedecoratorscabinetry.homedepot.com/blogs/inspiration-and-guides/corner-cabinets-kitchen-ideas);
   [a corner base frame of 88 × 60 cm, IKEA METOD](https://www.ikea.gr/en/products/metod-corner-base-cabinet-frame-88x60x80-cm/40596748/);
   [a corner wall cabinet frame of 68 × 68 cm, IKEA METOD](https://mgmt.ikea.gr/en/products/metod-corner-wall-cabinet-frame/00212554/);
@@ -559,7 +604,7 @@ go vet ./... && go test ./...
 | `internal/catalog` | loads and checks the catalog |
 | `internal/plan` | the plan: room geometry, what doors and windows keep clear, the arrangement, the planning rules, where the chairs stand |
 | `internal/scene` | the plan in 3D: objects of one class each, meshes per material, UVs in metres |
-| `internal/export` | GLB, the point cloud (PLY, XYZ), the drawings (SVG) and the project's documents (PDF); an elevation is the scene's faces seen from the room |
+| `internal/export` | GLB, the point cloud (PLY, XYZ), the drawings (SVG) and the project's documents (PDF); an elevation is the scene's faces seen from the room, a round surface (a round leg, the curve of a counter's top) as one face round it |
 | `internal/pdf` | a PDF writer of its own: pages in mm, the IBM Plex fonts embedded as subsets, the planner's SVG drawings put on a page as vectors |
 | `internal/server` | the API and the page (`web/`, embedded into the binary): `edit.js` is where things may go, `session.js` the line of changes the server answers, `edits.js` what a person does to a plan, `hands.js` the pointer, the same in 3D and on the plan |
 | `internal/texture` | a texture's image, recoloured or as it is |
@@ -572,24 +617,39 @@ The tests cover:
   neighbour, in front of a window, into a tall unit, a hood away from the hob);
 - the chairs: the ones a model comes with, chairs set by hand moving and turning with their table, a
   chair outside the room or on the units;
+- recesses: what stands in one and what may not, a unit set into one from the floor, before a radiator
+  at its back or beside it or not, and the errors of openings sharing a stretch or a corner;
 - bar counters: held up or not, at a wall, on units and in the open, too long a reach or span, legs in
   one another, over a radiator, before a window, through the riser, a stool's room behind it and for its
-  knees; each shape on each kind of leg, the page's against the server's;
+  knees; each shape on each kind of leg, the page's against the server's, and what holds one up (legs,
+  brackets, a unit under it) on the page against the server;
 - the placing rule of the page (`testdata/edit.test.mjs`, run by `go test` through Node when Node is
   installed, skipped otherwise): the grid, lining up, stepping aside, swapping, refusing, doors, corner
   units, tables and benches, wall units and tall units, sizes and gaps set by hand, moving to another wall,
   adding without dragging, starting an island, turning it, where an island and furniture fit, a door
   sliding along its wall, a chair moving on its own, a table moving, turning and changing its shape with
   its chairs, where one more chair goes, a bar counter dropped by a wall and given another height or
-  more legs;
+  more legs, a unit moved from under one, a hood moving with its hob (dragged, pushed by a corner unit or
+  a turn, never past its wall's end, one of two staying where it has no room), what a recess keeps clear,
+  a unit sunk in a recess as the server has it (moved into it, clicked into it, deep in beside a radiator
+  at one end of its back, just past the riser, before a radiator 50 mm beside it, a neighbour stepping
+  into it, one wholly in it stepping aside in it, turned or placed freely out of it, a hood over a cooker
+  in it) and the room it leaves before it, a window moved into a recess, a recess put round a window or
+  clear of one behind an inside corner (touching it or not), the riser put in a recess, and a radiator
+  moved there from another wall, beside a fridge that would come out onto a table before it, a radiator
+  moved from a recess round the corner, the column it leaves going back in;
 - the line of changes (`testdata/session.test.mjs`): each made on the plan the one before it left, refused
-  ones leaving it as it was, undo, redo and a new arrangement finding the same things again;
+  ones leaving it as it was, undo, redo and a new arrangement finding the same things again, a recess
+  moved with what stands at its back, to another wall clear of a fridge there and of a window there, a
+  new window's radiator in a recess before a cooker sunk there, none where the recess is too shallow for
+  both;
 - plans saved by earlier versions (`testdata/saves`): each opens as it was saved and is worked on with all
   there is now;
 - the size field (`testdata/dom.test.mjs`): what is typed is taken, or stays with the reason;
 - the GLB checked against the glTF 2.0 structure;
 - the point cloud, its determinism and its classes, and no points on the faces against a wall;
-- the drawings, a door's and a window's own faces on an elevation among them;
+- the drawings, a door's and a window's own faces on an elevation among them, and a bar counter on the
+  elevation of the wall it stands at;
 - the API, including refused requests and files outside the served folders.
 
 Releases are built by GitHub Actions when an annotated `v*` tag is pushed (`.github/workflows/release.yml`):

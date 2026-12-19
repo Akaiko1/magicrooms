@@ -1,7 +1,7 @@
 // What a person does to a plan by hand, each as a change the session makes in its turn (session.js, run): worked
 // out on the plan as it is by then, by the placing rules (edit.js), or refused with the reason. Every one answers
 // with a promise of null, or of why it was not made.
-import { IN_CORNER, NO_ROOM, SHOWN, apply, clamp, className, stand, stays, tidy } from "./edit.js";
+import { IN_CORNER, NO_ROOM, SHOWN, apply, clamp, className, stand, stays, tidy, unstood } from "./edit.js";
 import { mm } from "./dom.js";
 import { Refusal } from "./session.js";
 
@@ -23,12 +23,12 @@ function put(spec, placed, from, none = NO_ROOM) {
 // islandMoved is where an island stands moved over the floor by delta.
 function islandMoved({ origin, angle }, delta) { return { origin: { x: origin.x + delta.x, y: origin.y + delta.y }, angle }; }
 
-// fits says whether what stands on the floor may move by delta: a table with its chairs, a bench, a chair, an
-// island.
-export function fits(lay, ref, delta) {
-  if (ref.type === "item") return lay.itemFits(ref.item, delta);
-  if (ref.type === "chair") return lay.chairMove(ref.item, ref.chair, delta).ok;
-  return lay.islandFits(ref.run, islandMoved(lay.spec.runs[ref.run], delta));
+// unfit is why what stands on the floor cannot move by delta, "" when it can: a table with its chairs, a bench, a bar
+// counter with its stools (Layout.itemMove), a chair, an island.
+export function unfit(lay, ref, delta) {
+  if (ref.type === "item") return lay.itemMove(ref.item, delta);
+  const ok = ref.type === "chair" ? lay.chairMove(ref.item, ref.chair, delta).ok : lay.islandFits(ref.run, islandMoved(lay.spec.runs[ref.run], delta));
+  return ok ? "" : NO_ROOM;
 }
 
 // furnish is where new furniture stands, each piece of it as Layout.newItem has it: for a point of the floor
@@ -146,7 +146,7 @@ export class Edits {
         return;
       }
       const placed = from.type === "item" ? lay.quarterItem(from.item) : lay.quarterChair(from.item, from.chair);
-      if (!placed.ok) throw new Refusal(NO_TURN);
+      if (!placed.ok) throw new Refusal(placed.why && placed.why !== NO_ROOM ? placed.why : NO_TURN);
       if (from.type === "item") Object.assign(spec.items[from.item], placed.item);
       else this.seat(spec, lay, from, placed.seat);
     });
@@ -155,7 +155,8 @@ export class Edits {
   // shift moves what stands on the floor by delta: a table with its chairs, a bench, a chair, an island.
   shift(ref, delta) { return this.run([ref], (spec, lay, from) => this.moved(spec, lay, from, delta)); }
   moved(spec, lay, from, delta) {
-    if (!fits(lay, from, delta)) throw new Refusal(NO_ROOM);
+    const why = unfit(lay, from, delta);
+    if (why) throw new Refusal(why);
     if (from.type === "run") Object.assign(spec.runs[from.run], islandMoved(spec.runs[from.run], delta));
     else if (from.type === "chair") this.seat(spec, lay, from, lay.chairMove(from.item, from.chair, delta).seat);
     else { const item = spec.items[from.item]; item.x += delta.x; item.y += delta.y; }
@@ -179,7 +180,7 @@ export class Edits {
   addItems(what, point, fine) {
     return this.run([], (spec, lay) => {
       const all = furnish(lay, what, point, fine);
-      if (!all || !stand(all)) throw new Refusal(point ? NO_ROOM : "There is no room for it on the floor");
+      if (!all || !stand(all)) throw new Refusal(!point ? "There is no room for it on the floor" : all ? unstood(all) : NO_ROOM);
       spec.items.push(...all.map((placed) => placed.item));
       return all[0].item;
     });
@@ -249,24 +250,38 @@ export class Edits {
   // rename gives the plan another name: its files are named after it.
   rename(name) { return this.room((spec) => { spec.name = name; }, { arrange: false }); }
 
-  // opening changes a door, an arch, a window, a radiator or the riser: change(opening, spec, ref, layout).
+  // opening changes an opening: change(opening, spec, ref, layout); a recess moved along its wall or to another carries
+  // what stands at its back with it. openingTo moves one to another wall, where that has room for it and for what it
+  // carries (Layout.openingSpot).
   opening(ref, change, done) {
-    return this.session.run({ refs: [ref], arrange: true, done, change: (spec, lay, at) => { change(spec.room.openings[at.index], spec, at, lay); } });
+    return this.session.run({ refs: [ref], arrange: true, done, change: (spec, lay, at) => {
+      const opening = spec.room.openings[at.index], was = { ...opening }, carried = lay.inNiche(at.index).map((i) => spec.room.openings[i]);
+      change(opening, spec, at, lay);
+      for (const o of carried) Object.assign(o, { wall: opening.wall, offset: o.offset + opening.offset - was.offset });
+    } });
   }
 
   openingTo(ref, wall) {
     return this.opening(ref, (opening, spec, { index }, lay) => {
-      const at = lay.openingSpot(opening, [wall], index);
+      const at = lay.openingSpot(opening, [wall], index, lay.inNiche(index));
       if (!at) throw new Refusal(`The wall has no free stretch of ${mm(opening.width)} mm`);
       Object.assign(opening, at);
     });
   }
 
+  // addOpening puts a new opening of a kind where a wall has room for it (Layout.openingSpot); a window comes with a
+  // radiator under it, in the middle and no wider, where it fits as it would stand there (Layout.fitsAt): at the wall, or
+  // at the back of a recess under the window that holds it whole.
   addOpening(kind) {
     return this.session.run({ arrange: true, change: (spec, lay) => {
       const opening = this.openingOf(kind), at = lay.openingSpot(opening);
       if (!at) throw new Refusal(`No wall has a free stretch of ${mm(opening.width)} mm`);
       spec.room.openings.push(Object.assign(opening, at));
+      if (this.catalog.openings[kind].clear === "light") {
+        const radiator = this.openingOf("radiator"), width = Math.min(radiator.width, opening.width);
+        Object.assign(radiator, { wall: opening.wall, width, offset: opening.offset + (opening.width - width) / 2 });
+        if (radiator.sill + radiator.height < opening.sill && lay.fitsAt(radiator)) spec.room.openings.push(radiator);
+      }
       return opening;
     } });
   }

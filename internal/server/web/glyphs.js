@@ -26,6 +26,8 @@ export const OPENING_ICONS = {
   window: '<rect x="3" y="4" width="12" height="10"/><path d="M9 4v10M3 9h12"/>',
   radiator: '<path d="M3 6h12v8H3zM6 6v8M9 6v8M12 6v8"/>',
   riser: '<circle cx="9" cy="9" r="4"/><path d="M9 2v3M9 13v3"/>',
+  // A recess as seen from the room: the wall's opening, its back deeper in, its sides going in to it.
+  niche: '<rect x="3" y="3" width="12" height="13"/><path d="M3 3l2.5 2.5h7L15 3M5.5 5.5V16M12.5 5.5V16"/>',
 };
 // An arch's top, in a box of 24 by 24 as the door's ways are drawn: round (it rises) and flat.
 export const ARCH_TOPS = {

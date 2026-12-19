@@ -96,8 +96,14 @@ func Analyse(cat *catalog.Catalog, spec *Spec) *Analysis {
 	a := &Analysis{Outline: Outline(spec.Room), Walls: walls, Keepouts: keepouts(cat, spec, walls),
 		ceiling: spec.Room.Height, clearance: cat.Kitchen.Rules.DoorClearance,
 		Lines: []Line{}, Placed: []Placed{}, Uppers: []Placed{}, Dining: []Dining{}, Benches: []Bench{}, Bars: []Bar{}, Checks: []Check{}}
+	niches := Niches(cat, spec.Room)
 	for r, run := range spec.Runs {
 		line := runLine(cat, walls, run)
+		for _, n := range niches {
+			if n.Wall == run.Wall {
+				line.niches = append(line.niches, n)
+			}
+		}
 		a.Lines = append(a.Lines, line)
 		for i, module := range run.Modules {
 			placed := place(cat, line, r, i, module, a.ceiling)
@@ -248,19 +254,44 @@ func (a *Analysis) about(i int, opening Opening, check *Check) *Check {
 }
 
 // checkOpenings: a stretch of a wall takes one opening through it, a window over a door being two; a door opening
-// into the room has room to, its leaf within the walls; and nothing one stands in the way through another, on any
-// wall: a radiator before a door or an arch. A check of two openings is about both, one check a pair.
+// into the room has room to, its leaf within the walls; a niche goes into no other, and what shares
+// its stretch at its heights stands in it whole, a window, a radiator or the riser, at its back; and nothing one stands
+// in the way through another, on any wall: a radiator before a door or an arch. A check of two openings is about both,
+// one check a pair.
 func (a *Analysis) checkOpenings(cat *catalog.Catalog, spec *Spec) {
+	niches := Niches(cat, spec.Room)
 	for i, one := range spec.Room.Openings {
 		if sweep := one.Sweep(a.Walls[one.Wall]); sweep != nil && !a.Outline.ContainsOutline(sweep) {
 			a.about(i, one, a.note(Error, "openings", 0.5, "%s opens into another wall", a.openingNamed(cat, spec, i)))
 		}
 		for j, other := range spec.Room.Openings[:i] {
-			if one.Wall != other.Wall || !cat.Openings[one.Kind].Through() || !cat.Openings[other.Kind].Through() ||
-				!geom.Shares(one.Offset, one.Offset+one.Width, other.Offset, other.Offset+other.Width) {
+			if one.Wall != other.Wall || !geom.Shares(one.Offset, one.Offset+one.Width, other.Offset, other.Offset+other.Width) {
 				continue
 			}
-			a.about(i, one, a.note(Error, "openings", 0.5, "%s shares a stretch of its wall with %s", a.openingNamed(cat, spec, i), a.theOpening(cat, spec, j))).With = refOpening(j)
+			kind, otherKind := cat.Openings[one.Kind], cat.Openings[other.Kind]
+			recess, otherRecess := kind.Clear == catalog.ClearRecess, otherKind.Clear == catalog.ClearRecess
+			z0, z1 := heights(cat, one, spec.Room.Height)
+			oz0, oz1 := heights(cat, other, spec.Room.Height)
+			switch {
+			case kind.Through() && otherKind.Through(), (recess || otherRecess) && geom.Shares(z0, z1, oz0, oz1) &&
+				(recess && otherRecess || kind.Clear == catalog.ClearPassage || otherKind.Clear == catalog.ClearPassage):
+				a.about(i, one, a.note(Error, "openings", 0.5, "%s shares a stretch of its wall with %s", a.openingNamed(cat, spec, i), a.theOpening(cat, spec, j))).With = refOpening(j)
+			case recess != otherRecess && geom.Shares(z0, z1, oz0, oz1) && NicheOf(cat, spec.Room, i) != j && NicheOf(cat, spec.Room, j) != i:
+				half, niche := i, j
+				if recess {
+					half, niche = j, i
+				}
+				a.about(half, spec.Room.Openings[half], a.note(Error, "openings", 0.5, "%s stands half in %s: in it whole, at its back, or out of it", a.openingNamed(cat, spec, half), a.theOpening(cat, spec, niche))).With = refOpening(niche)
+			}
+		}
+	}
+	// Behind an inside corner two niches may meet at the same heights; none comes into the room, as behind each wall of
+	// every shape is out of it.
+	for k, n := range niches {
+		for _, other := range niches[:k] {
+			if other.Wall != n.Wall && geom.Shares(n.Z0, n.Z1, other.Z0, other.Z1) && geom.RectsOverlap(n.recess(a.Walls).Grow(-Touching), other.recess(a.Walls).Grow(-Touching)) {
+				a.about(n.Opening, spec.Room.Openings[n.Opening], a.note(Error, "openings", 0.5, "%s goes into %s behind the corner", a.openingNamed(cat, spec, n.Opening), a.theOpening(cat, spec, other.Opening))).With = refOpening(other.Opening)
+			}
 		}
 	}
 	for _, way := range a.Keepouts {
@@ -345,9 +376,17 @@ func (a *Analysis) checkFit(cat *catalog.Catalog, spec *Spec) {
 }
 
 // within says whether a unit's floor is inside the room, up to InsideUnit: each convex part of it (Placed.Parts), its
-// footprint, of a corner unit of two walls in its corner both arms, or the arms with the slant between them.
+// footprint, of a corner unit of two walls in its corner both arms, or the arms with the slant between them; of one in a
+// niche (Placed.Setback) what is before its wall, the rest being in the niche.
 func (a *Analysis) within(p *Placed) bool {
-	for _, part := range p.Parts(p.Back, p.Depth) {
+	back := p.Back
+	if p.Setback > 0 { // behind its wall it stands in its niche (setback)
+		back = math.Max(back, 0)
+	}
+	if p.Depth-back < 1e-9 {
+		return true
+	}
+	for _, part := range p.Parts(back, p.Depth) {
 		if !a.Outline.ContainsOutline(geom.Inset(part, InsideUnit)) {
 			return false
 		}
@@ -356,9 +395,10 @@ func (a *Analysis) within(p *Placed) bool {
 }
 
 // clearOff is how far off its wall a unit on the floor stands clear of a thing standing before the wall in its way
-// (a radiator), false when no distance it may stand off does: a corner unit of two walls stands against both.
+// (a radiator), false when no distance it may stand off does: a corner unit of two walls stands against both, one in a
+// niche at its back.
 func (a *Analysis) clearOff(cat *catalog.Catalog, spec *Spec, unit Placed, keep Keepout) (float64, bool) {
-	if !keep.solid() || keep.Wall != unit.Line.Wall || !catalog.OnFloor(unit.Kind.Row) || unit.Kind.TwoWalls() {
+	if !keep.solid() || keep.Wall != unit.Line.Wall || !catalog.OnFloor(unit.Kind.Row) || unit.Kind.TwoWalls() || unit.Setback > 0 {
 		return 0, false
 	}
 	module := spec.Runs[unit.Run].Modules[unit.Index]
@@ -691,7 +731,7 @@ func (a *Analysis) fronts(cat *catalog.Catalog, p Placed) []Front {
 // ray is how far from a point along a direction the first wall or module of another run is, and whether
 // it is a module.
 func (a *Analysis) ray(from, dir geom.Vec2, ownRun int) (float64, bool) {
-	best, hitRun := rayTo(from, dir, a.Outline), false
+	best, hitRun := rayInside(from, dir, a.Outline), false
 	for _, placed := range a.Placed {
 		if placed.Run == ownRun {
 			continue
@@ -704,8 +744,15 @@ func (a *Analysis) ray(from, dir geom.Vec2, ownRun int) (float64, bool) {
 }
 
 // rayTo is how far from a point along a direction the first edge of an outline is, infinite when none is that way.
-func rayTo(from, dir geom.Vec2, outline []geom.Vec2) float64 {
-	best := math.Inf(1)
+// rayInside is so of the room's outline, the floor inside it: an edge the point is on does not stop a ray that goes
+// from it into the room (a unit's front in its wall's line, the unit set into a niche, faces the room).
+func rayTo(from, dir geom.Vec2, outline []geom.Vec2) float64 { return cast(from, dir, outline, false) }
+func rayInside(from, dir geom.Vec2, outline []geom.Vec2) float64 {
+	return cast(from, dir, outline, true)
+}
+
+func cast(from, dir geom.Vec2, outline []geom.Vec2, inside bool) float64 {
+	best, turn := math.Inf(1), math.Copysign(1, geom.Polygon(outline).Area())
 	for i, p := range outline {
 		edge := outline[(i+1)%len(outline)].Sub(p)
 		denominator := dir.Cross(edge)
@@ -714,6 +761,9 @@ func rayTo(from, dir geom.Vec2, outline []geom.Vec2) float64 {
 		}
 		t := p.Sub(from).Cross(edge) / denominator
 		u := p.Sub(from).Cross(dir) / denominator
+		if inside && t < 1e-6 && denominator*turn < 0 { // it starts on this edge and goes in from it
+			continue
+		}
 		if t > -1e-6 && u >= -1e-9 && u <= 1+1e-9 {
 			best = math.Min(best, math.Max(0, t))
 		}

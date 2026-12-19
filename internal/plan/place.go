@@ -18,6 +18,7 @@ type Line struct {
 	// Overhang is how far the worktop of an island's base units reaches behind the line, over the seats (IslandBack):
 	// none at a wall, nor on an island set free (Run.Free).
 	Overhang float64 `json:"overhang"`
+	niches   []Niche // its wall's, which a unit may stand in (setback)
 }
 
 // At is the point at s along the line and t in front of it.
@@ -53,14 +54,16 @@ type Placed struct {
 	Back  float64 `json:"back"`
 	Gap   float64 `json:"gap"`
 	Depth float64 `json:"depth"`
-	Z0    float64 `json:"z0"`
-	Z1    float64 `json:"z1"`
-	Line  Line    `json:"-"`
-	Name  string  `json:"name"`
-	slab  Volume  // a base unit's worktop
-	bend  *Bend   // a corner unit of two walls in its corner: where it goes round it (Analysis.cornered); nil for any other
-	end   int     // an arm of one (Arms): +1 where the corner is at the arm's end along its wall, -1 at its start
-	round int     // and the wall round that corner, the other arm's
+	// Setback is how far it stands behind its line in a niche of its wall (setback), all three above less that.
+	Setback float64 `json:"setback"`
+	Z0      float64 `json:"z0"`
+	Z1      float64 `json:"z1"`
+	Line    Line    `json:"-"`
+	Name    string  `json:"name"`
+	slab    Volume  // a base unit's worktop
+	bend    *Bend   // a corner unit of two walls in its corner: where it goes round it (Analysis.cornered); nil for any other
+	end     int     // an arm of one (Arms): +1 where the corner is at the arm's end along its wall, -1 at its start
+	round   int     // and the wall round that corner, the other arm's
 }
 
 // Bend is where a corner unit of two walls (catalog.Module.TwoWalls) goes round the square corner it stands in: the
@@ -195,6 +198,9 @@ func place(cat *catalog.Catalog, line Line, run, index int, module Module, ceili
 	}
 	p := Placed{Run: run, Index: index, Kind: kind, Module: module, S0: module.At, S1: module.At + module.Width,
 		Back: module.Gap, Gap: module.Gap, Depth: module.Gap + size.Depth, Z0: size.Bottom, Z1: size.Bottom + size.Height, Line: line, Name: kind.Name}
+	if back := setback(line.niches, kind, p.S0, p.S1, p.Z1, p.Depth); back > 0 {
+		p.Setback, p.Back, p.Gap, p.Depth = back, p.Back-back, p.Gap-back, p.Depth-back
+	}
 	switch {
 	case kind.Chimney():
 		p.Z1 = ceiling
@@ -239,7 +245,7 @@ func (p Placed) FrontCentre() geom.Vec2 { return p.Fronts()[0].At }
 func (p Placed) Holds() string { return p.Kind.Holds }
 
 // Seats says whether one can sit behind the module: an island's worktop reaches over there.
-func (p Placed) Seats() bool { return p.Back < 0 }
+func (p Placed) Seats() bool { return p.Line.Wall == Island && p.Back < 0 }
 
 // Volume is a part of the room a module takes: from back to front of its line, from bottom to top.
 type Volume struct{ Back, Front, Z0, Z1 float64 }
@@ -566,6 +572,8 @@ func (a *Analysis) Corner(cat *catalog.Catalog, p Placed) (blind, door geom.Inte
 // the room sweeps, else as a walkway or as the opening is wide. A radiator keeps its own room. A window keeps
 // its glass from its sill up, a zone of no depth: in its way are the units of its own wall, however far they
 // stand off it, but for a base run (Analysis.lets); and its sill, proud of the wall, of what comes round the corner.
+// A niche keeps its mouth, a zone of no depth, from what would hang there. In a niche a window's sill, a radiator and
+// the riser stand back at its back (Recessed).
 type Keepout struct {
 	Zone geom.Rect `json:"zone"`
 	Wall int       `json:"wall"`
@@ -592,7 +600,7 @@ func keepouts(cat *catalog.Catalog, spec *Spec, walls []Wall) []Keepout {
 		before := func(back, front float64) geom.Rect {
 			return line.Rect(opening.Offset, opening.Offset+opening.Width, back, front)
 		}
-		keep := Keepout{Wall: opening.Wall, What: kind.Name, From: opening.Sill, To: opening.Sill + opening.Height, Clear: kind.Clear, Opening: i}
+		keep, back := Keepout{Wall: opening.Wall, What: kind.Name, From: opening.Sill, To: opening.Sill + opening.Height, Clear: kind.Clear, Opening: i}, Recessed(cat, spec.Room, i)
 		switch kind.Clear {
 		case catalog.ClearPassage:
 			deep := opening.Width
@@ -601,12 +609,16 @@ func keepouts(cat *catalog.Catalog, spec *Spec, walls []Wall) []Keepout {
 			}
 			keep.Zone, keep.From, keep.To = before(0, deep), 0, spec.Room.Height
 		case catalog.ClearLight:
-			// All the wall along it, however far a unit stands off; from round the corner, the glass and its sill.
+			// All the wall along it, however far a unit stands off (in a niche, its mouth); from round the corner, and in
+			// the niche, the glass and its sill.
 			keep.Zone = before(0, 0)
 			out = append(out, keep)
-			keep.Zone = before(0, Proud)
+			keep.Zone = before(-back, -back+Proud)
 		case catalog.ClearBody:
-			keep.Zone = Radiator(cat, walls[opening.Wall], opening)
+			keep.Zone = Radiator(cat, walls[opening.Wall], opening, back)
+		case catalog.ClearRecess:
+			// Its mouth: nothing hangs there with no wall behind it (lets).
+			keep.Zone = before(0, 0)
 		default:
 			continue
 		}
@@ -619,26 +631,50 @@ func keepouts(cat *catalog.Catalog, spec *Spec, walls []Wall) []Keepout {
 // sink under a window stands before its sill.
 const Proud = 0.015
 
-// Riser is the middle of a water riser on the floor and its radius.
-func Riser(cat *catalog.Catalog, wall Wall, opening Opening) (geom.Vec2, float64) {
-	radius := opening.Width / 2
-	return wall.At(opening.Offset+radius, cat.Openings[opening.Kind].Standoff+radius), radius
-}
-
-// Radiator is the floor a radiator takes before its wall.
-func Radiator(cat *catalog.Catalog, wall Wall, opening Opening) geom.Rect {
+// Stands is how far a radiator or a water riser stands out from its wall, or from the back of a niche it stands in:
+// from its standoff as deep as it is, a riser as it is wide.
+func Stands(cat *catalog.Catalog, opening Opening) (from, to float64) {
 	kind := cat.Openings[opening.Kind]
-	return wallLine(wall).Rect(opening.Offset, opening.Offset+opening.Width, kind.Standoff, kind.Standoff+kind.Depth)
+	if kind.Clear == catalog.ClearNone {
+		return kind.Standoff, kind.Standoff + opening.Width
+	}
+	return kind.Standoff, kind.Standoff + kind.Depth
 }
 
-// lets says whether a keepout lets a module stand in it, and the clearance the module keeps round it if not: a
+// Riser is the middle of a water riser on the floor and its radius, back behind its wall (Recessed) in a niche.
+func Riser(cat *catalog.Catalog, wall Wall, opening Opening, back float64) (geom.Vec2, float64) {
+	from, to := Stands(cat, opening)
+	return wall.At(opening.Offset+opening.Width/2, (from+to)/2-back), opening.Width / 2
+}
+
+// Radiator is the floor a radiator takes before its wall, back behind it (Recessed) in a niche.
+func Radiator(cat *catalog.Catalog, wall Wall, opening Opening, back float64) geom.Rect {
+	from, to := Stands(cat, opening)
+	return wallLine(wall).Rect(opening.Offset, opening.Offset+opening.Width, from-back, to-back)
+}
+
+// lets says whether a keepout lets a module stand in it, and the clearance the module keeps round it if not (aside): a
 // window lets a base unit standing at its wall (walls: a corner unit of two walls by either arm) stand before its glass
-// and its sill, its worktop warned of instead (checkSills), and asks no clearance round them but their own.
+// and its sill, its worktop warned of instead (checkSills); a niche's mouth lets what stands on the floor stand before
+// it or in it, not what hangs (no wall behind it).
 func (a *Analysis) lets(k Keepout, p Placed) (bool, float64) {
-	if k.Clear != catalog.ClearLight {
-		return false, a.clearance
+	clearance := aside(k.Clear, a.clearance)
+	switch k.Clear {
+	case catalog.ClearRecess:
+		return catalog.OnFloor(p.Kind.Row), clearance
+	case catalog.ClearLight:
+		return p.Kind.Row == catalog.RowBase && slices.Contains(p.walls(), k.Wall), clearance
 	}
-	return p.Kind.Row == catalog.RowBase && slices.Contains(p.walls(), k.Wall), 0
+	return false, clearance
+}
+
+// aside is the clearance a module keeps round what an opening keeps clear (clear), of the rules' (clearance,
+// rules.door_clearance): none round a window's glass and sill or a niche's mouth, which ask none but their own.
+func aside(clear string, clearance float64) float64 {
+	if clear == catalog.ClearLight || clear == catalog.ClearRecess {
+		return 0
+	}
+	return clearance
 }
 
 // takes is the stretch of a wall a keepout takes from a module as high and as deep as this one, with the

@@ -145,17 +145,43 @@ func Plan(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, page bool) st
 	}
 	s.add(`<polygon class="floor" points="%s"/>`, sh.poly(a.Outline...))
 	s.add(`<path class="wall" d="M%sZ M%sZ"/>`, strings.ReplaceAll(sh.poly(shell...), " ", " L"), strings.ReplaceAll(sh.poly(a.Outline...), " ", " L"))
+	// The niches go first, what stands at their backs over them.
+	var order []int
+	for _, n := range plan.Niches(cat, spec.Room) {
+		order = append(order, n.Opening)
+	}
 	for i, opening := range spec.Room.Openings {
-		kind, wall := cat.Openings[opening.Kind], walls[opening.Wall]
+		if cat.Openings[opening.Kind].Clear != catalog.ClearRecess {
+			order = append(order, i)
+		}
+	}
+	for _, i := range order {
+		opening := spec.Room.Openings[i]
+		kind, wall, back := cat.Openings[opening.Kind], walls[opening.Wall], plan.Recessed(cat, spec.Room, i)
+		at := func(s, t float64) geom.Vec2 { return wall.At(s, t-back) } // at the back of a niche it stands in
+		s0, s1 := opening.Offset, opening.Offset+opening.Width
 		s.add(`<g class="opening %s" data-opening="%d"><title>%s, wall %s</title>`, opening.Kind, i, html.EscapeString(kind.Name), plan.WallName(opening.Wall))
 		across := func(class string, t float64) {
-			s.add(`<polyline class="%s" points="%s"/>`, class, sh.poly(wall.At(opening.Offset, t), wall.At(opening.Offset+opening.Width, t)))
+			s.add(`<polyline class="%s" points="%s"/>`, class, sh.poly(at(s0, t), at(s1, t)))
 		}
 		if kind.Through() {
-			s0, s1 := opening.Offset, opening.Offset+opening.Width
-			s.add(`<polygon class="gap" points="%s"/>`, sh.poly(wall.At(s0, 0.002), wall.At(s1, 0.002), wall.At(s1, -thick-0.002), wall.At(s0, -thick-0.002)))
+			s.add(`<polygon class="gap" points="%s"/>`, sh.poly(at(s0, 0.002), at(s1, 0.002), at(s1, -thick-0.002), at(s0, -thick-0.002)))
 		}
 		switch opening.Kind {
+		case "niche":
+			// Cut across, the wall goes round it, as thick as walls are; under the cut or over it, it is dashed.
+			d := plan.NicheDepth(cat, opening)
+			reach := []geom.Vec2{at(s0-thick, -d-thick), at(s1+thick, -d-thick)}
+			if opening.Sill < cat.PlanCut && cat.PlanCut < opening.Sill+opening.Height {
+				s.add(`<polygon class="wall" points="%s"/>`, sh.poly(at(s0-thick, -thick), reach[0], reach[1], at(s1+thick, -thick)))
+				s.add(`<polygon class="floor" points="%s"/>`, sh.poly(at(s0, 0.002), at(s1, 0.002), at(s1, -d), at(s0, -d)))
+			} else {
+				s.add(`<polyline class="overhang" points="%s"/>`, sh.poly(at(s0, 0), at(s0, -d), at(s1, -d), at(s1, 0)))
+				reach = []geom.Vec2{at(s0, -d), at(s1, -d)}
+			}
+			for _, p := range reach {
+				s.grow(sh.x(p), sh.y(p))
+			}
 		case "window":
 			for _, t := range []float64{0, -thick * 0.35, -thick * 0.65, -thick} {
 				across("thin", t)
@@ -165,15 +191,15 @@ func Plan(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, page bool) st
 			across("overhang", 0)
 			across("overhang", -thick)
 		case "door":
-			at := func(v geom.Vec2) (float64, float64) { p := wall.At(v.X, v.Y); return sh.x(p), sh.y(p) }
-			s.add(`%s`, door(opening, thick, at))
+			on := func(v geom.Vec2) (float64, float64) { p := at(v.X, v.Y); return sh.x(p), sh.y(p) }
+			s.add(`%s`, door(opening, thick, on))
 			_, open, _ := opening.Leaf(thick)
-			s.grow(at(open))
+			s.grow(on(open))
 		case "radiator":
-			corners := plan.Radiator(cat, wall, opening).Corners()
+			corners := plan.Radiator(cat, wall, opening, back).Corners()
 			s.add(`<polygon class="symbol" points="%s"/>`, sh.poly(corners[:]...))
 		case "riser":
-			c, r := plan.Riser(cat, wall, opening)
+			c, r := plan.Riser(cat, wall, opening, back)
 			s.add(`<circle class="symbol" cx="%.1f" cy="%.1f" r="%.0f"/>`, sh.x(c), sh.y(c), r*1000)
 		}
 		s.add(`</g>`)
@@ -245,7 +271,7 @@ func Plan(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, page bool) st
 		if opening.Kind != "radiator" {
 			continue
 		}
-		at := plan.Radiator(cat, walls[opening.Wall], opening)
+		at := plan.Radiator(cat, walls[opening.Wall], opening, plan.Recessed(cat, spec.Room, i))
 		corners := at.Corners()
 		meets := func(part []geom.Vec2) bool { return geom.Overlap(corners[:], part) }
 		takes := func(p plan.Placed) bool { return slices.ContainsFunc(p.Parts(p.Back, p.Depth), meets) }
@@ -404,7 +430,11 @@ func module(s *svg, sh sheet, cat *catalog.Catalog, a *plan.Analysis, p plan.Pla
 		over := p.Rect(p.Back, 0).Corners()
 		s.add(`<polygon class="overhang" points="%s"/>`, sh.poly(over[:]...))
 	}
-	s.add(`<polygon class="module %s" points="%s"/>`, p.Kind.Row, sh.poly(p.Shape(math.Max(p.Back, 0), p.Depth)...))
+	from := p.Back // a unit in a niche from its back in there, an island's under its worktop's overhang
+	if p.Seats() {
+		from = 0
+	}
+	s.add(`<polygon class="module %s" points="%s"/>`, p.Kind.Row, sh.poly(p.Shape(from, p.Depth)...))
 	mid, width := (p.S0+p.S1)/2, strconv.Itoa(int(math.Round((p.S1-p.S0)*1000)))
 	at := func(ds, t float64) geom.Vec2 { return p.Line.At(mid+ds, t) }
 	switch p.Holds() {
@@ -484,12 +514,16 @@ func dimensions(s *svg, sh sheet, cat *catalog.Catalog, spec *plan.Spec, a *plan
 		stops := []float64{0, wall.Length}
 		offset := 0.32
 		for _, opening := range spec.Room.Openings {
-			if opening.Wall != i || !cat.Openings[opening.Kind].Through() {
+			kind := cat.Openings[opening.Kind]
+			if opening.Wall != i || !kind.Through() && kind.Clear != catalog.ClearRecess {
 				continue
 			}
 			stops = append(stops, opening.Offset, opening.Offset+opening.Width)
 			if opening.SwingsOut() {
 				offset = math.Max(offset, opening.Width+beyond) // clear of the open leaf
+			}
+			if kind.Clear == catalog.ClearRecess {
+				offset = math.Max(offset, plan.NicheDepth(cat, opening)+beyond) // clear of the wall round a niche
 			}
 		}
 		sort.Float64s(stops)
@@ -582,22 +616,47 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 			round[[2]int{p.Run, p.Index}] = bend.Round.Wall == wall
 		}
 	}
+	// A bar counter at the wall (plan.AtWall) is seen at it, its top, legs and brackets, and measured: how high its top is
+	// and where along the wall it runs. Its stools stand free in the room.
+	bars, barTops, barEnds := map[int]*plan.Bar{}, []float64{}, []float64{}
+	for k, bar := range a.Bars {
+		for _, stretch := range plan.AtWall(cat, w, &bar) {
+			bars[bar.Item] = &a.Bars[k]
+			barTops = append(barTops, bar.Height*1000)
+			barEnds = append(barEnds, (w.Length-stretch.Lo)*1000, (w.Length-stretch.Hi)*1000)
+		}
+	}
 	// on is a point of the wall, along it and up, on the drawing.
 	on := func(s, z float64) [2]float64 { return [2]float64{(w.Length - s) * 1000, (height - z) * 1000} }
 	var faces []face
 	normal := scene.Vec3{X: w.Normal.X, Y: w.Normal.Y}
 	for _, o := range sc.Objects {
 		unit := [2]int{o.Run, o.Index}
-		if !(o.Wall == wall && o.ID != fmt.Sprintf("wall:%d", wall) && o.ID != fmt.Sprintf("shell:%d", wall) || o.Run >= 0 && (onWall[o.Run] || round[unit])) {
+		bar := bars[o.Item]
+		if o.Class != "bar" {
+			bar = nil
+		}
+		if !(o.Wall == wall && o.ID != fmt.Sprintf("wall:%d", wall) && o.ID != fmt.Sprintf("shell:%d", wall) || o.Run >= 0 && (onWall[o.Run] || round[unit]) || bar != nil) {
 			continue
 		}
 		facing := 0.98 // a face of the wall's units faces the room, one of a corner unit's slant at a slant
 		if bent[unit] {
 			facing = 0.5
 		}
+		if bar != nil {
+			facing = 0.01 // a counter's top at any angle to the wall, round its curve too, and its round legs
+		}
+		if o.Opening >= 0 && cat.Openings[spec.Room.Openings[o.Opening].Kind].Clear == catalog.ClearRecess {
+			// A niche is its mouth, of the wall's colour, behind all that stands in it.
+			if n := spec.Room.Openings[o.Opening]; o.Sample && o.Class == "wall" {
+				faces = append(faces, face{fill: sc.Materials["walls"].Colour, object: o, depth: -plan.NicheDepth(cat, n) - cat.WallThickness,
+					points: [][2]float64{on(n.Offset, n.Sill), on(n.Offset+n.Width, n.Sill), on(n.Offset+n.Width, n.Sill+n.Height), on(n.Offset, n.Sill+n.Height)}})
+			}
+			continue
+		}
 		if o.Opening >= 0 && spec.Room.Openings[o.Opening].Kind == "riser" {
 			// A pipe is seen as wide as it is, though only a strip of it faces the room.
-			centre, r := plan.Riser(cat, w, spec.Room.Openings[o.Opening])
+			centre, r := plan.Riser(cat, w, spec.Room.Openings[o.Opening], plan.Recessed(cat, spec.Room, o.Opening))
 			local := centre.Sub(w.A)
 			s, t := local.Dot(w.Dir), local.Dot(w.Normal)
 			faces = append(faces, face{fill: sc.Materials["pipe"].Colour, object: o, depth: t + r, points: [][2]float64{on(s-r, 0), on(s+r, 0), on(s+r, height), on(s-r, height)}})
@@ -607,17 +666,29 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 			if !m.Quads || m.Unseen {
 				continue
 			}
+			var seen []int // the first vertices of its quads that face the room
 			for v := 0; v+3 < len(m.Positions)/3; v += 4 {
-				n := scene.Vec3{X: float64(m.Normals[3*v]), Y: float64(m.Normals[3*v+1]), Z: float64(m.Normals[3*v+2])}
-				if n.Dot(normal) < facing {
-					continue
+				if facet(m, v).Dot(normal) >= facing {
+					seen = append(seen, v)
 				}
-				q := face{fill: sc.Materials[m.Material].Colour, object: o}
-				for k := range 4 {
-					p := geom.Vec2{X: float64(m.Positions[3*(v+k)]), Y: float64(m.Positions[3*(v+k)+1])}
-					local := p.Sub(w.A)
-					q.points = append(q.points, on(local.Dot(w.Dir), float64(m.Positions[3*(v+k)+2])))
-					q.depth = local.Dot(w.Normal)
+			}
+			for _, surface := range surfaces(m, seen) {
+				q := face{fill: sc.Materials[m.Material].Colour, object: o, depth: math.Inf(-1)}
+				var points []geom.Vec2
+				for _, v := range surface {
+					for k := range 4 {
+						p := geom.Vec2{X: float64(m.Positions[3*(v+k)]), Y: float64(m.Positions[3*(v+k)+1])}
+						local := p.Sub(w.A)
+						at := on(local.Dot(w.Dir), float64(m.Positions[3*(v+k)+2]))
+						points = append(points, geom.Vec2{X: at[0], Y: at[1]})
+						q.depth = math.Max(q.depth, local.Dot(w.Normal))
+					}
+				}
+				if len(surface) > 1 {
+					points = geom.Hull(points) // seen whole, round its curve
+				}
+				for _, p := range points {
+					q.points = append(q.points, [2]float64{p.X, p.Y})
 				}
 				faces = append(faces, q)
 			}
@@ -646,7 +717,7 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 				s.add(`</g>`)
 			}
 			open = q.object.ID
-			s.add(`<g class="face-group" data-run="%d" data-index="%d" data-opening="%d"><title>%s</title>`, q.object.Run, q.object.Index, q.object.Opening, html.EscapeString(q.object.Label))
+			s.add(`<g class="face-group" data-run="%d" data-index="%d" data-opening="%d" data-item="%d"><title>%s</title>`, q.object.Run, q.object.Index, q.object.Opening, q.object.Item, html.EscapeString(q.object.Label))
 		}
 		points := make([]string, len(q.points))
 		for k, p := range q.points {
@@ -664,7 +735,7 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 	s.add(`<line class="line ground" x1="0" y1="%.0f" x2="%.0f" y2="%.0f"/>`, height*1000, w.Length*1000, height*1000)
 	// The units' widths along the floor, and at the side the heights they reach.
 	var widths, upper []float64
-	heights := []float64{0, height * 1000}
+	heights := append([]float64{0, height * 1000}, barTops...)
 	for _, p := range arms(a.Placed) {
 		if p.Line.Wall != wall {
 			continue
@@ -673,6 +744,11 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 		heights = append(heights, p.Z1*1000)
 		if p.Kind.Row == catalog.RowBase {
 			heights = append(heights, cat.Kitchen.Base.Plinth*1000, p.Slab().Z0*1000)
+		}
+	}
+	for _, n := range plan.Niches(cat, spec.Room) {
+		if n.Wall == wall {
+			heights = append(heights, n.Z0*1000, math.Min(n.Z1, height)*1000) // what fits in it
 		}
 	}
 	for _, unit := range arms(a.Uppers) {
@@ -688,7 +764,7 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 	}
 	below := height*1000 + 260 + chain(s, widths, height*1000+260, height*1000, true) + 140
 	// Under the widths, how far each edge along the wall is from the corner the plan measures from.
-	edges := append(slices.Clone(widths), upper...)
+	edges := slices.Concat(widths, upper, barEnds)
 	for _, opening := range spec.Room.Openings {
 		if opening.Wall == wall {
 			edges = append(edges, (w.Length-opening.Offset)*1000, (w.Length-opening.Offset-opening.Width)*1000)
@@ -705,6 +781,69 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 	s.add(`<text class="title" x="0" y="%.0f">Wall %s · %d mm</text>`, title, plan.WallName(wall), int(math.Round(w.Length*1000)))
 	s.grow(0, title-140)
 	return s.done(150)
+}
+
+// facet is the way the quad of a mesh from a vertex faces: the mean of its corners' normals, which differ along a
+// round surface.
+func facet(m *scene.Mesh, v int) scene.Vec3 {
+	var n scene.Vec3
+	for k := range 4 {
+		n = n.Add(scene.Vec3{X: float64(m.Normals[3*(v+k)]), Y: float64(m.Normals[3*(v+k)+1]), Z: float64(m.Normals[3*(v+k)+2])})
+	}
+	return n.Unit()
+}
+
+// smooth is how little two quads that meet along an edge may turn from one another and be strips of one round surface
+// (cos 30°): a round leg's, a rounded counter's end; flat faces side by side, and corners, stay faces of their own.
+const smooth = 0.866
+
+// surfaces are the quads of a mesh (by their first vertices) gathered into the surfaces they make: each quad its own,
+// but strips of a round surface, that meet along an edge and turn a little from one another (smooth), one.
+func surfaces(m *scene.Mesh, quads []int) [][]int {
+	corner := func(v, k int) scene.Vec3 {
+		return scene.Vec3{X: float64(m.Positions[3*(v+k)]), Y: float64(m.Positions[3*(v+k)+1]), Z: float64(m.Positions[3*(v+k)+2])}
+	}
+	meet := func(a, b int) bool {
+		shared := 0
+		for i := range 4 {
+			for j := range 4 {
+				if corner(a, i).Sub(corner(b, j)).Len() < 1e-6 {
+					shared++
+				}
+			}
+		}
+		turn := facet(m, a).Dot(facet(m, b))
+		return shared >= 2 && turn >= smooth && turn < 1-1e-9
+	}
+	group := make([]int, len(quads)) // each quad's surface, by the first quad of it
+	for i := range quads {
+		group[i] = i
+	}
+	var root func(i int) int
+	root = func(i int) int {
+		for group[i] != i {
+			i = group[i]
+		}
+		return i
+	}
+	for i := range quads {
+		for j := range i {
+			if meet(quads[i], quads[j]) {
+				group[root(i)] = root(j)
+			}
+		}
+	}
+	var out [][]int
+	at := map[int]int{}
+	for i, v := range quads {
+		r := root(i)
+		if _, ok := at[r]; !ok {
+			at[r] = len(out)
+			out = append(out, nil)
+		}
+		out[at[r]] = append(out[at[r]], v)
+	}
+	return out
 }
 
 // arms are the units as they stand at each wall they stand at (plan.Placed.Arms): a corner unit of two walls at both.

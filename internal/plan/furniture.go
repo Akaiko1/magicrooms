@@ -421,7 +421,7 @@ func (a *Analysis) fixtures(cat *catalog.Catalog, spec *Spec) []Fixture {
 		if opening.Kind != "riser" {
 			continue
 		}
-		centre, radius := Riser(cat, a.Walls[opening.Wall], opening)
+		centre, radius := Riser(cat, a.Walls[opening.Wall], opening, Recessed(cat, spec.Room, i))
 		out = append(out, Fixture{a.theOpening(cat, spec, i), geom.Circle(centre, radius, LegCorners), 0, a.ceiling})
 	}
 	for _, p := range a.Placed {
@@ -490,7 +490,7 @@ func (a *Analysis) kneeRoom(p piece, units []body) (float64, bool) {
 		return 0, false
 	}
 	facing, centre, knees := p.rect.Dir.Left(), p.rect.Centre(), p.height
-	stop := rayTo(centre, facing, a.Outline)
+	stop := rayInside(centre, facing, a.Outline)
 	stopAt := func(b body) {
 		if b.z0-1e-6 <= knees && knees < b.z1-1e-6 {
 			stop = math.Min(stop, rayTo(centre, facing, b.outline))
@@ -543,7 +543,7 @@ func (a *Analysis) checkBars(cat *catalog.Catalog, spec *Spec, units []body, fix
 			continue
 		}
 		bar := a.barOf(p.item)
-		bar.Brackets = a.bracketsOf(cat, bar, func(b body) bool {
+		bar.Brackets = a.bracketsOf(cat, spec.Room, bar, func(b body) bool {
 			if collide([]body{b}, units) || a.blocks([]body{b}, nil) != nil || slices.ContainsFunc(fixtures, func(f Fixture) bool { return collide([]body{b}, f.body()) }) {
 				return false
 			}

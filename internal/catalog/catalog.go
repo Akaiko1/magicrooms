@@ -37,6 +37,7 @@ type Catalog struct {
 	Shapes        []Shape                `json:"shapes"`
 	Height        Param                  `json:"height"`
 	WallThickness float64                `json:"wall_thickness"`
+	PlanCut       float64                `json:"plan_cut"` // how high the plan is drawn at: a niche across it is cut, any other dashed
 	Openings      map[string]OpeningKind `json:"openings"`
 	Spaces        []Space                `json:"spaces"`
 	classByKey    map[string]Class
@@ -636,14 +637,24 @@ type OpeningKind struct {
 	Height   float64 `yaml:"height" json:"height"` // none for a riser: it runs from the floor to the ceiling
 	Sill     float64 `yaml:"sill" json:"sill"`
 	Rise     float64 `yaml:"rise" json:"rise"`
-	Depth    float64 `yaml:"depth" json:"depth"`       // a radiator's: none for anything else, a riser as deep as it is wide
+	Depth    float64 `yaml:"depth" json:"depth"`       // a radiator's, a niche's (a new one's): none for anything else, a riser as deep as it is wide
+	Deepest  float64 `yaml:"deepest" json:"deepest"`   // a niche's: the deepest one may go
 	Standoff float64 `yaml:"standoff" json:"standoff"` // how far from the wall it stands
 	Clear    string  `yaml:"-" json:"clear"`           // set on loading (openings)
 }
 
 // openings are what can stand in a wall, in the order of the form, each with what of the room before it stays
-// clear. They are the code's: they go with how an opening is drawn and cut in the wall.
-var openings = []struct{ kind, clear string }{{"door", ClearPassage}, {"arch", ClearPassage}, {"window", ClearLight}, {"radiator", ClearBody}, {"riser", ClearNone}}
+// clear. They are the code's: they go with how an opening is drawn and cut in the wall. An optional one a catalog
+// of an earlier version has not got is not offered.
+var openings = []struct {
+	kind, clear string
+	optional    bool
+}{{"door", ClearPassage, false}, {"arch", ClearPassage, false}, {"window", ClearLight, false}, {"radiator", ClearBody, false}, {"riser", ClearNone, false}, {"niche", ClearRecess, true}}
+
+// OpeningKinds are the kinds of openings the catalog has, in the order of the form: all but an optional one it lacks.
+func (cat *Catalog) OpeningKinds() []string {
+	return slices.DeleteFunc(slices.Clone(OpeningKeys), func(kind string) bool { _, ok := cat.Openings[kind]; return !ok })
+}
 
 // OpeningKeys are the kinds of openings.
 var OpeningKeys = func() []string {
@@ -660,6 +671,7 @@ const (
 	ClearLight   = "light"   // the wall before its glass
 	ClearBody    = "body"    // what it takes itself
 	ClearNone    = "none"
+	ClearRecess  = "recess" // a niche: the wall it opens in, which nothing hangs on (what stands in it keeps its own)
 )
 
 // Through says whether the opening is a hole in the wall.
@@ -747,6 +759,7 @@ func Load(dir string) (*Catalog, error) {
 		Shapes        []Shape                `yaml:"shapes"`
 		Height        Param                  `yaml:"height"`
 		WallThickness float64                `yaml:"wall_thickness"`
+		PlanCut       float64                `yaml:"plan_cut"`
 		Openings      map[string]OpeningKind `yaml:"openings"`
 	}
 	var spaces struct {
@@ -771,7 +784,7 @@ func Load(dir string) (*Catalog, error) {
 	cat.Classes, cat.Modules, cat.Zones, cat.Appliances = classes.Classes, modules.Modules, appliances.Zones, appliances.Appliances
 	cat.Materials, cat.Finishes, cat.Colours = materials.Materials, materials.Finishes, materials.Colours
 	cat.Textures = textures.Textures
-	cat.Shapes, cat.Height, cat.WallThickness, cat.Openings = rooms.Shapes, rooms.Height, rooms.WallThickness, rooms.Openings
+	cat.Shapes, cat.Height, cat.WallThickness, cat.PlanCut, cat.Openings = rooms.Shapes, rooms.Height, rooms.WallThickness, rooms.PlanCut, rooms.Openings
 	cat.Spaces = spaces.Spaces
 	// Lists that may be left out are lists still: the page reads them as such.
 	cat.Colours, cat.Textures = append([]NamedColour{}, cat.Colours...), append([]Texture{}, cat.Textures...)
@@ -1644,6 +1657,9 @@ func (cat *Catalog) checkRooms() error {
 	if err := positive(RoomsFile, "wall_thickness", cat.WallThickness); err != nil {
 		return err
 	}
+	if _, niches := cat.Openings["niche"]; (niches || cat.PlanCut != 0) && !(cat.PlanCut > 0 && cat.PlanCut < cat.Height.Min) {
+		return fileError(RoomsFile, "plan_cut", "%g: above 0 and under the lowest ceiling, height.min %g, with niches (it says how the plan draws them)", cat.PlanCut, cat.Height.Min)
+	}
 	for _, kind := range slices.Sorted(maps.Keys(cat.Openings)) {
 		if err := oneOf(RoomsFile, "openings."+kind, kind, OpeningKeys); err != nil {
 			return err
@@ -1652,6 +1668,9 @@ func (cat *Catalog) checkRooms() error {
 	for _, known := range openings {
 		kind := known.kind
 		opening, ok := cat.Openings[kind]
+		if !ok && known.optional {
+			continue
+		}
 		if !ok || opening.Name == "" {
 			return fileError(RoomsFile, "openings."+kind, "it is required, with a name")
 		}
@@ -1672,8 +1691,11 @@ func (cat *Catalog) checkRooms() error {
 		if opening.Clear == ClearNone && (opening.Height != 0 || opening.Sill != 0) {
 			return fileError(RoomsFile, "openings."+kind, "height %g, sill %g: a riser runs from the floor to the ceiling, with neither", opening.Height, opening.Sill)
 		}
-		if opening.Standoff < 0 || opening.Depth < 0 || (opening.Clear == ClearBody) != (opening.Depth > 0) {
-			return fileError(RoomsFile, "openings."+kind, "standoff %g, depth %g: a standoff of 0 or more; a depth above 0 for a radiator, none for anything else (a riser is as deep as it is wide)", opening.Standoff, opening.Depth)
+		if deep := opening.Clear == ClearBody || opening.Clear == ClearRecess; opening.Standoff < 0 || opening.Depth < 0 || deep != (opening.Depth > 0) {
+			return fileError(RoomsFile, "openings."+kind, "standoff %g, depth %g: a standoff of 0 or more; a depth above 0 for a radiator and a niche, none for anything else (a riser is as deep as it is wide)", opening.Standoff, opening.Depth)
+		}
+		if recess := opening.Clear == ClearRecess; recess != (opening.Deepest > 0) || recess && opening.Deepest < opening.Depth {
+			return fileError(RoomsFile, "openings."+kind, "deepest %g: a niche's, no shallower than its depth %g; none for anything else", opening.Deepest, opening.Depth)
 		}
 	}
 	return nil

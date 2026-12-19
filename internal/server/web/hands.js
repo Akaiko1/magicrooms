@@ -1,9 +1,9 @@
 // Moving things by hand, the same in the 3D view and on the plan: a press on a thing selects it, a drag moves it by
 // the placing rules (edit.js) and shows where it would stand, a thing taken from the tray is put down where it is
 // dropped. A view (viewer.js, plan.js) turns the pointer into a point of the room and draws the preview.
-import { NO_ROOM, at, carry, dragged, local, stand, track } from "./edit.js";
+import { NO_ROOM, at, carry, dragged, local, stand, track, unstood } from "./edit.js";
 import { el, mm } from "./dom.js";
-import { SEATS, fits, furnish } from "./edits.js";
+import { SEATS, furnish, unfit } from "./edits.js";
 
 const LABEL_OVER = 0.05; // m the measures stand over the worktop, or under what hangs on the wall
 
@@ -108,7 +108,7 @@ export class Hands {
   unit(e, view, ref, point) {
     const { lay } = this, module = lay.moduleAt(ref), line = lay.lineOf(ref.run), own = lay.placedAt(ref), { s, t } = local(line, point);
     // Held at the point taken, whose height, depth and place along it the moves are read by (aim).
-    const drag = { module, from: ref, grab: s - own.s0, behind: own.unit.front - t, height: point.z ?? 0, line: lay.alone(ref.run) ? null : line };
+    const drag = { module, from: ref, grab: s - own.s0, behind: own.unit.front - t, taken: { key: line.key, t }, height: point.z ?? 0, line: lay.alone(ref.run) ? null : line };
     let placed = null;
     this.follow(e, {
       click: () => this.app.select(ref),
@@ -125,8 +125,9 @@ export class Hands {
   // 3D, where a pointer moving across the screen also moves towards the camera or away from it, it slides along the
   // line it is on (drag.line), or another when the pointer is over that one's units, the pointer read on that line's
   // plane (View.linePoint) from the very move that takes it, as far behind the front the unit has there as it is
-  // held behind its own. Where that height cannot be read (the pointer's ray points away from it or runs along it, or
-  // meets it far past the room: View.onPlane) it keeps to its line.
+  // held behind its own; on the line it was taken from, through the point it was taken at (drag.taken), wherever along
+  // it the unit then stands, sunk in a recess or not. Where that height cannot be read (the pointer's ray points away
+  // from it or runs along it, or meets it far past the room: View.onPlane) it keeps to its line.
   aim(view, lay, drag, ev) {
     const unit = lay.unit(drag.module), { clientX: x, clientY: y } = ev, over = view.planPoint(x, y, drag.height);
     const other = over && lay.target(over, unit, drag.from);
@@ -134,7 +135,8 @@ export class Hands {
     if (!view.flat && line) {
       const gone = other && drag.line && other.away === 0 && other.line.key !== drag.line.key && lay.reached(drag.line, over, unit).away > 0;
       if (drag.line && !gone) line = drag.line;
-      point = view.linePoint(x, y, line, lay.unitOn(drag.module, line).front - drag.behind, drag.height);
+      const t = line.key === drag.taken?.key ? drag.taken.t : lay.unitOn(drag.module, line).front - drag.behind;
+      point = view.linePoint(x, y, line, t, drag.height);
     }
     if (!point) return null;
     const placed = lay.drag({ ...drag, point, line, free: !line, metresPerPixel: view.metresPerPixel(point, drag.height), fine: ev.altKey });
@@ -144,11 +146,11 @@ export class Hands {
   }
 
   // placedPreview is what a view draws of a placement (Layout.place and its like): the unit at its new place, what
-  // steps aside for it, the free stretches either side.
+  // steps aside for it, the free stretches either side; each as it stands where it goes, sunk in a recess there.
   placedPreview(lay, { line, at: s, unit, ok, moves, labels }, from) {
-    const moved = (ref, l, s0, { gap }) => ({ ref: { type: "module", run: ref.run, index: ref.index }, from: lay.frameAt({ ...ref, type: "module" }), to: lay.frameOn(l, s0, gap) });
+    const moved = (ref, l, s0, u) => ({ ref: { type: "module", run: ref.run, index: ref.index }, from: lay.frameAt({ ...ref, type: "module" }), to: lay.frameOn(l, s0, lay.sunk(l, s0, u).gap) });
     return {
-      ok, ghost: !from, shapes: lay.unitShapes(line, s, unit), labels: measured(line, labels, unit.front),
+      ok, ghost: !from, shapes: lay.unitShapes(line, s, unit), labels: measured(line, labels, lay.sunk(line, s, unit).front),
       labelZ: unit.floor ? Math.min(unit.z1, lay.worktop) + LABEL_OVER : unit.z0 - LABEL_OVER,
       moves: [...moves.map((m) => moved(m, m.line, m.at, m.unit)), ...(from ? [moved(from, line, s, unit)] : [])],
     };
@@ -180,7 +182,7 @@ export class Hands {
   piece(e, view, ref, point) {
     const { lay } = this, height = point.z ?? 0, start = view.planPoint(e.clientX, e.clientY, height), own = lay.frameAt(ref);
     const pick = () => { if (ref.type !== "run") this.app.select(ref); };
-    let delta = null, ok = true;
+    let delta = null, why = "";
     this.follow(e, {
       click: pick,
       start: pick,
@@ -189,11 +191,11 @@ export class Hands {
         if (!now || !start) return;
         delta = lay.stepped(start, now, ev.altKey);
         const still = !delta.x && !delta.y;
-        ok = still || fits(lay, ref, delta);
+        why = still ? "" : unfit(lay, ref, delta);
         const to = !still && ref.type === "chair" ? lay.seatFrame(ref.item, lay.chairMove(ref.item, ref.chair, delta).seat) : { ...own, x: own.x + delta.x, y: own.y + delta.y };
-        view.preview(carriedPreview(lay, ref, to, ok));
+        view.preview(carriedPreview(lay, ref, to, !why));
       },
-      drop: () => (delta?.x || delta?.y ? this.land(view, { ok }, () => this.app.edits.shift(ref, delta)) : view.clearPreview()),
+      drop: () => (delta?.x || delta?.y ? this.land(view, { ok: !why, why }, () => this.app.edits.shift(ref, delta)) : view.clearPreview()),
       clear: () => view.clearPreview(),
     });
   }
@@ -280,7 +282,7 @@ export class Hands {
     }
     return { drag: {}, put: ({ point, fine }) => edits.addItems(what, point, fine), aim: (view, ev) => {
       const point = floor(view, ev), all = point && furnish(lay, what, point, ev.altKey);
-      return all && show(view, { ok: stand(all), point, fine: ev.altKey }, all.flatMap((p) => p.pieces));
+      return all && show(view, { ok: stand(all), why: unstood(all), point, fine: ev.altKey }, all.flatMap((p) => p.pieces));
     } };
   }
 }

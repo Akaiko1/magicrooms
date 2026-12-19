@@ -168,7 +168,7 @@ func (b *builder) object(id, class, label string, run, index int, surface string
 	return o
 }
 
-// room: the floor, the ceiling and the walls with their openings cut out.
+// room: the floor, the ceiling and the walls with their openings and niches cut out, the niches with what is in them.
 func (b *builder) room() {
 	height, thick := b.spec.Room.Height, b.cat.WallThickness
 	b.object("floor", "floor", "Floor", -1, -1, "floor").mesh("floor").Polygon(b.a.Outline, 0, true)
@@ -178,44 +178,98 @@ func (b *builder) room() {
 		shell := b.object(fmt.Sprintf("shell:%d", i), "wall", "Wall "+plan.WallName(i), -1, -1, "walls")
 		inner.Wall, shell.Wall, shell.Sample = i, i, false
 		f := Frame{Origin: wall.A, U: wall.Dir}
-		face, out := inner.mesh("walls"), shell.mesh("walls")
-		var holes []plan.Opening
-		for _, opening := range b.spec.Room.Openings {
-			if opening.Wall == i && b.cat.Openings[opening.Kind].Through() {
-				holes = append(holes, opening)
-			}
-		}
-		slices.SortFunc(holes, func(x, y plan.Opening) int { return cmp.Compare(x.Offset, y.Offset) })
-		const onlyFront = FaceBack | FaceLeft | FaceRight | FaceTop | FaceBottom
-		piece := func(s0, s1, z0, z1 float64) {
-			if s1-s0 < 1e-6 || z1-z0 < 1e-6 {
-				return
-			}
-			face.Box(f, s0, s1, -thick, 0, z0, z1, onlyFront)
-			out.Box(f, s0, s1, -thick, 0, z0, z1, FaceFront|FaceLeft|FaceRight|FaceBottom|FaceTop)
-		}
-		cursor := 0.0
-		for _, hole := range holes {
-			end, top := hole.Offset+hole.Width, hole.Sill+hole.Height
-			piece(cursor, hole.Offset, 0, height)
-			piece(hole.Offset, end, 0, hole.Sill)
-			piece(hole.Offset, end, top, height)
-			cursor = math.Max(cursor, end)
-			if hole.Kind == "arch" {
-				b.spandrels(face, out, f, hole)
-				continue // its reveals are the arch's own lining
-			}
-			const reveal = 0.001
-			face.Box(f, hole.Offset-reveal, hole.Offset, -thick, 0, hole.Sill, top, ^FaceRight&0x3f)
-			face.Box(f, end, end+reveal, -thick, 0, hole.Sill, top, ^FaceLeft&0x3f)
-			face.Box(f, hole.Offset, end, -thick, 0, top, top+reveal, ^FaceBottom&0x3f)
-			if hole.Sill > 0 {
-				face.Box(f, hole.Offset, end, -thick, 0, hole.Sill-reveal, hole.Sill, ^FaceTop&0x3f)
-			}
-		}
-		piece(cursor, wall.Length, 0, height)
-		out.Box(f, 0, wall.Length, -thick, 0, height, height+0.001, ^FaceTop&0x3f)
+		b.cut(inner.mesh("walls"), shell.mesh("walls"), f, 0, wall.Length, 0, height, plan.Holes(b.cat, b.spec.Room, i, -1))
+		shell.mesh("walls").Box(f, 0, wall.Length, -thick, 0, height, height+0.001, ^FaceTop&0x3f)
 	}
+	for _, n := range plan.Niches(b.cat, b.spec.Room) {
+		b.niche(n)
+	}
+}
+
+// cut builds a wall from s0 to s1 along f and from z0 to z1 up, as thick as walls are behind f's line, round the holes
+// in it, one over another as well (a window over a niche): its face and its shell outside, in columns between the
+// holes' sides, each from hole to hole up it, and the reveals of each hole but an arch's (its lining) and a niche's (its
+// sides).
+func (b *builder) cut(face, out *Mesh, f Frame, s0, s1, z0, z1 float64, holes []plan.Opening) {
+	thick := b.cat.WallThickness
+	const onlyFront = FaceBack | FaceLeft | FaceRight | FaceTop | FaceBottom
+	piece := func(s0, s1, z0, z1 float64) {
+		if s1-s0 < 1e-6 || z1-z0 < 1e-6 {
+			return
+		}
+		face.Box(f, s0, s1, -thick, 0, z0, z1, onlyFront)
+		out.Box(f, s0, s1, -thick, 0, z0, z1, FaceFront|FaceLeft|FaceRight|FaceBottom|FaceTop)
+	}
+	up := slices.Clone(holes)
+	slices.SortFunc(up, func(x, y plan.Opening) int { return cmp.Compare(x.Sill, y.Sill) })
+	sides := []float64{s0, s1}
+	for _, hole := range holes {
+		sides = append(sides, math.Max(s0, math.Min(s1, hole.Offset)), math.Max(s0, math.Min(s1, hole.Offset+hole.Width)))
+	}
+	slices.Sort(sides)
+	for k := range sides[1:] {
+		lo, hi, z := sides[k], sides[k+1], z0
+		for _, hole := range up {
+			if hole.Offset <= lo+1e-9 && hi <= hole.Offset+hole.Width+1e-9 {
+				piece(lo, hi, z, hole.Sill)
+				z = math.Max(z, hole.Sill+hole.Height)
+			}
+		}
+		piece(lo, hi, z, z1)
+	}
+	for _, hole := range holes {
+		end, top := hole.Offset+hole.Width, hole.Sill+hole.Height
+		switch {
+		case hole.Kind == "arch":
+			b.spandrels(face, out, f, hole)
+			continue // its reveals are the arch's own lining
+		case b.cat.Openings[hole.Kind].Clear == catalog.ClearRecess:
+			continue // its sides are the niche's own
+		}
+		const reveal = 0.001
+		face.Box(f, hole.Offset-reveal, hole.Offset, -thick, 0, hole.Sill, top, ^FaceRight&0x3f)
+		face.Box(f, end, end+reveal, -thick, 0, hole.Sill, top, ^FaceLeft&0x3f)
+		face.Box(f, hole.Offset, end, -thick, 0, top, top+reveal, ^FaceBottom&0x3f)
+		if hole.Sill > 0 {
+			face.Box(f, hole.Offset, end, -thick, 0, hole.Sill-reveal, hole.Sill, ^FaceTop&0x3f)
+		}
+	}
+}
+
+// niche: a niche's sides, its top and its bottom, the floor going on into one from the floor and the ceiling into one up
+// to it, the wall at its back with the windows in it cut out, and outside the shell round it as thick as walls are. It is
+// of the wall, picked as the niche.
+func (b *builder) niche(n plan.Niche) {
+	height, thick, d := b.spec.Room.Height, b.cat.WallThickness, n.Depth
+	wall, opening := b.a.Walls[n.Wall], b.spec.Room.Openings[n.Opening]
+	id, name := fmt.Sprintf("opening:%d", n.Opening), b.cat.Openings[opening.Kind].Name
+	inner, shell := b.object(id, "wall", name, -1, -1, "walls"), b.object(id+":shell", "wall", name, -1, -1, "walls")
+	inner.Wall, inner.Opening, shell.Wall, shell.Opening, shell.Sample = n.Wall, n.Opening, n.Wall, n.Opening, false
+	face, out := inner.mesh("walls"), shell.mesh("walls")
+	f, back := Frame{Origin: wall.A, U: wall.Dir}, Frame{Origin: wall.A.Sub(wall.Normal.Scale(d)), U: wall.Dir}
+	b.cut(face, out, back, n.S0, n.S1, n.Z0, n.Z1, plan.Holes(b.cat, b.spec.Room, n.Wall, n.Opening))
+	const reveal = 0.001
+	face.Box(f, n.S0-reveal, n.S0, -d, 0, n.Z0, n.Z1, ^FaceRight&0x3f)
+	face.Box(f, n.S1, n.S1+reveal, -d, 0, n.Z0, n.Z1, ^FaceLeft&0x3f)
+	if n.Z1 < height-1e-6 {
+		face.Box(f, n.S0, n.S1, -d, 0, n.Z1, n.Z1+reveal, ^FaceBottom&0x3f)
+	} else {
+		over := b.object(id+":ceiling", "ceiling", "Ceiling", -1, -1, "")
+		over.Opening = n.Opening
+		over.mesh("ceiling").quad(f.At(n.S0, 0, height), f.At(n.S1, 0, height), f.At(n.S1, -d, height), f.At(n.S0, -d, height), Vec3{Z: -1}, n.S0, -d)
+	}
+	if n.Z0 > 1e-6 {
+		face.Box(f, n.S0, n.S1, -d, 0, n.Z0-reveal, n.Z0, ^FaceTop&0x3f)
+	} else {
+		under := b.object(id+":floor", "floor", "Floor", -1, -1, "floor")
+		under.Opening = n.Opening
+		under.mesh("floor").quad(f.At(n.S0, -d, 0), f.At(n.S1, -d, 0), f.At(n.S1, 0, 0), f.At(n.S0, 0, 0), Vec3{Z: 1}, n.S0, -d)
+	}
+	z0, z1 := math.Max(0, n.Z0-thick), math.Min(height, n.Z1+thick)
+	out.Box(f, n.S0-thick, n.S0, -d-thick, -thick, z0, z1, FaceFront|FaceRight)
+	out.Box(f, n.S1, n.S1+thick, -d-thick, -thick, z0, z1, FaceFront|FaceLeft)
+	out.Box(f, n.S0, n.S1, -d-thick, -thick, n.Z1, z1, FaceFront|FaceLeft|FaceRight|FaceBottom)
+	out.Box(f, n.S0, n.S1, -d-thick, -thick, z0, n.Z0, FaceFront|FaceLeft|FaceRight|FaceTop)
 }
 
 // spandrels fill a wall, inside and out, between an arch's curve and the top of its opening.
@@ -289,12 +343,15 @@ func (b *builder) arch(o *Object, f Frame, arch plan.Opening, wall plan.Wall) {
 	o.mesh("floor").quad(f.At(s0, -thick, 0), f.At(s1, -thick, 0), f.At(s1, 0, 0), f.At(s0, 0, 0), Vec3{Z: 1}, s0, -thick)
 }
 
-// openings: doors, arches, windows, radiators and the water riser.
+// openings: doors, arches, windows, radiators and the water riser (a niche is of its wall: room).
 func (b *builder) openings() {
 	thick := b.cat.WallThickness
 	for i, opening := range b.spec.Room.Openings {
-		wall := b.a.Walls[opening.Wall]
-		f := Frame{Origin: wall.A, U: wall.Dir}
+		if b.cat.Openings[opening.Kind].Clear == catalog.ClearRecess {
+			continue
+		}
+		wall, back := b.a.Walls[opening.Wall], plan.Recessed(b.cat, b.spec.Room, i)
+		f := Frame{Origin: wall.A.Sub(wall.Normal.Scale(back)), U: wall.Dir} // at the back of a niche it stands in
 		s0, s1 := opening.Offset, opening.Offset+opening.Width
 		z0, z1 := opening.Sill, opening.Sill+opening.Height
 		o := b.object(fmt.Sprintf("opening:%d", i), opening.Kind, b.cat.Openings[opening.Kind].Name, -1, -1, "")
@@ -337,7 +394,7 @@ func (b *builder) openings() {
 		case "arch":
 			b.arch(o, f, opening, wall)
 		case "radiator":
-			metal, at := o.mesh("radiator"), plan.Radiator(b.cat, wall, opening)
+			metal, at := o.mesh("radiator"), plan.Radiator(b.cat, wall, opening, back)
 			rf := Frame{Origin: at.Origin, U: at.Dir}
 			const fin = 0.025
 			metal.Box(rf, 0, at.Length, 0, at.Depth*0.6, z0, z1, FaceBack)
@@ -345,7 +402,7 @@ func (b *builder) openings() {
 				metal.Box(rf, s, s+fin, at.Depth*0.6, at.Depth, z0+0.02, z1-0.02, FaceBack)
 			}
 		case "riser":
-			centre, r := plan.Riser(b.cat, wall, opening)
+			centre, r := plan.Riser(b.cat, wall, opening, back)
 			o.mesh("pipe").Cylinder(centre, r, 0, b.spec.Room.Height, 24, FaceTop|FaceBottom)
 		}
 	}
@@ -985,7 +1042,8 @@ func (b *builder) chimneyHood(f Frame, unit plan.Placed, id string) {
 }
 
 // backsplash: the wall between the worktop and the wall cabinets of the wall runs, along each wall a base unit stands at
-// (plan.Placed.Arms): one of two walls in its corner has it on both.
+// (plan.Placed.Arms): one of two walls in its corner has it on both; up to a hole in the wall over it (plan.Holes), a
+// window or a niche.
 func (b *builder) backsplash() {
 	for _, unit := range b.a.Placed {
 		if unit.Kind.Row != catalog.RowBase {
@@ -998,9 +1056,9 @@ func (b *builder) backsplash() {
 					top = upper.Z0 // up to the hood
 				}
 			}
-			for _, opening := range b.spec.Room.Openings {
-				if opening.Wall == p.Line.Wall && b.cat.Openings[opening.Kind].Through() && p.S1 > opening.Offset && p.S0 < opening.Offset+opening.Width {
-					top = math.Min(top, math.Max(worktop, opening.Sill))
+			for _, hole := range plan.Holes(b.cat, b.spec.Room, p.Line.Wall, -1) {
+				if p.S1 > hole.Offset && p.S0 < hole.Offset+hole.Width && hole.Sill+hole.Height > worktop {
+					top = math.Min(top, math.Max(worktop, hole.Sill))
 				}
 			}
 			if top-worktop < 0.01 {

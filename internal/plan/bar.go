@@ -341,27 +341,34 @@ func restsOn(bar *Bar, outline []geom.Vec2) []support {
 	return out
 }
 
-// bracketsOf are the brackets that hold a counter at the walls its edge runs along within reach: along each stretch of a
-// wall its top reaches, the end ones In in from its ends, evenly no more than Every apart; one that would stand in
-// something (keep says it may) is left out.
-func (a *Analysis) bracketsOf(cat *catalog.Catalog, bar *Bar, keep func(body) bool) []geom.Rect {
-	b := cat.Kitchen.Bar.Bracket
-	var out []geom.Rect
-	for _, wall := range a.Walls {
-		line := wallLine(wall)
-		corners := line.Rect(0, wall.Length, -1e-6, b.Reach+1e-6).Corners() // its edge as far off as Reach too
-		var stretches []geom.Interval
-		for _, part := range bar.Parts {
-			if common := geom.Common(part, corners[:]); len(common) >= 3 && math.Abs(geom.Polygon(common).Area()) > 1e-9 {
-				lo, hi := geom.Extent(common, wall.Dir)
-				start := wall.A.Dot(wall.Dir)
-				stretches = append(stretches, geom.Interval{Lo: lo - start, Hi: hi - start})
-			}
+// AtWall are the stretches of a wall, along it from its start, that a bar counter's top runs along within reach of it
+// (kitchen.yaml, bar.bracket): where brackets may hold it, and what a drawing of the wall shows it for; none for a counter
+// away from the wall.
+func AtWall(cat *catalog.Catalog, wall Wall, bar *Bar) []geom.Interval {
+	corners := wallLine(wall).Rect(0, wall.Length, -1e-6, cat.Kitchen.Bar.Bracket.Reach+1e-6).Corners() // its edge as far off as Reach too
+	var stretches []geom.Interval
+	for _, part := range bar.Parts {
+		if common := geom.Common(part, corners[:]); len(common) >= 3 && math.Abs(geom.Polygon(common).Area()) > 1e-9 {
+			lo, hi := geom.Extent(common, wall.Dir)
+			start := wall.A.Dot(wall.Dir)
+			stretches = append(stretches, geom.Interval{Lo: lo - start, Hi: hi - start})
 		}
-		for _, stretch := range merged(stretches) {
+	}
+	return merged(stretches)
+}
+
+// bracketsOf are the brackets that hold a counter at the walls its edge runs along within reach (AtWall): along each
+// stretch, the end ones In in from its ends, evenly no more than Every apart; one that would stand in something (keep
+// says it may) or on no wall (Walled: in the mouth of a niche) is left out.
+func (a *Analysis) bracketsOf(cat *catalog.Catalog, room Room, bar *Bar, keep func(body) bool) []geom.Rect {
+	b := cat.Kitchen.Bar.Bracket
+	out := []geom.Rect{}
+	for w, wall := range a.Walls {
+		line := wallLine(wall)
+		for _, stretch := range AtWall(cat, wall, bar) {
 			for _, s := range evenly(stretch, b.In, b.Every) {
 				rect := line.Rect(s-b.Thick/2, s+b.Thick/2, 0, math.Min(b.Depth, bar.Depth))
-				if keep(rectBody(rect, bar.Under-b.Height, bar.Under)) {
+				if Walled(cat, room, w, s-b.Thick/2, s+b.Thick/2, bar.Under-b.Height, bar.Under) && keep(rectBody(rect, bar.Under-b.Height, bar.Under)) {
 					out = append(out, rect)
 				}
 			}

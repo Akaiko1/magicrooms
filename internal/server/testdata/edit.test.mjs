@@ -7,7 +7,7 @@ import { furnish } from "../web/edits.js";
 import { ask, m } from "./server.mjs";
 
 const served = await ask("/api/catalog"), { catalog } = served;
-const { spec: room } = await ask("/api/new", { shape: "rectangle" });
+const { spec: room } = await ask("/api/new", { shape: "rectangle" }), ceiling = room.room.height;
 const grid = catalog.kitchen.edit.grid, clearance = catalog.kitchen.rules.door_clearance;
 const near = (a, b) => Math.abs(a - b) < 1e-6;
 
@@ -94,22 +94,38 @@ for (const c of [
   });
 }
 
-// A place asked for by its number is the one taken, whatever has to go to the other side for it.
-for (const [name, modules, index, x, want, sizes] of [
+// A place asked for by its number is the one taken, whatever has to go to the other side for it. The room is the
+// rectangle unless a row says (its sizes, shape and the wall the run is at).
+for (const [name, modules, index, x, want, room = {}] of [
   ["close past a neighbour: that goes past it", [m("drawers", 0.6, 0), m("doors", 1, 2)], 1, 0.2, [1.2, 0.2]],
   ["one goes past another it would stand in only on the way: that stays", [m("wall_cabinet", 0.6, 0), m("wall_cabinet", 0.3, 0.6, { gap: 0.2 }), m("wall_cabinet", 1, 0.6, { depth: 0.15 })], 2, 0, [1, 0.6, 0]],
   ["where only all of them on one side fit: there they go", [m("drawers", 0.45, 0), m("drawers", 0.45, 0.45), m("doors", 0.9, 1.8)], 2, 0, [0.9, 1.35, 0]],
   ["a fridge steps aside, and the cabinet beside it makes room for that", [m("drawers", 0.6, 0), m("fridge", 0.6, 0.6), m("wall_cabinet", 0.6, 1.2)], 0, 0.1, [0.1, 0.7, 1.3]],
-  ["a fridge goes to where drawers with a cabinet over them were: the cabinet is over them again", [m("drawers", 0.6, 0), m("fridge", 0.6, 0.6), m("wall_cabinet", 0.6, 0)], 0, 0.6, [0.6, 0, 0.6], { width: 1.6, depth: 2.8 }],
+  ["a fridge goes to where drawers with a cabinet over them were: the cabinet is over them again", [m("drawers", 0.6, 0), m("fridge", 0.6, 0.6), m("wall_cabinet", 0.6, 0)], 0, 0.6, [0.6, 0, 0.6], { sizes: { width: 1.6, depth: 2.8 } }],
   ["a pantry steps aside onto a cabinet that is beside the fridge now: that goes past it", [m("pantry", 0.6, 0), m("wall_cabinet", 0.6, 0.6), m("fridge", 0.91, 2.4, { model: "side_by_side" })], 2, 0, [0.91, 1.51, 0]],
-  ["two cabinets on either side of a fridge swap", [m("wall_cabinet", 0.6, 0.1), m("fridge", 0.6, 0.9), m("wall_cabinet", 0.6, 1.5)], 2, 0.3, [1.5, 0.9, 0.3], { width: 3, depth: 2.8 }],
-  ["with no room there: the nearest place, on either side", [m("drawers", 0.6, 0), m("doors", 1, 0.6)], 1, 0.2, [1.1, 0.1], { width: 1.7, depth: 2.8 }],
+  ["two cabinets on either side of a fridge swap", [m("wall_cabinet", 0.6, 0.1), m("fridge", 0.6, 0.9), m("wall_cabinet", 0.6, 1.5)], 2, 0.3, [1.5, 0.9, 0.3], { sizes: { width: 3, depth: 2.8 } }],
+  ["with no room there: the nearest place, on either side", [m("drawers", 0.6, 0), m("doors", 1, 0.6)], 1, 0.2, [1.1, 0.1], { sizes: { width: 1.7, depth: 2.8 } }],
   ["beside a low cooker whose hood hangs low too: the hood makes room", [m("cooker", 0.6, 1, { height: 0.5 }), m("chimney_hood", 1.2, 1), m("fridge", 0.6, 3, { height: 1.2 })], 2, 1.6, [1, 0.4, 1.6]],
   ["where a hob was, its hood over it: that would hang lower over the fridge, and goes with the hob", [m("cooking", 0.6, 1.2, { model: "gas_60" }), m("chimney_hood", 0.6, 1.2), m("fridge", 0.6, 0, { height: 1.55 })], 2, 1.2, [1.8, 1.8, 1.2]],
+  ["a hob moved along: its hood goes with it", [m("cooking", 0.6, 1), m("chimney_hood", 0.6, 1), m("drawers", 0.6, 2.5)], 0, 1.6, [1.6, 1.6, 2.5]],
+  ["a hob moved along under a hood cabinet: it goes with it", [m("cooking", 0.6, 1), m("hood_cabinet", 0.6, 1), m("drawers", 0.6, 2.5)], 0, 1.6, [1.6, 1.6, 2.5]],
+  ["a hob stepping aside for drawers: its hood goes with it", [m("drawers", 0.6, 0), m("cooking", 0.6, 1), m("chimney_hood", 0.6, 1)], 0, 0.7, [0.7, 1.3, 1.3]],
+  ["a hob moved under a cabinet beside its hood: the hood stays", [m("cooking", 0.6, 1), m("chimney_hood", 0.6, 1), m("wall_cabinet", 0.6, 1.6)], 0, 1.6, [1.6, 1, 1.6]],
+  ["a corner unit put in the corner a hob stands at: the hob steps aside, its hood with it", [m("cooking", 0.6, 0), m("chimney_hood", 0.6, 0), m("corner_l", 0.9, 2.1)], 2, 0, [0.9, 0.9, 0], { sizes: { width: 3, depth: 2.8 } }],
+  ["a hob moved along under a wider hood cabinet that would go past the wall's end: it stays", [m("cooking", 0.6, 0.5), m("hood_cabinet", 0.9, 0.5)], 0, 0.8, [0.8, 0.5], { shape: "l_shape", sizes: { width: 4.2, depth: 3.4, cut_width: 1.4, cut_depth: 1.2 }, wall: 2 }],
+  ["where a fridge stands, a recess beside it and a table before that: the fridge steps into the recess, clear of the table", [m("fridge", 0.6, 0), m("drawers", 0.6, 2.6)], 1, 0, [0.6, 0],
+    { openings: [{ kind: "niche", wall: 0, offset: 0.6, width: 0.6, sill: 0, height: 2.4, depth: 0.3 }], items: [{ kind: "dining", model: "table_120", x: 1.5, y: 0.875, angle: 0, chairs: [] }] }],
+  ["a fridge into a recess with a radiator at one end of its back, a table before it: deep in, clear of the radiator and the table", [m("fridge", 0.6, 2.6)], 0, 0.4, [0.4],
+    { openings: [{ kind: "niche", wall: 0, offset: 0.4, width: 1.2, sill: 0, height: 2.4, depth: 0.3 }, { kind: "radiator", wall: 0, offset: 1.1, width: 0.5, height: 0.5, sill: 0.12 }], items: [{ kind: "dining", model: "table_120", x: 1, y: 0.875, angle: 0, chairs: [] }] }],
+  ["a fridge into a recess just past the riser at its back, a table before it: as deep as there, clear of the table", [m("fridge", 0.6, 2.6, { depth: 0.65 })], 0, 0.5, [0.5],
+    { openings: [{ kind: "niche", wall: 0, offset: 0.4, width: 0.7, sill: 0, height: ceiling, depth: 0.3 }, { kind: "riser", wall: 0, offset: 0.4, width: 0.1 }], items: [{ kind: "dining", model: "table_120", x: 0.8, y: 0.85, angle: 0, chairs: [] }] }],
+  ["a fridge to where another stands wholly in a recess: that steps aside in it", [m("fridge", 0.6, 1), m("fridge", 0.6, 2.8)], 1, 1, [1.6, 1],
+    { openings: [{ kind: "niche", wall: 0, offset: 1, width: 1.2, sill: 0, height: 2.4, depth: 0.7 }] }],
+  ["drawers put between two hobs: each hob steps aside, the hood that can go with it, the other stays", [m("wall_cabinet", 0.6, 0.4), m("cooking", 0.6, 1), m("chimney_hood", 0.6, 1), m("cooking", 0.6, 1.6), m("chimney_hood", 0.6, 1.6), m("drawers", 0.6, 3)], 5, 1.3, [0.4, 0.7, 1, 1.9, 1.9, 1.3]],
 ]) {
   test(`at so many millimetres: ${name}`, async () => {
-    const layout = await open([{ wall: 0, modules }], { sizes }), from = { run: 0, index };
-    const { spec } = await put(layout, layout.place(layout.walls[0], layout.moduleAt(from), x, from, true), from), got = spec.runs[0].modules.map((own) => own.at);
+    const { wall = 0, ...shape } = room, layout = await open([{ wall, modules }], shape), from = { run: 0, index };
+    const { spec } = await put(layout, layout.place(layout.walls[wall], layout.moduleAt(from), x, from, true), from), got = spec.runs[0].modules.map((own) => own.at);
     assert.ok(got.every((at, i) => near(at, want[i])), `at ${got}, want ${want}`);
   });
 }
@@ -210,6 +226,11 @@ test("a new unit: above the base unit selected or beside it, a hood over the hob
   // Moved along the cut, it measures the floor free before it from the wall past the corner, not from the cut's end.
   assert.equal(Math.round(cutRoom.place(fridge.line, fridge.module, 0.25).labels[0].length * 1000), 24);
   await put(cutRoom, fridge, null);
+  // With a table too near the wall for it but before a recess, it goes into the recess, standing sunk there.
+  const nook = await open([], { sizes: { width: 2, depth: 2.8 }, openings: [{ kind: "niche", wall: 0, offset: 0.7, width: 0.7, sill: 0, height: 2.4, depth: 0.3 }], items: [{ kind: "dining", model: "table_120", x: 1, y: 0.875, angle: 0, chairs: [] }] });
+  const sunk = nook.spot(m("fridge", 0.6), null);
+  assert.deepEqual([sunk?.line.wall, Math.round(sunk?.at * 1000)], [0, 700]);
+  await put(nook, sunk, null);
 });
 
 const big = { sizes: { width: 5.2, depth: 4.6 } }; // a room with open floor
@@ -321,6 +342,9 @@ test("a unit placed freely stands where it is put, lined up with nothing, till i
   const { depth } = free.comes(unit), run = () => free.spec.runs[freed.run];
   assert.deepEqual([run().wall, run().free, unit.gap, near(free.placedAt(freed).unit.back, 0)], [-1, true, undefined, true]);
   assert.ok(same(corner(free, freed), at(wallA, 1.0, 0.1)), "its body where it was");
+  const recessed = await open([{ wall: 0, modules: [m("fridge", 0.6, 1.05)] }], { openings: [{ kind: "niche", wall: 0, offset: 1, width: 0.7, sill: 0, height: 2.4, depth: 0.3 }] });
+  const lifted = await put(recessed, recessed.detach(first), first);
+  assert.ok(same(corner(lifted.layout, lifted.at), at(recessed.walls[0], 1.05, 0)), "one sunk in a recess out of it, at the wall's line");
   // Dragged, it goes where it is put: before a radiator, nearer the wall than a unit at the wall may stand by it; so near
   // the wall that one not placed freely goes to it.
   const drag = (lay, from, module, s, t) => lay.drag({ module, from, grab: 0.3, behind: depth / 2, point: at(wallA, s + 0.3, t + depth / 2), metresPerPixel: 0.005 });
@@ -375,7 +399,8 @@ test("a fridge at a wall turned a quarter at a time comes back to the wall", asy
     ["drawers deeper than wide moved in from the wall on a turn, a table in front", 3, m("drawers", 0.6, 1.5, { depth: 0.8 }), { items: [{ kind: "dining", model: "nook_90", x: 1.8, y: 1.15, angle: 0, chairs: [] }] }],
     ["a fridge between windows, as close to them as a unit at the wall may be", 4.2, m("fridge", 0.6, 1.5, { gap: 0.025 }), { openings: [0.2, 2.2].map((offset) => ({ kind: "window", wall: 0, offset, width: 1.2, height: 1.4, sill: 0.9 })) }],
     ["a fridge by a window, the drawers beside it stepping aside to the end of the wall", 2.1, m("fridge", 0.6, 1.5, { gap: 0.05, depth: 0.7 }), { sizes: { width: 2.75, depth: 2.8 }, openings: [{ kind: "window", wall: 0, offset: 0.2, width: 1.2, height: 1.4, sill: 0.9 }] }],
-    ["drawers whose worktop passes over a table, a shallow unit beside stepping aside", m("doors", 0.6, 0.6, { depth: 0.4 }), m("drawers", 0.6, 0), { items: [{ kind: "dining", model: "nook_90", x: 1.1, y: 0.8, angle: 0, chairs: [] }] }]]) {
+    ["drawers whose worktop passes over a table, a shallow unit beside stepping aside", m("doors", 0.6, 0.6, { depth: 0.4 }), m("drawers", 0.6, 0), { items: [{ kind: "dining", model: "nook_90", x: 1.1, y: 0.8, angle: 0, chairs: [] }] }],
+    ["a fridge sunk in a recess: out of it at the wall's line, back in it", 0.6, m("fridge", 0.6, 1.5, { depth: 0.6 }), { openings: [{ kind: "niche", wall: 0, offset: 1.4, width: 0.8, sill: 0, height: 2.4, depth: 0.3 }] }]]) {
     let layout = await open([{ wall: 0, modules: [typeof beside === "number" ? m("drawers", 0.6, beside) : beside, module] }], { ...big, ...extra });
     let from = { run: 0, index: 1 };
     const faces = [];
@@ -392,6 +417,9 @@ test("a fridge at a wall turned a quarter at a time comes back to the wall", asy
   await put(layout, layout.quarter({ run: 0, index: 0 }), { run: 0, index: 0 }); // a base unit turns too
   const under = await open([{ wall: 0, modules: [m("fridge", 0.6, 1.2), m("wall_cabinet", 0.6, 1.8)] }]), turned = await put(under, under.quarter({ run: 0, index: 0 }), { run: 0, index: 0 });
   assert.ok(near(turned.spec.runs.find((run) => run.wall === 0).modules[0].at, 1.825), "the cabinet beside it makes room for its depth");
+  const hob = await open([{ wall: 0, modules: [m("fridge", 0.6, 1.2), m("cooking", 0.6, 1.8), m("chimney_hood", 0.6, 1.8)] }]), stepped = await put(hob, hob.quarter({ run: 0, index: 0 }), { run: 0, index: 0 });
+  const where = (kind) => stepped.spec.runs.find((run) => run.wall === 0).modules.find((x) => x.kind === kind).at;
+  assert.ok(near(where("cooking"), 1.825) && near(where("chimney_hood"), 1.825), `the hob beside it steps aside, its hood with it: ${where("cooking")}, ${where("chimney_hood")}`);
   const last = { run: 0, index: 1 }, end = await open([{ wall: 0, modules: [m("drawers", 0.6, 2.4), m("fridge", 0.6, 3)] }]), next = await put(end, end.quarter(last), last);
   assert.deepEqual([next.spec.runs[next.at.run].wall, next.spec.runs[0].modules[0].at], [1, 2.35], "by the corner it turns to the next wall, the drawers stepping aside");
   const pair = await open([{ wall: 0, modules: [m("drawers", 0.6, 2.4), m("drawers", 0.6, 3)] }]), flush = await put(pair, pair.quarter(last), last);
@@ -452,7 +480,10 @@ test("a door slides along its wall on the grid, lines up with a window, stays on
   // a tall unit beside it; a radiator behind units set off the wall farther than it reaches, not
   // into flush ones, and out of the way through a door round the corner; a door clear of the units round the corner, of
   // a bench and of a radiator round the corner, and where its leaf has room to open, by a wall that leans over it, on
-  // the fine grid when the grid has no start for that.
+  // the fine grid when the grid has no start for that; a window at the back of a recess that holds it, where its wall has
+  // no other room; a recess round a window it holds whole, where it has no other room, and clear of one it would meet
+  // behind an inside corner; the riser at the back of a recess where what stands in it would not come out onto a table,
+  // and a radiator moved there (given by its place in the openings) so, where it was on another wall no matter.
   const window_ = { kind: "window", width: 1.2, height: 1.4, sill: 0.9 }, radiator = { kind: "radiator", width: 0.8, height: 0.5, sill: 0.12 };
   const rect = (width) => ({ sizes: { width, depth: 2.8 } }), cut = { shape: "chamfer", sizes: { width: 2.1, depth: 2.1, cut_width: 1.8 } };
   for (const [name, opening, runs, items, openings, shape, walls, wall, offset] of [
@@ -465,11 +496,75 @@ test("a door slides along its wall on the grid, lines up with a window, stays on
     ["a door beside a radiator round the corner", door, [], [], [{ ...window_, wall: 0, offset: 0.26 }, { ...radiator, wall: 1, offset: 0.2 }], rect(2.4), [0], 0, 1.46],
     ["a door past a cut corner", door, [], [], [{ ...window_, wall: 2, offset: 1.3 }], cut, [2], 2, 0.4],
     ["a wide door with 15 mm of starts to open from", { ...door, width: 1.3 }, [], [], [], { shape: "chamfer", sizes: { width: 2, depth: 2, cut_width: 1.77 } }, [2], 2, 0.98],
+    ["a window where a recess that holds it is the wall's only room", window_, [], [], [{ kind: "niche", wall: 0, offset: 0.7, width: 1.4, sill: 0, height: 2.4, depth: 0.3 }], rect(2.8), [0], 0, 0.8],
+    ["a recess round the window of a wall that has no other room for it", { kind: "niche", width: 1.4, sill: 0, height: 2.4, depth: 0.3 }, [], [], [{ ...window_, wall: 0, offset: 0.8 }], rect(2.8), [0], 0, 0.7],
+    ["a recess clear of one behind an inside corner", { kind: "niche", width: 1.4, sill: 0, height: 2.4, depth: 0.3 }, [], [], [{ kind: "niche", wall: 2, offset: 0.8, width: 0.6, sill: 0, height: 2.4, depth: 0.3 }], { shape: "l_shape", sizes: { width: 4.2, depth: 3.4, cut_width: 1.4, cut_depth: 1.8 } }, [3], 3, 0.35],
+    ["a recess touching one behind an inside corner", { kind: "niche", width: 1.4, sill: 0, height: 2.4, depth: 0.3 }, [], [], [{ kind: "niche", wall: 2, offset: 0.8, width: 0.6, sill: 0, height: 2.4, depth: 0.301 }], { shape: "l_shape", sizes: { width: 4.2, depth: 3.4, cut_width: 1.4, cut_depth: 1.7 } }, [3], 3, 0.3],
+    ["the riser into a recess beside a fridge in it, not behind it where it would come out onto a table", { kind: "riser", width: 0.1 }, [{ wall: 0, modules: [m("fridge", 0.6, 1.15, { depth: 0.65 })] }], [{ kind: "dining", model: "table_120", x: 1.45, y: 0.85, angle: 0, chairs: [] }],
+      [{ kind: "niche", wall: 0, offset: 0, width: 2.9, sill: 0, height: ceiling, depth: 0.3 }], rect(2.9), [0], 0, 0.5],
+    ["a radiator moved into a recess behind the fridge that stays clear of a table, not the one it would push onto it", 1, [{ wall: 0, modules: [m("fridge", 0.6, 0.25), m("fridge", 0.6, 1.4)] }],
+      [{ kind: "dining", model: "table_120", x: 0.65, y: 0.85, angle: 0, chairs: [] }], [{ kind: "niche", wall: 0, offset: 0, width: 2, sill: 0, height: 2.4, depth: 0.3 }, { ...radiator, wall: 1, offset: 0.5 }], rect(2), [0], 0, 1.1],
+    ["a radiator moved from one recess to the next: behind a pantry that may come out where a column round the corner goes back in", 2,
+      [{ wall: 0, modules: [m("fridge", 0.6, 0.25), m("pantry", 0.6, 1.4, { depth: 0.6 })] }, { wall: 1, modules: [m("oven_column", 0.6, 0.4, { depth: 0.6 })] }], [{ kind: "dining", model: "table_120", x: 0.65, y: 0.85, angle: 0, chairs: [] }],
+      [{ kind: "niche", wall: 0, offset: 0, width: 2.4, sill: 0, height: 2.4, depth: 0.3 }, { kind: "niche", wall: 1, offset: 0, width: 2.8, sill: 0, height: 2.4, depth: 0.3 }, { ...radiator, wall: 1, offset: 0.4 }], rect(2.4), [0], 0, 1.25],
   ]) {
-    const plan = await open(runs, { items, openings, ...shape }), spot = plan.openingSpot(opening, walls);
+    const plan = await open(runs, { items, openings, ...shape }), index = typeof opening === "number" ? opening : -1, spot = plan.openingSpot(openings[index] || opening, walls, index);
     assert.deepEqual([spot.wall, Math.round(spot.offset * 1000)], [wall, Math.round(offset * 1000)], name);
-    await sent({ ...plan.spec, room: { ...plan.spec.room, openings: [...openings, { ...opening, ...spot }] } });
+    await sent({ ...plan.spec, room: { ...plan.spec.room, openings: index < 0 ? [...openings, { ...opening, ...spot }] : openings.map((o, i) => (i === index ? { ...o, ...spot } : o)) } });
   }
+});
+
+// What each opening keeps clear is the server's (plan.keepouts): a recess's mouth, and of a window, a radiator at its back
+// set back as deep as it goes; of those beside it, as they are. A cabinet does not hang at its mouth, a column stands in it.
+test("what openings keep clear, in a recess and beside it, as the server has it", async () => {
+  const openings = [{ kind: "niche", wall: 0, offset: 1, width: 1.4, sill: 0, height: 2.4, depth: 0.35 }, { kind: "window", wall: 0, offset: 1.1, width: 1.2, sill: 0.9, height: 1.4 },
+    { kind: "radiator", wall: 0, offset: 1.2, width: 0.8, sill: 0.12, height: 0.5 }, { kind: "window", wall: 2, offset: 1, width: 1.2, sill: 0.9, height: 1.4 }, { kind: "radiator", wall: 2, offset: 1.2, width: 0.8, sill: 0.12, height: 0.5 }];
+  const layout = await open([], { openings }), round = ({ zone: { Origin, Length, Depth }, from, to, clear }) => [clear, ...[Origin.x, Origin.y, Length, Depth, from, to].map((v) => Math.round(v * 1000))];
+  const page = openings.flatMap((o) => layout.keepoutsOf(o).map(round)), server = layout.keepouts.map(round);
+  assert.deepEqual(page, server);
+  const hangs = layout.lets(layout.keepouts[0], layout.walls[0], layout.unitOn(m("wall_cabinet", 0.6, 1.2), layout.walls[0]));
+  const stands = layout.lets(layout.keepouts[0], layout.walls[0], layout.unitOn(m("fridge_column", 0.6, 1.2), layout.walls[0]));
+  assert.deepEqual([hangs.lets, stands.lets], [false, true]);
+});
+
+// A unit in a recess stands as deep in it as the server has it (plan.setback): a tall one or one standing free, from the
+// floor, as deep as it is free before what stands at its back at its heights, or beside it within the room that keeps,
+// its front no further than the wall; any other on the line. Each is moved there from along the wall. What stands before it has the room it leaves; one dragged
+// in stands so there, a table before it; a hood over a cooker sunk there hangs as high as the server hangs it.
+test("a unit in a recess stands as deep in it as the server has it, and leaves the room before it", async () => {
+  const recess = (more) => ({ kind: "niche", wall: 0, offset: 1, width: 0.7, sill: 0, height: 2.4, depth: 0.3, ...more }), radiator = (sill, offset = 1.1) => ({ kind: "radiator", wall: 0, offset, width: 0.5, sill, height: 0.5 });
+  for (const [name, module, openings] of [
+    ["a built-in fridge", m("fridge_column", 0.6, 1.05), [recess()]],
+    ["a free fridge", m("fridge", 0.6, 1.05), [recess()]],
+    ["in one deeper than it: its front at the wall", m("fridge_column", 0.6, 1.05), [recess({ depth: 1.2 })]],
+    ["before a radiator at its back", m("fridge_column", 0.6, 1.05), [recess(), radiator(0.12)]],
+    ["50 mm beside a radiator at its back: before it, clear of the room it keeps", m("fridge_column", 0.6, 1), [recess({ width: 1.2 }), radiator(0.12, 1.65)]],
+    ["a cooker under a radiator high at its back", m("cooker", 0.6, 1.05), [recess(), radiator(1.2)]],
+    ["drawers: on the line", m("drawers", 0.6, 1.05), [recess()]],
+    ["wider than its stretch", m("fridge_column", 0.6, 1.3), [recess()]],
+    ["higher than it", m("fridge_column", 0.6, 1.05), [recess({ height: 2 })]],
+    ["one off the floor", m("fridge_column", 0.6, 1.05), [recess({ sill: 0.1, height: 2.3 })]],
+  ]) {
+    const along = await open([{ wall: 0, modules: [{ ...module, at: 2.5 }] }], { openings }), from = { run: 0, index: 0 };
+    const { layout } = await put(along, along.place(along.walls[0], along.moduleAt(from), module.at, from, true), from), [{ unit }] = layout.units;
+    const { analysis: { placed: [server] } } = await ask("/api/build", layout.spec);
+    assert.deepEqual([unit.setback || 0, unit.gap, unit.front].map((v) => Math.round(v * 1e6)), [server.setback, server.gap, server.depth].map((v) => Math.round(v * 1e6)), name);
+  }
+  // A table 450 mm from wall A before a free fridge 650 mm deep: in a recess 300 mm deep it has the room; on the line not.
+  const fridge = (at) => [{ wall: 0, modules: [m("fridge", 0.6, at)] }], line = (await open([])).walls[0], centre = at(line, 1.35, 0.85);
+  const table = { kind: "dining", model: "table_120", x: centre.x, y: centre.y, angle: Math.atan2(line.dir.y, line.dir.x) * 180 / Math.PI, chairs: [] };
+  for (const [name, openings, ok] of [["in a recess", [recess()], true], ["on the line", [], false]]) {
+    const layout = await open(fridge(1.05), { openings }), made = layout.newItem(table);
+    assert.equal(made.ok, ok, `a table before a fridge ${name}: ${made.why}`);
+    if (ok) await sent({ ...structuredClone(layout.spec), items: [table] });
+  }
+  // The fridge dragged into the recess, the table before it already: it stands there, sunk.
+  const before = await open(fridge(2.5), { openings: [recess()], items: [table] }), from = { run: 0, index: 0 };
+  const { spec } = await put(before, before.place(before.walls[0], before.moduleAt(from), 1.05, from), from);
+  assert.ok(near(spec.runs[0].modules[0].at, 1.05), `at ${spec.runs[0].modules[0].at}`);
+  const cooked = await open([{ wall: 0, modules: [m("cooker", 0.6, 1.05), m("chimney_hood", 0.6, 1.05, { gap: 0.25 })] }], { openings: [recess({ depth: 0.45, height: 1.4 })] });
+  const { analysis: { uppers: [hood] } } = await ask("/api/build", cooked.spec);
+  assert.equal(Math.round(cooked.units[1].unit.z0 * 1e6), Math.round(hood.z0 * 1e6), "the hood off the wall over a cooker sunk from under it");
 });
 
 // ---- Furniture --------------------------------------------------------------------------------------------
@@ -825,4 +920,53 @@ test("a bar counter given another height or more legs is checked as it is then",
   // A half-moon made so small that its six posts would stand in one another is refused, as the server would.
   const moon = await open([], { items: [{ kind: "bar", model: "bar_arc_160", x: 1.8, y: 1.4, angle: 0, legs: 6, leg: "post", chairs: [] }] });
   assert.equal(moon.resize(0, { width: 0.6 }), "There is no room for it there");
+});
+
+// What holds a bar counter up, as the page has it while it is dragged, dropped or changed (Layout.held), is the server's:
+// its legs, brackets where its top runs along a wall within reach of it and there is wall to fix them to, a unit its
+// top rests on. One on nothing is refused there, and why; one that stood on nothing already may still move.
+test("what holds a bar counter up is the server's: legs, brackets at a wall, a unit under it", async () => {
+  const bar = (more) => ({ kind: "bar", model: "bar_160", x: 1.8, y: 1.4, angle: 0, chairs: [], ...more }), atC = (y) => bar({ legs: 0, x: 1.75, y, angle: 180 });
+  const drawers = [{ wall: 1, modules: [m("drawers", 0.8, 0.6), m("drawers", 0.8, 1.4)] }], onDrawers = (height) => ({ kind: "bar", model: "counter_160", x: 3.35, y: 1.4, angle: 90, height, legs: 0, chairs: [] });
+  const recess = (height, sill = 0) => ({ kind: "niche", wall: 2, offset: 0.7, width: 2.2, height, sill, depth: 0.3 });
+  // An L-shaped one (its first arm from x 0.8 to 2.4, its middle line to x 2.2 and up its other arm, from y 1.0) on a
+  // unit placed freely at x: one under the end of that arm past its middle line holds none of it there.
+  const ell = { kind: "bar", model: "bar_l_160", x: 1.6, y: 1.2, angle: 0, height: 0.898, legs: 0, chairs: [] }, under = (x) => [{ wall: -1, free: true, origin: { x, y: 0.35 }, angle: 0, modules: [m("drawers", 0.6, 0)] }];
+  // Brackets: how many hold it, 45 cm apart at most and 5 cm in from the ends of its 160 cm along the wall (kitchen.yaml).
+  for (const [name, item, held, many, runs = [], openings = []] of [
+    ["on its legs", bar(), true, 0],
+    ["on no legs in the middle of the room", bar({ legs: 0 }), false, 0],
+    ["its back to wall C", atC(2.6), true, 5],
+    ["3 cm off it", atC(2.57), true, 5],
+    ["8 cm off it, past the brackets' reach", atC(2.52), false, 0],
+    ["before a recess as high as its brackets", atC(2.6), false, 0, [], [recess(2.4)]],
+    ["before a recess under them", atC(2.6), true, 5, [], [recess(0.8)]],
+    ["before two, one over the other, that take all their heights between them", atC(2.6), false, 0, [], [recess(0.9), recess(0.6, 0.9)]],
+    ["its top on the drawers' worktop", onDrawers(0.898), true, 0, drawers],
+    ["2 cm over it, its brackets in the drawers", onDrawers(0.918), false, 0, drawers],
+    ["an L-shaped one on a unit under its first arm", ell, true, 0, under(1.5)],
+    ["on one under that arm's end past its middle line", ell, false, 0, under(2.25)],
+  ]) {
+    const empty = await open(runs, { openings }), made = empty.newItem(item), [piece] = empty.piecesOf(item);
+    const { analysis: { checks, bars: [{ brackets }] } } = await ask("/api/build", { ...structuredClone(empty.spec), items: [item] });
+    const server = checks.filter((c) => c.severity === "error").map((c) => c.message), corners = ({ Origin: o, Dir: d, Length: l, Depth: w }) => [[0, 0], [l, 0], [l, w], [0, w]].map(([u, v]) => [o.x + d.x * u - d.y * v, o.y + d.y * u + d.x * v]);
+    const apart = (ours, theirs) => ours.length === theirs.length && ours.every((p, i) => Math.hypot(p.x - theirs[i][0], p.y - theirs[i][1]) < 1e-9);
+    assert.deepEqual([made.ok, server], held ? [true, []] : [false, [server.find((e) => e.startsWith("The bar counter stands on nothing"))]], `${name}: ${made.why} / ${server}`);
+    assert.ok(brackets.length === many && apart(empty.brackets(piece, []).flatMap((b) => b.outline), brackets.flatMap(corners)), `${name}: its ${brackets.length} brackets are the server's`);
+    if (!held) assert.match(made.why, /stand on nothing/, name);
+  }
+  // Dragged off wall C into the room it is refused, with why; one an earlier plan has on nothing moves as it is, in the
+  // room or from a wall where its brackets would stand in the units.
+  const walled = await open([], { items: [atC(2.6)] }), loose = await built({ ...structuredClone(walled.spec), items: [bar({ legs: 0 })] });
+  const over = await built({ ...structuredClone(walled.spec), runs: drawers, items: [onDrawers(0.918)] });
+  assert.deepEqual([walled.itemMove(0, { x: 0, y: -0.5 }), walled.itemMove(0, { x: -0.5, y: 0 }), loose.itemFits(0, { x: 0.3, y: 0 }), over.itemFits(0, { x: -0.5, y: 0 })],
+    ["It would stand on nothing there: give it legs, or stand it at a wall or on a unit", "", true, true]);
+  // The drawers a counter of their width rests on, 10 cm off wall B where no bracket reaches, moved out from under it, are
+  // refused, and why; moved along under it they go, and from under one at the wall, which its brackets hold then.
+  const one = [{ wall: 1, modules: [m("drawers", 0.8, 1)] }], moving = { run: 0, index: 0 };
+  for (const [name, x0, x, why] of [["out from under it", 3.25, 2, "A bar counter would stand on nothing then: give it legs first"], ["along under it", 3.25, 1.1, ""], ["from under one at the wall", 3.35, 2, ""]]) {
+    const layout = await open(one, { items: [{ ...onDrawers(0.898), x: x0, y: 1.4, width: 0.8 }] }), placed = layout.place(layout.walls[1], layout.moduleAt(moving), x, moving, true);
+    assert.deepEqual([placed.why, placed.ok && near(placed.at, x)], [why, !why], name);
+    if (!why) await put(layout, placed, moving);
+  }
 });

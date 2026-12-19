@@ -1,7 +1,9 @@
 package plan
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -258,6 +260,11 @@ func TestCheckRefuses(t *testing.T) {
 			s.Runs[0].Modules = append(s.Runs[0].Modules, Module{Kind: "wall_shelf", Width: 0.6, Bottom: 1})
 		}, ".bottom is 1: from 1.408 to"},
 		{"a window with a hinge", func(s *Spec) { s.Room.Openings[1].Hinge = HingeEnd }, "room.openings[1]: hinge"},
+		{"a window with a depth", func(s *Spec) { s.Room.Openings[1].Depth = 0.2 }, "room.openings[1].depth is 0.2: a niche's"},
+		{"a recess deeper than one may go", func(s *Spec) {
+			s.Room.Openings[1] = DefaultOpening(cat, "niche", 2, 0.2, s.Room.Height)
+			s.Room.Openings[1].Depth = 1.5
+		}, "room.openings[1].depth is 1.5: a niche's, no deeper than its kind's deepest"},
 		{"an arch higher in its curve than in all", func(s *Spec) {
 			s.Room.Openings[0] = DefaultOpening(cat, "arch", 0, 0.2, s.Room.Height)
 			s.Room.Openings[0].Rise = 3
@@ -620,25 +627,46 @@ func TestOpeningsInEachOthersWay(t *testing.T) {
 	door := func(at float64) Opening { return Opening{Kind: "door", Wall: 0, Offset: at, Width: 0.8, Height: 2} }
 	window := Opening{Kind: "window", Wall: 0, Offset: 0.8, Width: 1.2, Height: 1.4, Sill: 0.9}
 	radiator := Opening{Kind: "radiator", Wall: 0, Offset: 0.8, Width: 0.8, Height: 0.5, Sill: 0.12}
+	recess := func(wall int, at, width, sill, height, depth float64) Opening {
+		return Opening{Kind: "niche", Wall: wall, Offset: at, Width: width, Sill: sill, Height: height, Depth: depth}
+	}
 	for _, example := range []struct {
 		name     string
 		openings []Opening
-		want     []string // each check of the openings: the opening it is at, the other, and what it says
+		sizes    map[string]float64 // an L-shaped room of these sizes, else a rectangle
+		want     []string           // each check of the openings: the opening it is at, the other, and what it says
 	}{
-		{"a window over two doors, put in after them", []Opening{door(0.4), door(1.4), window}, []string{
+		{"a window and a radiator in a recess, a riser in one up to the ceiling", []Opening{window, recess(0, 0.6, 1.6, 0, 2.4, 0.3), radiator,
+			recess(2, 1, 0.4, 0, 2.7, 0.2), {Kind: "riser", Wall: 2, Offset: 1.1, Width: 0.1}}, nil, nil},
+		{"a recess under a window, a riser through one", []Opening{window, recess(0, 0.6, 1.6, 0.1, 0.7, 0.2),
+			recess(2, 1, 0.4, 0, 2, 0.2), {Kind: "riser", Wall: 2, Offset: 1.1, Width: 0.1}}, nil, []string{
+			"3 with 2: Water riser 2400 mm from the left of wall C stands half in the recess 2200 mm from the left of wall C: in it whole, at its back, or out of it"}},
+		{"a window half in a recess, a door and another recess sharing its stretch", []Opening{recess(0, 1.2, 1.6, 0, 2.4, 0.3), window, door(2.6), recess(0, 2, 0.5, 1, 1, 0.2)}, nil, []string{
+			"1 with 0: Window 1600 mm from the left of wall A stands half in the recess 800 mm from the left of wall A: in it whole, at its back, or out of it",
+			"2 with 0: Door 200 mm from the left of wall A shares a stretch of its wall with the recess 800 mm from the left of wall A",
+			"3 with 0: Recess 1100 mm from the left of wall A shares a stretch of its wall with the recess 800 mm from the left of wall A"}},
+		{"recesses at an inside corner, into each other, and not", []Opening{recess(2, 0.2, 0.4, 0, 2, 0.35), recess(3, 0, 0.4, 0, 2, 0.5), recess(3, 0.4, 0.4, 0, 2, 0.5)},
+			map[string]float64{"cut_width": 0.6, "cut_depth": 0.8}, []string{
+				"1 with 0: Recess 400 mm from the left of wall D goes into the recess 0 mm from the left of wall C behind the corner"}},
+		{"there, one over the other", []Opening{recess(2, 0.2, 0.4, 0, 2, 0.35), recess(3, 0, 0.4, 2.05, 0.3, 0.5)}, map[string]float64{"cut_width": 0.6, "cut_depth": 0.8}, nil},
+		{"a window over two doors, put in after them", []Opening{door(0.4), door(1.4), window}, nil, []string{
 			"2 with 0: Window 1600 mm from the left of wall A shares a stretch of its wall with the door 2400 mm from the left of wall A",
 			"2 with 1: Window 1600 mm from the left of wall A shares a stretch of its wall with the door 1400 mm from the left of wall A"}},
-		{"put in before them", []Opening{window, door(0.4), door(1.4)}, []string{
+		{"put in before them", []Opening{window, door(0.4), door(1.4)}, nil, []string{
 			"1 with 0: Door 2400 mm from the left of wall A shares a stretch of its wall with the window 1600 mm from the left of wall A",
 			"2 with 0: Door 1400 mm from the left of wall A shares a stretch of its wall with the window 1600 mm from the left of wall A"}},
-		{"a radiator before two doors", []Opening{door(0.4), door(1.4), radiator}, []string{
+		{"a radiator before two doors", []Opening{door(0.4), door(1.4), radiator}, nil, []string{
 			"2 with 0: Radiator 2000 mm from the left of wall A stands in front of the door 2400 mm from the left of wall A",
 			"2 with 1: Radiator 2000 mm from the left of wall A stands in front of the door 1400 mm from the left of wall A"}},
-		{"two radiators before a door", []Opening{door(0.4), {Kind: "radiator", Wall: 0, Offset: 0.3, Width: 0.4, Height: 0.5, Sill: 0.12}, radiator}, []string{
+		{"two radiators before a door", []Opening{door(0.4), {Kind: "radiator", Wall: 0, Offset: 0.3, Width: 0.4, Height: 0.5, Sill: 0.12}, radiator}, nil, []string{
 			"1 with 0: Radiator 2900 mm from the left of wall A stands in front of the door 2400 mm from the left of wall A",
 			"2 with 0: Radiator 2000 mm from the left of wall A stands in front of the door 2400 mm from the left of wall A"}},
 	} {
 		spec := bareRun(t, cat)
+		if example.sizes != nil {
+			spec, _ = NewSpec(cat, "l_shape")
+			maps.Copy(spec.Room.Sizes, example.sizes)
+		}
 		spec.Runs, spec.Room.Openings = nil, example.openings
 		if err := spec.Check(cat); err != nil {
 			t.Fatalf("%s: %v", example.name, err)
@@ -671,6 +699,55 @@ func inCorner(s *Spec, kind string) {
 
 func add(s *Spec, kind string, width, at float64) {
 	s.Runs[0].Modules = append(s.Runs[0].Modules, Module{Kind: kind, Width: width, At: at})
+}
+
+// A tall unit or one standing free that fits into a recess from the floor stands in it, its front no further back than
+// the wall, before what is at the recess's back where it comes within the room that thing keeps; anything else stands
+// on the wall's line before it, and what is at the recess's back is out of its way.
+func TestRecessTakes(t *testing.T) {
+	cat := shipped(t)
+	for _, example := range []struct {
+		name                string
+		kind                string
+		at                  float64 // along wall A; the recess is from 1.0 to 1.7 there, unless wider
+		sill, height, depth float64 // the recess's
+		radiator            float64 // the sill of one at its back, 0 for none
+		setback, gap, front float64 // the unit's, from the wall's line: a column is 580 mm deep, a free fridge 650
+		wide, radiatorAt    float64 // the recess's width and where along the wall the radiator is, if not 0.7 and 1.1
+	}{
+		{"a built-in fridge in it", "fridge_column", 1.05, 0, 2.4, 0.3, 0, 0.3, -0.3, 0.28, 0, 0},
+		{"a free fridge in it", "fridge", 1.05, 0, 2.4, 0.3, 0, 0.3, -0.3, 0.35, 0, 0},
+		{"in one deeper than it, its front at the wall, facing the room", "fridge_column", 1.05, 0, 2.4, 1.2, 0, 0.58, -0.58, 0, 0, 0},
+		{"drawers before it, a radiator in it at its back", "drawers", 1.05, 0, 2.4, 0.3, 0.12, 0, 0, 0.6, 0, 0},
+		{"a column in it before the radiator, 140 mm out", "fridge_column", 1.05, 0, 2.4, 0.3, 0.12, 0.16, -0.16, 0.42, 0, 0},
+		{"a cooker in it under the radiator", "cooker", 1.05, 0, 2.4, 0.3, 1.2, 0.3, -0.3, 0.3, 0, 0},
+		{"a column wider than its stretch", "fridge_column", 1.3, 0, 2.4, 0.3, 0, 0, 0, 0.58, 0, 0},
+		{"a column higher than it", "fridge_column", 1.05, 0, 2, 0.3, 0, 0, 0, 0.58, 0, 0},
+		{"one off the floor", "fridge_column", 1.05, 0.1, 2.3, 0.3, 0, 0, 0, 0.58, 0, 0},
+		{"a column 50 mm beside the radiator at its back: before it, clear of the room it keeps", "fridge_column", 1.0, 0, 2.4, 0.3, 0.12, 0.16, -0.16, 0.42, 1.2, 1.65},
+		{"a column 100 mm beside the radiator at its back: deep in it", "fridge_column", 1.0, 0, 2.4, 0.3, 0.12, 0.3, -0.3, 0.28, 1.2, 1.7},
+	} {
+		spec := bareRun(t, cat)
+		wide, radiatorAt := cmp.Or(example.wide, 0.7), cmp.Or(example.radiatorAt, 1.1)
+		spec.Room.Openings = []Opening{{Kind: "niche", Wall: 0, Offset: 1, Width: wide, Sill: example.sill, Height: example.height, Depth: example.depth}}
+		if example.radiator > 0 {
+			spec.Room.Openings = append(spec.Room.Openings, Opening{Kind: "radiator", Wall: 0, Offset: radiatorAt, Width: 0.5, Sill: example.radiator, Height: 0.5})
+		}
+		spec.Runs[0].Modules = []Module{{Kind: example.kind, Width: 0.6, At: example.at}}
+		if err := spec.Check(cat); err != nil {
+			t.Fatalf("%s: %v", example.name, err)
+		}
+		a := Analyse(cat, spec)
+		p := a.Placed[0]
+		if math.Abs(p.Setback-example.setback) > 1e-9 || math.Abs(p.Gap-example.gap) > 1e-9 || math.Abs(p.Depth-example.front) > 1e-9 {
+			t.Errorf("%s: set back %g, from %g to %g off the wall, want %g, %g to %g", example.name, p.Setback, p.Gap, p.Depth, example.setback, example.gap, example.front)
+		}
+		for _, check := range a.Checks {
+			if check.Severity == Error || check.Rule == "aisle" { // the room is wide open before it
+				t.Errorf("%s: %s", example.name, check.Message)
+			}
+		}
+	}
 }
 
 // The worktop beside a module counts the modules standing against it, not those across a gap.

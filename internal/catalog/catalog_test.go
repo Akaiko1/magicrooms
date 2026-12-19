@@ -68,6 +68,10 @@ func TestCatalogErrors(t *testing.T) {
 		{"a radiator of no depth", RoomsFile, "depth: 0.10, standoff: 0.04}", "depth: 0, standoff: 0.04}", "rooms.yaml: openings.radiator: standoff 0.04, depth 0: "},
 		{"a riser given a height", RoomsFile, "riser: {name: Water riser, width: 0.10,", "riser: {name: Water riser, width: 0.10, height: 2.7,", "rooms.yaml: openings.riser: height 2.7, sill 0: "},
 		{"a riser given a sill", RoomsFile, "riser: {name: Water riser, width: 0.10,", "riser: {name: Water riser, width: 0.10, sill: 0.12,", "rooms.yaml: openings.riser: height 0, sill 0.12: "},
+		{"a recess of no depth", RoomsFile, "depth: 0.30, deepest: 1.20}", "depth: 0, deepest: 1.20}", "rooms.yaml: openings.niche: standoff 0, depth 0: "},
+		{"a recess deeper than it may go", RoomsFile, "deepest: 1.20}", "deepest: 0.20}", "rooms.yaml: openings.niche: deepest 0.2: "},
+		{"a window given how deep it may go", RoomsFile, "height: 1.40, sill: 0.90}", "height: 1.40, sill: 0.90, deepest: 1}", "rooms.yaml: openings.window: deepest 1: "},
+		{"the plan cut over the lowest ceiling", RoomsFile, "plan_cut: 1.2 ", "plan_cut: 2.5 ", "rooms.yaml: plan_cut: 2.5: "},
 		{"a riser given a depth of its own", RoomsFile, "width: 0.10, standoff: 0.02}", "width: 0.10, depth: 0.10, standoff: 0.02}", "rooms.yaml: openings.riser: standoff 0.02, depth 0.1: "},
 		{"an arch's curve higher than the arch", RoomsFile, "rise: 0.45", "rise: 2.45", "rooms.yaml: openings.arch: rise is 2.45"},
 		{"a window above the lowest ceiling", RoomsFile, "height: 1.40, sill: 0.90", "height: 0.30, sill: 2.25", "rooms.yaml: openings.window: sill 2.25, rise 0: there is no room for it under the lowest ceiling, height.min 2.2"},
@@ -100,9 +104,10 @@ func TestCatalogErrors(t *testing.T) {
 	}
 }
 
-// A catalog made before there were bar counters loads, and offers none: appliances.yaml without the kind, kitchen.yaml
-// without their sizes, their section and their rules, classes.yaml without the bar counter and the stool.
-func TestCatalogWithoutBars(t *testing.T) {
+// A catalog made before there were bar counters and recesses loads, and offers neither: appliances.yaml without the
+// kind, kitchen.yaml without their sizes, their section and their rules, classes.yaml without the bar counter and the
+// stool, rooms.yaml without the recess and the plan's cut.
+func TestCatalogOfAnEarlierVersion(t *testing.T) {
 	dir := edited(t, func(name, text string) string {
 		// cut takes out the text from one that starts it up to one that follows it, which stays ("": to the end).
 		cut := func(from, to string) {
@@ -125,12 +130,18 @@ func TestCatalogWithoutBars(t *testing.T) {
 			cut("  # A bar counter. Its legs", "\n\n")
 		case ClassesFile:
 			cut("  - {id: 25, key: bar", "")
+		case RoomsFile:
+			cut("plan_cut:", "\n#")
+			cut("  # A niche, named Recess", "")
 		}
 		return text
 	})
 	cat, err := Load(dir)
-	if err != nil || cat.Bars() {
-		t.Errorf("a catalog without bar counters: %v, with bar counters %v", err, err == nil && cat.Bars())
+	if err != nil {
+		t.Fatalf("a catalog of an earlier version: %v", err)
+	}
+	if cat.Bars() || cat.Openings["niche"].Name != "" {
+		t.Errorf("a catalog of an earlier version, with bar counters %v, a recess %q", cat.Bars(), cat.Openings["niche"].Name)
 	}
 }
 

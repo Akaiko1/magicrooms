@@ -348,15 +348,21 @@ func specification(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, day 
 		l.heading("In the walls")
 		var rows [][]string
 		for i, o := range spec.Room.Openings {
-			height, sill := "", ""
+			what, height, sill, depth := cat.Openings[o.Kind].Name, "", "", ""
 			if o.Height > 0 {
 				height, sill = mm(o.Height), mm(o.Sill)
 			}
-			rows = append(rows, []string{strconv.Itoa(i + 1), cat.Openings[o.Kind].Name, plan.WallName(o.Wall),
-				mm(spec.Near(a.Walls[o.Wall].Length, o.Offset, o.Offset+o.Width)), mm(o.Width), height, sill})
+			if cat.Openings[o.Kind].Clear == catalog.ClearRecess {
+				depth = mm(plan.NicheDepth(cat, o))
+			}
+			if n := plan.NicheOf(cat, spec.Room, i); n >= 0 {
+				what += fmt.Sprintf(", in No. %d at its back", n+1)
+			}
+			rows = append(rows, []string{strconv.Itoa(i + 1), what, plan.WallName(o.Wall),
+				mm(spec.Near(a.Walls[o.Wall].Length, o.Offset, o.Offset+o.Width)), mm(o.Width), height, sill, depth})
 		}
-		l.table([]column{{"No.", 7, true, false}, {"What", 52, false, false}, {"Wall", 12, false, false}, {from, 15, true, false},
-			{"Width", 12, true, false}, {"Height", 12, true, false}, {"Sill", 12, true, false}}, rows)
+		l.table([]column{{"No.", 7, true, false}, {"What", 40, false, false}, {"Wall", 12, false, false}, {from, 15, true, false},
+			{"Width", 12, true, false}, {"Height", 12, true, false}, {"Sill", 12, true, false}, {"Depth", 12, true, false}}, rows)
 	}
 
 	if len(spec.Items) > 0 {
