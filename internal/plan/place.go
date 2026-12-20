@@ -99,6 +99,49 @@ func (p Placed) Arms() []Placed {
 	return []Placed{own, round}
 }
 
+// Against are a unit as it stands at each wall it stands at: its arms (Arms); and a unit standing free with its back
+// along a wall, no further off it than a unit of the wall's run may stand (sizes.wall_gap), as a unit of that wall as far
+// off it: the nearest such wall behind it (or with its back in it by less than half its depth) along which its middle
+// is. None for a unit standing free elsewhere. What is drawn, listed and advised along a wall (its elevation and the
+// sizes on it and on the plan, the backsplash, the specification, a window's sill, a window over a hob, a hood wanted
+// over one) asks it of these; where a unit may stand asks it of the arms, as a unit standing free keeps clear of a wall's
+// keepouts by its body alone (inWayOf). The page has the same wall (edit.js wallAt).
+func (a *Analysis) Against(p Placed) []Placed {
+	if p.Line.Wall != Island {
+		return p.Arms()
+	}
+	var arm []Placed
+	near := math.Inf(1)
+	for _, w := range a.Walls {
+		// To a nanometre: what the sums leave of a position the page put the unit's line at from a place on the wall
+		// (0.4 coming back as 0.3999999999999999) goes, and it stands at the wall as it would in the wall's run.
+		local := p.Line.At(p.S0, 0).Sub(w.A)
+		s, t, width := math.Round(local.Dot(w.Dir)*1e9)/1e9, math.Round(local.Dot(w.Normal)*1e9)/1e9, p.S1-p.S0
+		if w.Dir.Dot(p.Line.Dir) < 1-1e-6 || t < -p.Depth/2 || t > a.wallGap+1e-6 || t >= near || s+width/2 < 0 || s+width/2 > w.Length || w.Length < width-1e-6 {
+			continue
+		}
+		at := p
+		at.Line, at.S0, at.S1 = wallLine(w), s, s+width
+		at.Back, at.Gap, at.Depth = p.Back+t, p.Gap+t, p.Depth+t
+		if p.Kind.Row == catalog.RowBase {
+			at.slab.Back, at.slab.Front = p.slab.Back+t, p.slab.Front+t
+		}
+		arm, near = []Placed{at}, t
+	}
+	return arm
+}
+
+// alongside is how far another unit is from this one along a line both stand on, from the end of the one to the start
+// of the other (less than nothing where they overlap); false when their lines are not one.
+func (p Placed) alongside(q Placed) (float64, bool) {
+	off := q.Line.Origin.Sub(p.Line.Origin)
+	if p.Line.Dir.Dot(q.Line.Dir) < 1-1e-6 || math.Abs(off.Dot(p.Line.Normal)) > Touching {
+		return 0, false
+	}
+	shift := off.Dot(p.Line.Dir)
+	return math.Max(p.S0-(q.S1+shift), q.S0+shift-p.S1), true
+}
+
 // walls are the walls a unit stands at: its own; of a corner unit of two walls in its corner, and of either of its arms
 // (Arms), the wall round the corner too. None for a unit standing free.
 func (p Placed) walls() []int {
@@ -253,6 +296,11 @@ type Volume struct{ Back, Front, Z0, Z1 float64 }
 // Slab is a base unit's worktop: it reaches back to the wall over the space a unit standing off it leaves.
 func (p Placed) Slab() Volume { return p.slab }
 
+// SameWorktopHeight reports whether two worktops can continue at one level.
+func (p Placed) SameWorktopHeight(other Placed) bool {
+	return p.Kind.Row == catalog.RowBase && other.Kind.Row == catalog.RowBase && math.Abs(p.slab.Z1-other.slab.Z1) < Touching
+}
+
 // volumes are what a module takes: its body, and a base unit's worktop; a boiler's pipes and flue go to the
 // wall behind it. An open shelf takes its board and the room over it, for what stands on it.
 func (p Placed) volumes() []Volume {
@@ -353,15 +401,12 @@ const Aside = 0.005
 // SinkRim is how wide the rim round a sink's cut-out is.
 const SinkRim = 0.02
 
-// HobEdge is how much of a worktop stays round a hob, both sides together.
-const HobEdge = 0.01
-
-// around is how much of a worktop stays round what is set in it, both sides together.
-func around(p Placed) float64 {
-	if p.Holds() == "sink" {
+// CutoutEdge is how much of the worktop stays round a sink or hob, both sides together.
+func CutoutEdge(holds string) float64 {
+	if holds == "sink" {
 		return 2 * SinkRim
 	}
-	return HobEdge
+	return 0.01
 }
 
 // OnTop is where a module's sink or hob sits on it: in the middle of a worktop, as large as the unit has
@@ -372,8 +417,9 @@ func OnTop(cat *catalog.Catalog, p Placed) Cut {
 		return Cut{p.S0 + Aside, p.S1 - Aside, p.Gap, p.Depth}
 	}
 	centre, middle := (p.S0+p.S1)/2, (p.Gap+p.Depth)/2+BehindTap
-	width := math.Min(model.Width, p.S1-p.S0-around(p))
-	depth := math.Min(model.Depth, 2*(p.Depth-middle)-around(p))
+	edge := CutoutEdge(p.Holds())
+	width := math.Min(model.Width, p.S1-p.S0-edge)
+	depth := math.Min(model.Depth, 2*(p.Depth-middle)-edge)
 	return Cut{centre - width/2, centre + width/2, middle - depth/2, middle + depth/2}
 }
 
@@ -389,11 +435,23 @@ const (
 	TapRadius = 0.018
 	TapHeight = 0.305
 	TapReach  = 0.16
+	TapBehind = 0.035 // centre of the tap behind the cut-out
 )
 
 // Tap is where a sink's tap stands: behind the middle of its cut-out, before the sill of a window over it.
 func (c Cut) Tap() (s, t float64) {
-	return (c.S0 + c.S1) / 2, math.Max(c.T0-0.035, Proud+TapRadius)
+	return (c.S0 + c.S1) / 2, math.Max(c.T0-TapBehind, Proud+TapRadius)
+}
+
+// taps are the room a unit's sink's tap takes over its worktop, from its stem to the end of its spout: none for a unit
+// with no sink. Nothing else may stand in it (Analysis.checkFit, Fixture; the page's Layout.tapOf).
+func (p Placed) taps(cat *catalog.Catalog) []body {
+	if p.Holds() != "sink" {
+		return nil
+	}
+	cut := OnTop(cat, p)
+	s, t := cut.Tap()
+	return []body{rectBody(p.Line.Rect(s-TapRadius, s+TapRadius, t-TapRadius, cut.T0+TapReach), p.slab.Z1, p.slab.Z1+TapHeight)}
 }
 
 // divider is the width between two bowls of a sink.
@@ -418,6 +476,12 @@ func held(cat *catalog.Catalog, p Placed) float64 {
 		height += micro.Height
 	}
 	return height
+}
+
+// UnderHob is the built-in oven between the plinth and worktop, if any.
+func (p Placed) UnderHob(cat *catalog.Catalog) (catalog.Appliance, bool) {
+	oven, ok := Also(cat, p.Module, "oven")
+	return oven, ok && oven.Place == "under_hob"
 }
 
 // OvenAt is how high a tall unit's oven stands: at the worktop's height, lower in a unit with no room for that.
@@ -510,8 +574,25 @@ func needs(cat *catalog.Catalog, p Placed) (wide, deep, high need) {
 	own := Model(cat, p.Module)
 	widest := cat.Widest(p.Kind, own)
 	wide, deep, high = need{widest, widest.Module}, need{own, own.Depth}, need{of: own}
-	if p.Kind.Row == catalog.RowBase && (p.Holds() == "sink" || p.Holds() == "hob") {
-		deep.size += 2*BehindTap + around(p)
+	k := cat.Kitchen
+	switch p.Kind.Row {
+	case catalog.RowBase:
+		// A machine stands on the floor under the slab. A bowl or hob is
+		// set into the worktop, with room down to the plinth.
+		high.size = k.Worktop.Thickness + own.Height
+		if p.Holds() == "sink" || p.Holds() == "hob" {
+			deep.size += 2*BehindTap + CutoutEdge(p.Holds())
+			high.size = k.Base.Plinth + own.Height
+		}
+		if oven, ok := p.UnderHob(cat); ok {
+			if height := k.Base.Plinth + oven.Height + k.Worktop.Thickness; height > high.size {
+				high = need{oven, height}
+			}
+		}
+	case catalog.RowTall:
+		high.size = k.Base.Plinth + held(cat, p)
+	case catalog.RowWall:
+		high.size = held(cat, p)
 	}
 	for _, kind := range slices.Sorted(maps.Keys(p.Kind.Also)) {
 		also, _ := Also(cat, p.Module, kind)
@@ -519,44 +600,45 @@ func needs(cat *catalog.Catalog, p Placed) (wide, deep, high need) {
 			deep = need{also, also.Depth}
 		}
 	}
-	switch p.Kind.Row {
-	case catalog.RowTall:
-		high.size = cat.Kitchen.Base.Plinth + held(cat, p)
-	case catalog.RowWall:
-		high.size = held(cat, p)
-	}
 	return wide, deep, high
 }
 
 // Corner is a blind corner unit's front: the part behind the run round the corner, as far from the wall's end as the
-// unit standing or hanging there at its height is deep (the deepest of those as near), and the part left for a door. With no unit there, or no square
-// corner a run can turn at, the part is at its end nearer the corner, as wide as a worktop is deep, of a blind corner
-// cabinet on the wall as a wall cabinet is.
+// unit standing or hanging there at its height is deep (the deepest of those as near), and the part left for a door. With
+// no unit there, or no square corner a run can turn at, the part is at its end nearer the corner, as wide as a worktop is
+// deep, of a blind corner cabinet on the wall as a wall cabinet is. The unit and those round the corner are taken at the
+// walls they stand at (Against), one placed freely too; the parts are along the unit's own line.
 func (a *Analysis) Corner(cat *catalog.Catalog, p Placed) (blind, door geom.Interval) {
 	deep, atStart, end := cat.Kitchen.Worktop.Depth, false, 0.0 // end is how far the unit stands from the corner
 	if p.Kind.Row == catalog.RowWall {
 		deep = cat.Kitchen.WallCabinet.Depth
 	}
-	if p.Line.Wall != Island {
-		wall := a.Walls[p.Line.Wall]
-		atStart, end = p.S0 < wall.Length-p.S1, wall.Length-p.S1
-		round, square := (p.Line.Wall+1)%len(a.Walls), wall.NextConvex90
+	q := p // the unit at its wall
+	if at := a.Against(p); len(at) > 0 {
+		q = at[0]
+		wall := a.Walls[q.Line.Wall]
+		// As near both ends, to a millimetre: its end. The ends compared to a nanometre, as the sums that put it there (a
+		// distance typed from the other corner, a place on the wall a line of its own came from) leave them.
+		atStart, end = math.Round((wall.Length-q.S1-q.S0)*1e9)/1e9 > Touching, wall.Length-q.S1
+		round, square := (q.Line.Wall+1)%len(a.Walls), wall.NextConvex90
 		if atStart {
-			round, square, end = (p.Line.Wall+len(a.Walls)-1)%len(a.Walls), wall.PrevConvex90, p.S0
+			round, square, end = (q.Line.Wall+len(a.Walls)-1)%len(a.Walls), wall.PrevConvex90, q.S0
 		}
-		nearest, found := p.Depth, false // it stands before the front only when it starts before it
-		for _, other := range a.units() {
-			away := other.S0
-			if atStart {
-				away = a.Walls[round].Length - other.S1
-			}
-			if !square || other.Line.Wall != round || !geom.Shares(other.Z0, other.Z1, p.Z0, p.Z1) || away > nearest+Touching {
-				continue
-			}
-			if reach := math.Max(0, other.Depth-end); !found || away < nearest-Touching {
-				nearest, deep, found = away, reach, true
-			} else {
-				deep = math.Max(deep, reach) // as near as another: the deeper of the two
+		nearest, found := q.Depth, false // it stands before the front only when it starts before it
+		for _, unit := range a.units() {
+			for _, other := range a.Against(*unit) {
+				away := other.S0
+				if atStart {
+					away = a.Walls[round].Length - other.S1
+				}
+				if !square || other.Line.Wall != round || !geom.Shares(other.Z0, other.Z1, q.Z0, q.Z1) || away > nearest+Touching {
+					continue
+				}
+				if reach := math.Max(0, other.Depth-end); !found || away < nearest-Touching {
+					nearest, deep, found = away, reach, true
+				} else {
+					deep = math.Max(deep, reach) // as near as another: the deeper of the two
+				}
 			}
 		}
 	}

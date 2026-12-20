@@ -408,6 +408,7 @@ func (a *Analysis) inWayOfPiece(cat *catalog.Catalog, p piece) *Keepout {
 // counter off them as checkFurniture does (edit.js, clashes).
 type Fixture struct {
 	Name    string      `json:"name"`
+	Ref     *Ref        `json:"ref"` // the opening or unit it belongs to
 	Outline []geom.Vec2 `json:"outline"`
 	Z0      float64     `json:"z0"`
 	Z1      float64     `json:"z1"`
@@ -422,16 +423,12 @@ func (a *Analysis) fixtures(cat *catalog.Catalog, spec *Spec) []Fixture {
 			continue
 		}
 		centre, radius := Riser(cat, a.Walls[opening.Wall], opening, Recessed(cat, spec.Room, i))
-		out = append(out, Fixture{a.theOpening(cat, spec, i), geom.Circle(centre, radius, LegCorners), 0, a.ceiling})
+		out = append(out, Fixture{a.theOpening(cat, spec, i), refOpening(i), geom.Circle(centre, radius, LegCorners), 0, a.ceiling})
 	}
 	for _, p := range a.Placed {
-		if p.Holds() != "sink" {
-			continue
+		for _, b := range p.taps(cat) {
+			out = append(out, Fixture{"the tap of the " + lower(p.Name), refUnit(&p), b.outline, b.z0, b.z1})
 		}
-		ts, tt := OnTop(cat, p).Tap()
-		tap := p.Line.Rect(ts-TapRadius, ts+TapRadius, tt-TapRadius, OnTop(cat, p).T0+TapReach)
-		b := rectBody(tap, p.slab.Z1, p.slab.Z1+TapHeight)
-		out = append(out, Fixture{"the tap of the " + lower(p.Name), b.outline, b.z0, b.z1})
 	}
 	return out
 }
@@ -532,9 +529,10 @@ func legsMeet(legs []body) bool {
 // RestOn is how far a counter's underside may be from the top of a unit under it and still rest on it.
 const RestOn = 0.005
 
-// checkBars: each bar counter where it stands right is held up: by its legs, by the brackets that fit along a wall its
-// edge runs at and by a unit it rests on, none of its ends reaching too far past them nor too long a stretch between two
-// (kitchen.yaml rules); its legs apart; a radiator under it far enough under its top; its top not over a window's sill.
+// checkBars: each bar counter is held up, by its legs, by the brackets that fit along a wall its edge runs at and by a
+// unit it rests on, its legs apart; and where it stands right (wrong: not), none of its ends reaching too far past what
+// holds it nor too long a stretch between two (kitchen.yaml rules), a radiator under it far enough under its top, its
+// top not over a window's sill.
 // The brackets that fit are kept for the drawing.
 func (a *Analysis) checkBars(cat *catalog.Catalog, spec *Spec, units []body, fixtures []Fixture, wrong []bool) {
 	rules := cat.Kitchen.Rules
@@ -549,9 +547,8 @@ func (a *Analysis) checkBars(cat *catalog.Catalog, spec *Spec, units []body, fix
 			}
 			return !slices.ContainsFunc(a.furniture, func(other piece) bool { return other.item != p.item && collide([]body{b}, other.bodies(cat)) })
 		})
-		if wrong[i] {
-			continue
-		}
+		// Its legs and what holds it up are told whatever else is wrong with it (the page has them so, Layout.clashes):
+		// moved clear of the rest, it has the error it had. How far apart they hold it waits until it stands where it may.
 		if legsMeet(p.legs) {
 			a.notePiece(Error, "bar", p, 1, "The bar counter's legs stand in one another: give it fewer legs, or another kind")
 			continue
@@ -571,6 +568,9 @@ func (a *Analysis) checkBars(cat *catalog.Catalog, spec *Spec, units []body, fix
 		}
 		if len(holds) == 0 {
 			a.notePiece(Error, "bar", p, 1, "The bar counter stands on nothing: give it legs, or stand it at a wall or on a unit")
+			continue
+		}
+		if wrong[i] {
 			continue
 		}
 		slices.SortFunc(holds, func(x, y support) int { return cmp.Compare(x.lo, y.lo) })

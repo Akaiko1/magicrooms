@@ -661,6 +661,63 @@ func TestPastItsWall(t *testing.T) {
 	}
 }
 
+// A unit placed freely (a base unit given a height of its own is) with its back along a wall, no further off it than a
+// unit of the wall's run may stand, is at that wall as the same unit standing in the run: on the wall's elevation with
+// the same sizes, with the same sizes to the wall's ends on the plan, the same backsplash behind it, and the same row of
+// the specification. Further off it is at no wall.
+func TestPlacedFreelyAtAWall(t *testing.T) {
+	cat, spec, _, _ := kitchen(t)
+	spec.Room.Openings, spec.Items = nil, nil
+	unit, wall := plan.Module{Kind: "drawers", Width: 0.6, Height: 0.9}, plan.Walls(spec.Room)[0]
+	build := func(off float64, free bool) (*plan.Analysis, *scene.Scene) {
+		spec.Runs = []plan.Run{{Wall: 0, Modules: []plan.Module{{Kind: "sink", Width: 0.6, At: 0.6}}}}
+		if free {
+			origin := wall.At(2.2, off)
+			spec.Runs = append(spec.Runs, plan.Run{Wall: plan.Island, Free: true, Origin: &plan.Point{X: origin.X, Y: origin.Y},
+				Angle: math.Atan2(wall.Dir.Y, wall.Dir.X) * 180 / math.Pi, Modules: []plan.Module{unit}})
+		} else {
+			in := unit
+			in.At, in.Gap = 2.2, off
+			spec.Runs = append(spec.Runs, plan.Run{Wall: 0, Modules: []plan.Module{in}})
+		}
+		a := plan.Analyse(cat, spec)
+		return a, scene.Build(cat, spec, a)
+	}
+	texts := regexp.MustCompile(`>([^<]*)</text>`)
+	seen := func(a *plan.Analysis, sc *scene.Scene) (sizes []string, drawn bool, dims string, rows [][]string, backsplash string) {
+		elevation := Elevation(cat, spec, a, sc, 0)
+		for _, m := range texts.FindAllStringSubmatch(elevation, -1) {
+			sizes = append(sizes, m[1])
+		}
+		slices.Sort(sizes)
+		dims = regexp.MustCompile(`<g class="unit-dims" data-dims="1:0">.*?</g>`).FindString(Plan(cat, spec, a, true))
+		for _, o := range sc.Objects {
+			if o.ID == "backsplash:1:0" {
+				backsplash = fmt.Sprint(o.Meshes[0].Positions)
+			}
+		}
+		return sizes, strings.Contains(elevation, `data-run="1" data-index="0"`), dims, unitRows(cat, spec, a), backsplash
+	}
+	inRunSizes, _, inRunDims, inRunRows, inRunBacksplash := seen(build(0.02, false))
+	sizes, drawn, dims, rows, backsplash := seen(build(0.02, true))
+	switch {
+	case !drawn:
+		t.Error("the elevation of its wall does not draw it")
+	case !slices.Equal(sizes, inRunSizes):
+		t.Errorf("the elevation writes %v, in the run %v", sizes, inRunSizes)
+	case dims == "" || dims != inRunDims:
+		t.Errorf("the plan measures it to the wall's ends as %q, in the run %q", dims, inRunDims)
+	case backsplash == "" || backsplash != inRunBacksplash:
+		t.Errorf("its backsplash %q, in the run %q", backsplash, inRunBacksplash)
+	case !slices.EqualFunc(rows, inRunRows, slices.Equal):
+		t.Errorf("the specification lists %v, in the run %v", rows, inRunRows)
+	}
+	_, drawn, dims, rows, backsplash = seen(build(0.35, true))
+	if drawn || dims != "" || backsplash != "" || rows[1][3] != "Placed freely" {
+		t.Errorf("further off the wall: drawn on it %v, measured to its ends %q, a backsplash %q, listed at %q", drawn, dims, backsplash, rows[1][3])
+	}
+}
+
 // The project's documents are made and written: the plan on a sheet at a scale, a sheet for each wall, and the
 // specification with each thing in the walls as far from the corner the plan measures from as the plan has it, a unit
 // as far off its wall too, an appliance given sizes of its own and a table as they are now, not as their models

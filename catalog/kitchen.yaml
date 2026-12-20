@@ -44,10 +44,10 @@ handle:
   standoff: 0.025           # from the front
 
 # The sizes a unit, a table or a bench can be given by hand, each [least, most]. The widths of modules.yaml
-# and the models of appliances.yaml are the quick picks; the arrangement uses those alone. A base unit is as
-# high as the worktop. wall_gap: how far a unit's back can stand off its wall (a radiator or pipes behind it).
+# and the models of appliances.yaml are the quick picks; the arrangement uses those alone. A base unit's height
+# includes its worktop. wall_gap: how far a unit's back can stand off its wall (a radiator or pipes behind it).
 sizes:
-  base: {width: [0.15, 1.50], depth: [0.30, 1.20]}
+  base: {width: [0.15, 1.50], depth: [0.30, 1.20], height: [0.50, 2.40]}
   tall: {width: [0.20, 1.50], depth: [0.30, 1.00], height: [1.00, 3.00]}
   free: {width: [0.20, 1.50], depth: [0.30, 1.00], height: [0.50, 2.40]}
   wall: {width: [0.15, 1.50], depth: [0.15, 0.80], height: [0.20, 1.50]}

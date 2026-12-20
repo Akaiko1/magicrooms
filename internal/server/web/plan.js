@@ -2,7 +2,8 @@
 // being moved shown where it would go. A press on a thing of the plan is the app's (hands.js). One level of units
 // takes the pointer at a time: the floor units, or the wall units above them. The drawing itself is the server's,
 // redrawn after each change.
-import { Kept, MAJOR, angleOf, keyOf, middle, partOf, refOf, track, turnOf, turned } from "./edit.js";
+import { Kept, MAJOR, angleOf, keyOf, local, middle, partOf, refOf, track, turnOf, turned } from "./edit.js";
+import { mm } from "./dom.js";
 import { MOVE_GLYPH, MOVE_TITLE } from "./glyphs.js";
 
 const NS = "http://www.w3.org/2000/svg";
@@ -28,6 +29,12 @@ export function markDrawn(root, ref) {
   for (const node of drawn(root, ref)) node.classList.add("selected");
 }
 
+// Match the exact piece. A table does not colour its chairs, or a chair its table.
+export function markBlocked(root, keys) {
+  for (const node of root.querySelectorAll(THINGS)) node.classList.toggle("blocked", keys.has(keyOf(refOf(node.dataset))));
+  for (const svg of root.querySelectorAll("svg[data-wall]")) svg.classList.toggle("wall-hit", keys.has(keyOf({ type: "wall", index: Number(svg.dataset.wall) })));
+}
+
 // clearOf is a point moved along a way (a unit vector) as little as takes it so far from another, away from that.
 function clearOf(point, other, way, far) {
   const rel = { x: point.x - other.x, y: point.y - other.y }, along = rel.x * way.x + rel.y * way.y, across = rel.x * way.y - rel.y * way.x;
@@ -41,6 +48,45 @@ function shape(tag, className, attributes) {
   node.setAttribute("class", className);
   for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
   return node;
+}
+
+// The plan and elevations move the same drawing groups, in their own coordinates.
+function moveDrawn(svg, ref, transform, refused) {
+  for (const node of drawn(svg, ref)) {
+    node.setAttribute("transform", transform);
+    node.classList.add("moved");
+    node.classList.toggle("refused", refused);
+  }
+}
+
+function clearDrawing(root) {
+  for (const node of root.querySelectorAll(".moved")) { node.classList.remove("moved", "refused"); node.removeAttribute("transform"); }
+  for (const node of root.querySelectorAll(".ghost, .measure-label")) node.remove();
+}
+
+// Elevations show the wall from the room, with its start at the right (export.Elevation).
+// Show displaced neighbours on their own sheets and the outline where the selection appears.
+export function elevationView(root, layout) {
+  return {
+    preview({ shapes, moves, ok }) {
+      for (const svg of root.querySelectorAll("svg[data-wall]")) {
+        const wall = layout.walls[svg.dataset.wall], across = (p) => mm(wall.length - local(wall, p).s);
+        for (const { ref, from, to } of moves) {
+          const dx = across(to) - across(from);
+          if (dx) moveDrawn(svg, ref, `translate(${dx} 0)`, !ok);
+        }
+        if (!svg.querySelector(".face-group.selected")) continue;
+        for (const { corners, z0, z1, only } of shapes) {
+          if (only === "plan") continue;
+          const xs = corners.map(across), x = Math.min(...xs);
+          svg.append(shape("rect", ok ? "ghost" : "ghost refused", {
+            x, y: mm(layout.spec.room.height - z1), width: Math.max(...xs) - x, height: mm(z1 - z0),
+          }));
+        }
+      }
+    },
+    clearPreview() { clearDrawing(root); },
+  };
 }
 
 export class PlanView {
@@ -189,17 +235,12 @@ export class PlanView {
   preview(p) {
     this.shown = p;
     if (!this.svg) return;
-    for (const node of this.svg.querySelectorAll(".moved")) { node.classList.remove("moved", "refused"); node.removeAttribute("transform"); }
-    for (const node of this.overlay.querySelectorAll(".ghost, .measure-label")) node.remove();
+    clearDrawing(this.svg);
     this.svg.classList.toggle("show-grid", !!p);
     this.overlay.classList.toggle("busy", !!p);
     const move = ({ ref, from, to }, refused) => {
       const a = this.paper(from), b = this.paper(to);
-      for (const node of drawn(this.svg, ref)) {
-        node.setAttribute("transform", `translate(${b.x} ${b.y}) rotate(${-turnOf(from, to)}) translate(${-a.x} ${-a.y})`);
-        node.classList.add("moved");
-        node.classList.toggle("refused", refused);
-      }
+      moveDrawn(this.svg, ref, `translate(${b.x} ${b.y}) rotate(${-turnOf(from, to)}) translate(${-a.x} ${-a.y})`, refused);
     };
     for (const kept of this.kept.moves) move(kept, false);
     if (!p) return;
@@ -223,6 +264,14 @@ export class PlanView {
   }
 
   clearPreview() { this.preview(null); }
+
+  block(keys, { passages, walls }) {
+    if (!this.svg) return;
+    markBlocked(this.svg, keys);
+    for (const node of this.svg.querySelectorAll(".passage, .blocked-wall")) node.remove();
+    for (const { corners } of walls) this.overlay.before(this.outline(corners, false, "blocked-wall"));
+    for (const corners of passages) this.overlay.before(this.outline(corners, false, "passage"));
+  }
 
 
   // ---- The pointer ---------------------------------------------------------------------------------------------

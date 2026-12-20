@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { NO_ANSWER, Refusal, Session } from "../web/session.js";
 import { at } from "../web/edit.js";
-import { Edits } from "../web/edits.js";
+import { Edits, floorMove } from "../web/edits.js";
+import { Hands, MoveFeedback } from "../web/hands.js";
 import { ask, m } from "./server.mjs";
 
 const served = await ask("/api/catalog");
@@ -28,6 +29,269 @@ async function open(runs, items = [], openings = [], more = {}) {
 
 // nudge moves a unit 5 cm along its wall by the keys.
 const nudge = (edits, ref) => edits.step(ref, null, () => 0.05);
+
+const table120 = { kind: "dining", model: "table_120", x: 1, y: 1.8, angle: 0, chairs: null };
+const passage = { kind: "door", wall: 0, offset: 0.2, width: 0.8, height: 2, sill: 0 };
+
+test("a draft size draws the same collision as confirmation without touching the plan", async () => {
+  const item = { type: "item", item: 0 }, door = { type: "opening", index: 0 }, wall = (index) => ({ type: "wall", index });
+  const table = { ...table120, x: 1.15, y: 1.45, angle: 90 };
+  const bench = { kind: "bench", model: "nook_150", x: 1.5, y: 3.5, angle: 0 };
+  const bar = { kind: "bar", model: "counter_160", x: 2.9, y: 0.25, angle: 0, height: 0.918, legs: 0, chairs: [] };
+  const drawers = [{ wall: 0, modules: [m("drawers", 0.8, 2.2), m("drawers", 0.8, 3)] }];
+  const row = [{ wall: 0, modules: [m("drawers", 0.6, 2), m("wall_cabinet", 0.6, 2)] }];
+  for (const [runs, items, ref, change, why, blockers] of [
+    [[], [table], item, { width: 1.4 }, /passage.*door/, [door]],
+    [[], [table], item, { width: 3 }, /passage.*door/, [wall(0), door]],
+    [[], [bench], item, { depth: 2.4 }, /outside.*wall C/, [wall(2)]],
+    [drawers, [bar], item, { height: 0.85 }, /drawers/, [unit(0, 0), unit(0, 1)]],
+    [row, [], unit(0, 0), { height: 1.6 }, /wall cabinet/, [unit(0, 1)]],
+  ]) {
+    const { session, edits } = await open(runs, items, [passage]);
+    const saved = structuredClone(session.spec), history = session.history.length;
+    let marked, drawing;
+    const moves = new MoveFeedback((refs) => { marked = refs; }, 0);
+    const view = { preview(p) { drawing = p; }, clearPreview() { drawing = null; } };
+    const hands = new Hands({ session, edits, moves }), draft = hands.size(view, ref, change);
+    assert.match(draft.why, why);
+    assert.ok(!drawing.ok && drawing.ghost && drawing.shapes.length);
+    assert.deepEqual(marked, blockers);
+    assert.deepEqual(session.spec, saved);
+    draft.clear();
+    assert.deepEqual([drawing, marked], [null, []]);
+    assert.equal(await edits.size(ref, change), draft.why);
+    assert.deepEqual(session.spec, saved);
+    assert.equal(session.history.length, history);
+  }
+});
+
+test("a resize checks taps against stationary counters and the units over a sink, and brackets, as the server does", async () => {
+  const item = (item) => ({ type: "item", item });
+  const sink = (height, y = 1.45) => [{ wall: -1, free: true, origin: { x: 1.7, y }, modules: [m("sink", 0.6, 0, { height })] }];
+  const bar = { kind: "bar", model: "counter_160", x: 2, y: 1.55, height: 1.05, legs: 2, chairs: [] };
+  const table = { ...table120, x: 2, y: 0.6, depth: 0.6, chairs: [] };
+  const shelf = { ...bar, y: 0.25, width: 1, height: 0.9, legs: 0 };
+  // The only bracket between these windows clears the cabinet, but not its raised tap.
+  const windows = [1.1, 2.1].map((offset) => ({ kind: "window", wall: 0, offset, width: 0.8, height: 1.4, sill: 0.75 }));
+  for (const [runs, items, change, reason, openings] of [
+    [sink(0.65), [bar], { height: 0.83 }, /tap/],
+    [sink(0.65), [bar], { height: 0.7 }],
+    [sink(0.83), [{ ...bar, x: 3, legs: 1 }], { width: 1.2 }, /tap/],
+    [sink(0.83), [bar], { height: 0.9 }], // a pre-existing tap collision
+    [sink(0.5, 0), [{ ...shelf, width: 0.6, height: 1.05 }], { height: 0.65 }, /bracket/, windows],
+    [[], [table, shelf], { depth: 0.9 }, /bracket/],
+    [[], [table, { ...shelf, width: 1.8 }], { depth: 0.9 }], // brackets at both ends still fit
+    [[], [table, { ...shelf, y: 0.35 }], { depth: 0.9 }], // already unsupported
+  ]) {
+    const { session, edits } = await open(runs, items, openings);
+    const ref = runs.length ? unit(0, 0) : item(0), counter = item(items.length - 1);
+    const before = session.result, proposed = structuredClone(session.spec);
+    Object.assign(runs.length ? proposed.runs[0].modules[0] : proposed.items[0], change);
+    const errors = ({ analysis }) => analysis.checks.filter((c) => c.severity === "error");
+    const built = await ask("/api/build", proposed);
+    assert.equal(errors(built).length > errors(before).length, !!reason);
+    const draft = edits.previewSize(ref, change);
+    assert.equal(draft.ok, !reason);
+    assert.deepEqual(draft.blockers, reason ? [counter] : []);
+    if (reason) {
+      assert.match(draft.why, reason);
+      assert.match(errors(built).at(-1).message, /tap|stands on nothing/);
+    }
+    assert.equal(await edits.size(ref, change), draft.why || null);
+    assert.equal(session.result === before, !!reason);
+  }
+  // A sink raised under a wall cabinet would have its tap in it: refused, the cabinet marked, as the server finds it;
+  // raised less, it goes.
+  for (const [height, reason] of [[1.2, /wall cabinet/i], [1]]) {
+    const { session, edits } = await open([{ wall: 0, modules: [m("sink", 0.6, 1), m("wall_cabinet", 0.6, 1)] }]);
+    const before = session.result, proposed = structuredClone(session.spec);
+    proposed.runs[0].modules[0].height = height;
+    const built = await ask("/api/build", proposed), tapped = built.analysis.checks.some((c) => c.severity === "error" && c.message.includes("tap of the sink"));
+    const draft = edits.previewSize(unit(0, 0), { height });
+    assert.deepEqual([draft.ok, tapped, draft.blockers], [!reason, !!reason, reason ? [unit(0, 1)] : []], `raised to ${height}: ${draft.why}`);
+    if (reason) assert.match(draft.why, reason);
+    assert.equal(await edits.size(unit(0, 0), { height }), draft.why || null);
+    assert.equal(session.result === before, !!reason);
+  }
+});
+
+test("an island handle follows its actual worktops, including after reopening", async () => {
+  for (const [heights, top, kind = "drawers"] of [
+    [[0.5, 0.6], 0.6], [[0.7, 1.1], 1.1], [[0, 0.5], null], [[0], null, "fridge"],
+  ]) {
+    const modules = heights.map((height, i) => m(kind, 0.6, 0.6 * i, { height }));
+    const { session } = await open([{ wall: -1, origin: { x: 2, y: 2 }, modules }]);
+    const { session: loaded } = await open(JSON.stringify(await ask("/api/file", session.spec)));
+    for (const { layout } of [session, loaded]) assert.equal(layout.islandTop(0), top ?? layout.worktop);
+  }
+});
+
+test("changing one base height frees just that cabinet and it can go under a bar or join an island", async () => {
+  const bar = { kind: "bar", model: "counter_160", x: 3, y: 1.8, angle: 0, height: 1.05, legs: 2, chairs: [] };
+  const island = { wall: -1, origin: { x: 2, y: 3.3 }, angle: 0, modules: [m("doors", 0.6, 0), m("drawers", 0.6, 0.6)] };
+  const { session, edits, log } = await open([{ wall: 0, modules: [m("drawers", 0.6, 1), m("doors", 0.6, 1.6)] }, island], [bar]);
+  const start = structuredClone(session.spec), ref = unit(0, 0), change = { height: 0.7 };
+  const preview = edits.previewSize(ref, change);
+  assert.ok(preview.ok && preview.line.free && preview.unit.z1 === change.height);
+  assert.deepEqual(session.spec, start);
+  assert.equal(await edits.size(ref, change), null);
+  let now = log.moved(ref);
+  assert.ok(session.layout.placedFreely(now.run));
+  assert.deepEqual(session.spec.runs[0].modules, [start.runs[0].modules[1]]);
+  assert.deepEqual(session.spec.runs[now.run].origin, { x: 1, y: 0 });
+  assert.equal(await session.undo(), null);
+  assert.deepEqual(session.spec, start);
+  assert.equal(await session.redo(), null);
+  for (const point of [{ x: 3, y: 1.85 }, { x: 3.5, y: 3.6 }]) {
+    const lay = session.layout, placed = lay.drag({ module: lay.moduleAt(now), from: now, grab: 0.3, behind: 0.3, point, metresPerPixel: 0.003 });
+    assert.ok(placed.ok && placed.line.free, placed.why);
+    assert.equal(await edits.drop(placed, now), null);
+    now = log.moved(now);
+    assert.equal(session.layout.placedAt(now).unit.z1, change.height);
+  }
+  assert.equal(await edits.free(now, false), null);
+  now = log.moved(now);
+  assert.ok(session.layout.island(now.run));
+  const { session: loaded } = await open(JSON.stringify(await ask("/api/file", session.spec)));
+  assert.equal(loaded.layout.placedAt(now).unit.z1, change.height);
+  assert.equal(loaded.layout.placedAt(unit(now.run, 0)).unit.z1, session.layout.worktop);
+  assert.equal(await edits.size(now, { height: 1.1 }), null);
+  now = log.moved(now);
+  assert.ok(session.layout.placedFreely(now.run));
+  assert.equal(session.layout.moduleAt(now).height, 1.1);
+  assert.equal(session.spec.runs[1].modules.length, 2);
+  assert.equal(await edits.size(now, { height: 1.2 }), null);
+  assert.deepEqual(log.moved(now), now);
+  assert.equal(session.layout.ofKind(session.layout.moduleAt(now), "doors").height, 1.2);
+});
+
+test("a refused move names the part in trouble and marks every obstacle, by drag or key", async () => {
+  const radiator = { kind: "radiator", wall: 2, offset: 2.85, width: 0.8, height: 0.5, sill: 0.12 };
+  const { session, edits } = await open([{ wall: 0, modules: [m("doors", 0.6, 1.4), m("drawers", 0.6, 2)] }], [table120], [passage, radiator]);
+  const saved = session.result, table = { type: "item", item: 0 }, chair = { type: "chair", item: 0, chair: 0 };
+  for (const [ref, x, y, reason, blockers] of [
+    [table, 0.4, -0.3, /Chair 1.*passage.*door on wall A/, [{ type: "opening", index: 0 }]],
+    [table, 0.85, 1.95, /Chair 3.*radiator on wall C/, [{ type: "opening", index: 1 }]],
+    [table, -0.45, 0, /Table.*outside the room at wall D/, [{ type: "wall", index: 3 }]],
+    [table, 0.95, -0.85, /Table.*doors on wall A/, [unit(0, 0), unit(0, 1)]],
+    [chair, 0, 0.2, /Chair 1.*under the table/, [table]],
+    [chair, 0.05, 0, /Chair 1.*Chair 2/, [{ ...chair, chair: 1 }]],
+  ]) {
+    const delta = { x, y }, placed = floorMove(session.layout, ref, delta);
+    assert.match(placed.why, reason);
+    assert.deepEqual(placed.blockers, blockers);
+    let marked;
+    assert.equal(await edits.step(ref, delta, null, (refs) => { marked = refs; }), placed.why);
+    assert.deepEqual(marked, blockers);
+    assert.equal(session.result, saved);
+  }
+});
+
+test("the same passage stops a bench, an island, a unit along a wall, a table turning and one of another model", async () => {
+  const bench = { kind: "bench", model: "nook_150", x: 1.4, y: 2, angle: 0 };
+  const island = { wall: -1, origin: { x: 2, y: 2 }, angle: 0, modules: [m("drawers", 0.6, 0), m("doors", 0.6, 0.6)] };
+  const wall = { wall: 0, modules: [m("doors", 0.6, 1 + served.catalog.kitchen.rules.door_clearance)] };
+  const table = { type: "item", item: 0 };
+  for (const [runs, items, move] of [
+    [[], [bench], (e, mark) => e.step(table, { x: -0.5, y: -1.3 }, null, mark)],
+    [[island], [], (e, mark) => e.step({ type: "run", run: 0 }, { x: -1.6, y: -1.6 }, null, mark)],
+    [[wall], [], (e, mark) => e.step(unit(0, 0), null, () => -0.05, mark)],
+    [[], [{ ...table120, x: 1.1, y: 1.3 }], (e, mark) => e.turn(table, mark)],
+    [[], [{ ...table120, model: "table_80", x: 1.1, y: 1.2, angle: 90 }], (e, mark) => e.itemModel(table, "oval_140", mark)],
+  ]) {
+    const { edits } = await open(runs, items, [passage]);
+    let marked;
+    assert.match(await move(edits, (refs) => { marked = refs; }), /passage.*door on wall A/);
+    assert.deepEqual(marked, [{ type: "opening", index: 0 }]);
+  }
+});
+
+test("a unit snapped back to its start explains the refusal on drag, drop, step and typed distance", async () => {
+  const start = 1 + served.catalog.kitchen.rules.door_clearance, ref = unit(0, 0);
+  const { session, edits } = await open([{ wall: 0, modules: [m("drawers", 0.6, start)] }], [], [passage]);
+  const { layout, result } = session, module = layout.moduleAt(ref), grab = module.width / 2;
+  const drag = (x, y) => layout.drag({ module, from: ref, grab, point: { x, y }, metresPerPixel: 0.003 });
+  const wanted = start - 0.15, placed = drag(wanted + grab, 0.3);
+  assert.equal(placed.ok, false);
+  assert.match(placed.why, /passage.*door on wall A/);
+  assert.deepEqual(placed.blockers, [{ type: "opening", index: 0 }]);
+  assert.equal(await edits.drop(placed, ref), placed.why);
+  for (const [name, action] of [
+    ["step", (mark) => edits.step(ref, null, () => wanted - start, mark)],
+    ["distance", (mark) => edits.unitAt(ref, layout.near(placed.line, wanted, wanted + module.width), mark)],
+  ]) {
+    let marked;
+    const why = await action((refs) => { marked = refs; });
+    assert.ok(why?.startsWith(placed.why), `${name} should explain the snap back, got ${why}`);
+    assert.deepEqual(marked, placed.blockers, name);
+  }
+  assert.equal(session.result, result);
+  assert.ok(drag(start + grab, 0.3).ok, "staying at the magnet");
+  assert.ok(drag(start + grab + 0.15, 0.3).ok, "room to move");
+  const across = drag(layout.walls[0].length - 0.3, start + grab);
+  assert.ok(across.ok && across.line.wall === 1 && Math.abs(across.at - start) < 1e-6, "same distance on another wall");
+  // A step moves the unit itself or nothing: in a run of units in one another, the first stepping into its corner does
+  // not push the others apart while it stays; stepping away it goes, the others with it.
+  const tangled = await open([{ wall: 0, modules: [m("pantry", 0.4, 0), m("pantry", 0.6, 0.34), m("washer", 0.6, 0.85)] }]), was = tangled.session.result;
+  let marked;
+  assert.match(await tangled.edits.step(ref, null, () => -0.05, (refs) => { marked = refs; }), /outside the room at wall D/);
+  assert.deepEqual(marked, [{ type: "wall", index: 3 }]);
+  assert.equal(tangled.session.result, was);
+  assert.equal(await tangled.edits.step(ref, null, () => 0.05), null);
+});
+
+test("a counter only marks the units in the way of its brackets when none can hold it; one on nothing moves as it is", async () => {
+  const counter = { kind: "bar", model: "counter_160", x: 2.9, y: 0.25, angle: 0, height: 0.918, legs: 0, chairs: [] };
+  for (const count of [1, 2]) {
+    const modules = [2.2, 3].slice(0, count).map((x) => m("drawers", 0.8, x));
+    const { session, edits } = await open([{ wall: 0, modules }], [counter]);
+    const ref = { type: "item", item: 0 }, delta = { x: 0.05, y: 0 }, placed = floorMove(session.layout, ref, delta);
+    assert.equal(placed.ok, count === 1);
+    assert.deepEqual(placed.blockers, placed.ok ? [] : [unit(0, 0), unit(0, 1)]);
+    assert.equal(await edits.step(ref, delta), placed.why || null);
+  }
+  // One already standing on nothing, in a door's way too: moved clear of the door, as it is, on the page and the server.
+  const { session, edits } = await open([], [{ ...counter, y: 0.6 }], [{ kind: "door", wall: 0, offset: 1.85, width: 0.9, height: 2, sill: 0 }]);
+  const ref = { type: "item", item: 0 }, delta = { x: 0, y: 1.5 }, issues = () => session.result.analysis.checks.filter((c) => c.severity === "error").map((c) => c.message).join(" | ");
+  assert.match(issues(), /^The bar counter stands in the way of the door .* \| The bar counter stands on nothing/);
+  assert.ok(floorMove(session.layout, ref, delta).ok);
+  assert.equal(await edits.step(ref, delta), null);
+  assert.equal(session.spec.items[0].y, 2.1);
+  assert.match(issues(), /^The bar counter stands on nothing[^|]*$/);
+});
+
+test("drag feedback follows the pointer and ends on release or cancellation", async (t) => {
+  const { session, edits } = await open([], [table120], [passage]), before = session.result;
+  const view = { planPoint: (x, y) => ({ x: x / 1000, y: y / 1000 }), preview(p) { this.shown = p; }, clearPreview() { this.preview(null); } };
+  let frame, live, message;
+  const hands = new Hands({ session, edits, still: () => false, select() {}, dragFeedback: (p) => { live = p; }, toast: (why) => { message = why; } });
+  globalThis.window = new EventTarget();
+  globalThis.requestAnimationFrame = (f) => { frame = f; return 1; };
+  globalThis.cancelAnimationFrame = () => { frame = null; };
+  t.after(() => { delete globalThis.window; delete globalThis.requestAnimationFrame; delete globalThis.cancelAnimationFrame; });
+  const pointer = (clientX, clientY) => ({ pointerId: 1, clientX, clientY });
+  const send = (type, x, y) => window.dispatchEvent(Object.assign(new Event(type), pointer(x, y)));
+  for (const end of ["pointercancel", "pointerup"]) {
+    hands.press(pointer(1000, 1800), view, { type: "item", item: 0 }, table120);
+    send("pointermove", 1400, 1500);
+    frame();
+    assert.deepEqual(live.blockers, [{ type: "opening", index: 0 }]);
+    const shapes = session.layout.blockedShapes(live.blockers);
+    assert.deepEqual(shapes.passages, [session.layout.keepouts[0].body.outline]);
+    assert.deepEqual(shapes.openings.map((shape) => shape.wall), [passage.wall]);
+    const why = live.why;
+    send("pointermove", 1450, 1500);
+    frame();
+    assert.deepEqual([live.ok, live.why, live.blockers], [true, "", []]);
+    assert.deepEqual(session.layout.blockedShapes(live.blockers), { passages: [], openings: [], walls: [] });
+    send("pointermove", 1400, 1500);
+    frame();
+    assert.equal(live.why, why);
+    send(end, 1400, 1500);
+    assert.deepEqual([live, view.shown, message], [undefined, null, end === "pointerup" ? why : undefined]);
+    assert.equal(session.result, before);
+  }
+});
 
 test("changes in line: each is of the unit it was asked of, with what was done to it before", async () => {
   const { session, log, edits } = await open([{ wall: 1, modules: [m("drawers", 0.6, 1)] }, { wall: 0, modules: [m("drawers", 0.6, 0), m("fridge", 0.6, 2.0)] }]);
@@ -86,7 +350,7 @@ test("a chair waits for its table: kept through its size, gone with another mode
   await session.undo();
   // Too short for two side by side, it keeps all four: at its ends, or all round. As wide as it is, it is as it was.
   for (const change of [{ width: 1 }, (lay) => lay.reshaped(0, "round"), { width: 1.2 }]) {
-    assert.deepEqual(await Promise.all([edits.item(item, change), edits.remove(chair)]), [null, null]);
+    assert.deepEqual(await Promise.all([edits.size(item, change), edits.remove(chair)]), [null, null]);
     assert.deepEqual([session.spec.items[0].chairs.length, session.result.analysis.dining[0].chairs.length], [3, 3]);
     await Promise.all([session.undo(), session.undo()]);
   }
@@ -108,12 +372,12 @@ test("a plan saved by an earlier version is worked on with all there is now, its
       ["a narrower fridge", () => edits.unit(fridge(), (module) => ({ ...module, width: width - 0.05 })), { kind: "fridge", width: width - 0.05 }],
       ["one less deep, off the wall", () => edits.unit(fridge(), (module) => ({ ...module, depth: 0.6, gap: 0.03 })), { kind: "fridge", width: width - 0.05, depth: 0.6, gap: 0.03 }],
       ["the door opens the other way", () => edits.opening(door, (opening) => Object.assign(opening, { hinge: "end", swing: "out" })), { kind: "door", hinge: "end", swing: "out" }],
-      ["a round table", () => edits.item(table, (lay, item) => lay.reshaped(item, "round")), { kind: "dining", shape: "round" }],
+      ["a round table", () => edits.size(table, (lay, { item }) => lay.reshaped(item, "round")), { kind: "dining", shape: "round" }],
       ["a floor of another colour", () => edits.finish("floor", (finish) => ({ ...finish, colour: "#3a5a8c" })), { surface: "floor", colour: "#3a5a8c" }],
       ["a boiler", () => edits.add({ kind: "boiler", width: 0.4 }, null), { kind: "boiler", width: 0.4 }, true],
       ["a corner bench", () => edits.addItems({ kind: "bench", model: "nook_150" }), { kind: "bench", model: "nook_150" }, true],
       ["a bar counter", () => edits.addItems({ kind: "bar", model: "bar_160" }), { kind: "bar", model: "bar_160" }, true],
-      ["the bar counter higher, and no more", () => edits.item({ type: "item", item: session.spec.items.length - 1 }, { height: 1.1 }), { kind: "bar", height: 1.1 }],
+      ["the bar counter higher, and no more", () => edits.size({ type: "item", item: session.spec.items.length - 1 }, { height: 1.1 }), { kind: "bar", height: 1.1 }],
       ["a recess", () => edits.addOpening("niche"), { kind: "niche" }, true],
       ["an arch", () => edits.addOpening("arch"), { kind: "arch" }, true], // the last: where it is in the way of units they move next
     ];
@@ -246,7 +510,9 @@ test("what is refused, and a server that does not answer, leave the plan as it w
   await session.run({ change: (spec) => { spec.room.openings = [{ kind: "radiator", wall: 0, offset: 2.4, width: 0.6, height: 0.5, sill: 0.12 }]; } });
   assert.equal(await edits.measureFrom("right"), null);
   assert.equal(session.spec.measure_from, "right");
-  assert.match(await edits.unitAt(unit(0, 0), 2.4), /radiator is in its way there: 140 mm off the wall/);
+  let marked;
+  assert.match(await edits.unitAt(unit(0, 0), 2.4, (refs) => { marked = refs; }), /radiator is in its way there: 140 mm off the wall/);
+  assert.deepEqual(marked, [{ type: "opening", index: 0 }]);
   assert.equal(await edits.unit(unit(0, 0), (module) => ({ ...module, gap: 0.14 })), null);
   assert.equal(await edits.measureFrom("left"), null);
   assert.ok(!("measure_from" in session.spec));

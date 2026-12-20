@@ -2,7 +2,7 @@
 // by it, and whatever the page lets go somewhere is sent back, to come without a new error of the plan.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { IN_CORNER, Layout, apply, at, find } from "../web/edit.js";
+import { IN_CORNER, Layout, apply, at, find, together } from "../web/edit.js";
 import { furnish } from "../web/edits.js";
 import { ask, m } from "./server.mjs";
 
@@ -93,6 +93,18 @@ for (const c of [
     for (const [is, want] of [[got, c.at], [others, c.others]]) if (want) assert.ok(is.length === want.length && is.every((at, i) => near(at, want[i])), `at ${is}, want ${want}`);
   });
 }
+
+test("a packed row names what stops the neighbour in the preview", async () => {
+  const runs = [{ wall: 0, modules: [1.1, 2, 2.9].map((x) => m("drawers", 0.9, x)) }, { wall: 2, modules: [m("doors", 0.6, 1.2)] }];
+  const layout = await open(runs, { sizes: { width: 3.8, depth: 2.8 }, openings: [{ ...door, offset: 0.2 }] });
+  const existing = { type: "module", run: 1, index: 0 }, module = layout.moduleAt(existing);
+  for (const from of [existing, null]) {
+    const placed = layout.drag({ module, from, grab: 0.3, point: { x: 2.4, y: 0.3 }, metresPerPixel: 0.003 });
+    assert.ok(!placed.ok && placed.moves.some((o) => o.index === 0 && o.at < 1));
+    assert.match(placed.why, /Drawers.*passage.*door on wall A/);
+    assert.deepEqual(placed.blockers, [{ type: "opening", index: 0 }]);
+  }
+});
 
 // A place asked for by its number is the one taken, whatever has to go to the other side for it. The room is the
 // rectangle unless a row says (its sizes, shape and the wall the run is at).
@@ -212,6 +224,18 @@ test("a new unit: above the base unit selected or beside it, a hood over the hob
     assert.deepEqual([Math.round(placed.at * 1000), placed.moves.length], [want, 0], name);
     await put(plan, placed, null);
   }
+  // So over the unit selected placed freely (a base unit given a height of its own is) at wall A, no further off it than a
+  // unit of the wall's run may stand (plan.Analysis.Against); further off it is at no wall: the first free place.
+  for (const [name, kind, off, want] of [
+    ["a hood over a hob placed freely at the wall", "cooking", 0.02, 1500],
+    ["a wall cabinet over drawers placed freely at the wall", "drawers", 0.02, 1500],
+    ["a hood with the hob placed freely further off", "cooking", 0.35, 0],
+  ]) {
+    const plan = await open([{ wall: 0, modules: [m("drawers", 0.6, 0.2)] }, { wall: -1, free: true, origin: { x: 1.5, y: off }, angle: 0, modules: [m(kind, 0.6, 0, { height: 0.9 })] }]);
+    const placed = plan.spot(m(kind === "cooking" ? "chimney_hood" : "wall_cabinet", 0.6), { type: "module", run: 1, index: 0 });
+    assert.deepEqual([placed.line.wall, Math.round(placed.at * 1000), placed.moves.length], [0, want, 0], name);
+    await put(plan, placed, null);
+  }
   // Another beside drawers with a radiator in the way on their right: against their left side.
   const warm = await open([{ wall: 0, modules: [m("drawers", 0.6, 1)] }], { openings: [{ kind: "radiator", wall: 0, offset: 1.7, width: 0.4, height: 0.5, sill: 0.12 }] });
   const copy = warm.spot(m("drawers", 0.6), { type: "module", run: 0, index: 0 });
@@ -256,7 +280,10 @@ test("a corner unit of two walls stands in a square corner of the room, what is 
   assert.deepEqual([floor.why, chamfer.place(chamfer.walls[2], m("corner_l", 0.9), 0.2).why], [IN_CORNER, IN_CORNER]);
   // Where the nearer corner has no room it does not jump the wall to the other.
   const doorway = await open([], { openings: [{ ...door, wall: 1, offset: 0.4 }] });
-  assert.deepEqual([doorway.place(doorway.walls[0], m("corner_l", 0.9), 2.6).ok, doorway.place(doorway.walls[0], m("corner_l", 0.9), 0.2).ok], [false, true]);
+  const blocked = doorway.place(doorway.walls[0], m("corner_l", 0.9), 2.6);
+  assert.deepEqual([blocked.ok, doorway.place(doorway.walls[0], m("corner_l", 0.9), 0.2).ok], [false, true]);
+  assert.match(blocked.why, /door on wall B/);
+  assert.deepEqual(blocked.blockers, [{ type: "opening", index: 0 }]);
   // By a window round the corner whose sill is under the worktop its arm there stands before the window, as base units of
   // that wall do, where drawers of its own wall keep clear of the sill.
   const low = await open([], { openings: [{ kind: "window", wall: 1, offset: 0.3, width: 1.2, height: 1.4, sill: 0.85 }] });
@@ -586,6 +613,23 @@ test("a chair: on open floor, facing the table beside it, never onto the units, 
   await sent(spec);
 });
 
+test("blocked walls follow the footprint across outer and inner corners and clear on contact", async () => {
+  const table = { kind: "dining", model: "table_120", x: 1, y: 1.8, angle: 0, chairs: [] };
+  const sizes = { width: 4.2, depth: 3.4, cut_width: 1.4, cut_depth: 1.2 };
+  for (const shape of ["rectangle", "oval"]) {
+    const lay = await open([], { shape: "l_shape", sizes, items: [{ ...table, shape }] });
+    for (const [x, y, walls] of [
+      [0.6, 0.4, []], [0, 0, [0, 5]], [-1, 1.8, [5]],
+      [2.1, 2.2, []], [2.8, 2.2, [2, 3]], [3.5, 2.2, [2]], [2.4, 2.85, [3]],
+    ]) {
+      const result = lay.itemMove(0, { x: x - table.x, y: y - table.y });
+      assert.equal(result.ok, !walls.length);
+      assert.deepEqual(result.blockers, walls.map((index) => ({ type: "wall", index })));
+      assert.deepEqual(lay.blockedShapes(result.blockers).walls.map((w) => w.wall), walls);
+    }
+  }
+});
+
 test("a table moves and turns with its chairs; one more goes where there is room", async () => {
   const layout = await furnished();
   const with_ = (change) => { const spec = structuredClone(layout.spec); change(spec.items[0]); return sent(spec); };
@@ -657,6 +701,12 @@ test("a new table brings the chairs there is room for", async () => {
     assert.ok(placed.ok && count(placed) === chairs, `${name}: ${count(placed)} chairs`);
     await sent({ ...structuredClone(layout.spec), items: [placed.item] });
   }
+  // Before a counter on no legs, held by its brackets at wall A, the two chairs at its side would stand in all of them
+  // together, though each leaves one: the table brings those that leave it held, as the server finds them all at once.
+  const counter = { kind: "bar", model: "counter_160", x: 2, y: 0.2, angle: 0, width: 0.6, depth: 0.4, height: 1.05, legs: 0, chairs: [] };
+  const held = await open([], { items: [counter] }), [table] = held.itemAt("dining", "table_120", { x: 2, y: 0.85 });
+  assert.ok(table.ok && count(table) === 3, `before a counter at the wall: ${count(table)} chairs`);
+  await sent({ ...structuredClone(held.spec), items: [counter, table.item] });
 });
 
 test("a corner bench goes into a corner, its table to its seats; resized, it keeps its corner", async () => {
@@ -668,7 +718,7 @@ test("a corner bench goes into a corner, its table to its seats; resized, it kee
   assert.ok(set.itemFits(1, { x: -0.5, y: 0.5 }) && !set.itemFits(1, { x: 0.2, y: 0 }), "the table away from the bench, not over its seat");
   assert.ok(layout.atBench(bench.item, "table_120").pieces.length < 5, "a larger table there leaves the chairs the bench is in the way of");
   const longer = await sent({ ...structuredClone(layout.spec), items: [bench.item] });
-  assert.equal(longer.resize(0, { width: 1.9 }), "");
+  assert.equal(longer.resizePlacement(0, { width: 1.9 }).why, "");
   assert.ok((await sent(longer.spec)).pieces[0].corners.some((p) => near(p.x, 5.2) && near(p.y, 0)), "still in the corner");
 });
 
@@ -695,6 +745,10 @@ test("a bench dropped by a corner with a radiator in it stands where it was drop
 test("a bench with a table, dropped near a corner with room for the bench alone, stands where it was dropped", async () => {
   const layout = await open([{ wall: -1, origin: { x: 0.5, y: 0.6 }, angle: 0, modules: [m("fridge", 0.3, 0, { depth: 0.3 })] }], { sizes: { width: 3.6, depth: 3.2 } });
   const what = { kind: "bench", model: "nook_150", table: "nook_90" };
+  const corner = furnish(layout, what, { x: 0.75, y: 0.55 }), stopped = together(corner);
+  assert.deepEqual(corner.map((p) => p.ok), [true, false]);
+  assert.match(stopped.why, /Table.*fridge/);
+  assert.deepEqual(stopped.blockers, [{ type: "module", run: 0, index: 0 }]);
   for (const [point, x] of [[{ x: 1.6, y: 0.55 }, 1.6], [null, null]]) {
     const all = furnish(layout, what, point);
     assert.ok(all.every((p) => p.ok) && (!x || near(all[0].item.x, x)), JSON.stringify(all.map((p) => [p.ok, p.item])));
@@ -708,38 +762,38 @@ test("a table given other sizes keeps its listed chairs at its edge", async () =
   const from = (l, x, y) => Math.abs(y) - l.frameOf(l.spec.items[0]).half.y, out = (l) => l.seats(0).map(({ x, y }) => Math.round(from(l, x, y) * 1000));
   let wide = await sent(listed);
   const [first] = wide.spec.items[0].chairs;
-  assert.equal(wide.resize(0, { width: 1.5, depth: 0.9 }), "");
+  assert.equal(wide.resizePlacement(0, { width: 1.5, depth: 0.9 }).why, "");
   assert.equal(wide.spec.items[0].chairs[0], first, "each is the chair it was");
   wide = await sent(wide.spec);
   assert.deepEqual(out(wide), out(layout));
   for (const width of [1.2, 1.6]) {
     const oval = await sent({ ...structuredClone(listed), items: [{ ...structuredClone(listed.items[0]), width }] });
-    assert.equal(oval.resize(0, oval.reshaped(0, "oval")), "", `${width} m wide as an oval one`);
+    assert.equal(oval.resizePlacement(0, oval.reshaped(0, "oval")).why, "", `${width} m wide as an oval one`);
     assert.equal((await sent(oval.spec)).seats(0).length, 4, "with all its chairs, those with no room side by side in other places");
   }
   wide.spec.items[0].chairs[0].y = -0.1;
-  assert.equal(wide.resize(0, { depth: 0.8 }), "");
+  assert.equal(wide.resizePlacement(0, { depth: 0.8 }).why, "");
   await sent(wide.spec); // one under the top goes to a place at it
 });
 
 test("a table's chairs stay where they are when it stays as it is, and where they have no other place", async () => {
   const sit = (x, y, facing) => ({ x, y, facing }), round = { kind: "dining", model: "round_100", x: 2.6, y: 2.3, angle: 0, chairs: [sit(0.75, 0, 90)] };
   const turned = await open([], { ...big, items: [round] });
-  assert.equal(turned.resize(0, turned.reshaped(0, "round")), "");
+  assert.equal(turned.resizePlacement(0, turned.reshaped(0, "round")).why, "");
   assert.deepEqual(turned.spec.items[0].chairs, round.chairs, "the one turned away from the table still is");
   // As deep as it is wide, it is an oval one still, and as a round one takes the same floor.
   const even = await open([], { ...big, items: [{ kind: "dining", model: "oval_140", depth: 1.4, x: 2.6, y: 2.3, angle: 0 }] }), seats = even.seats(0);
-  assert.deepEqual([even.resize(0, even.reshaped(0, "oval")), even.spec.items[0].depth, even.resize(0, even.reshaped(0, "round")), even.spec.items[0].chairs], ["", 1.4, "", seats]);
+  assert.deepEqual([even.resizePlacement(0, even.reshaped(0, "oval")).why, even.spec.items[0].depth, even.resizePlacement(0, even.reshaped(0, "round")).why, even.spec.items[0].chairs], ["", 1.4, "", seats]);
   // The size a round one is shown with, given to it, leaves it the sides it had.
   const sides = await open([], { ...big, items: [{ kind: "dining", model: "table_120", width: 1.2, depth: 0.8, x: 2.6, y: 2.3, angle: 0 }] });
-  sides.resize(0, sides.reshaped(0, "round"));
-  sides.resize(0, { width: 0.8, depth: 0.8 });
+  sides.resizePlacement(0, sides.reshaped(0, "round"));
+  sides.resizePlacement(0, { width: 0.8, depth: 0.8 });
   assert.deepEqual([sides.spec.items[0].width, sides.spec.items[0].depth], [1.2, 0.8]);
   // Between two rows of units there is a metre: no chair finds a place at the sides.
   const row = (wall) => ({ wall, modules: [m("drawers", 0.9, 0.3), m("drawers", 0.9, 1.2)] });
   const chairs = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, y]) => sit(0.22 * x, 0.472 * y, -90 * y));
   const tight = await open([row(1), row(3)], { sizes: { width: 2.2, depth: 2.4 }, items: [{ kind: "dining", model: "table_120", width: 1, depth: 0.8, x: 1.1, y: 1.2, angle: 0, chairs }] });
-  assert.equal(tight.resize(0, { width: 0.82 }), "");
+  assert.equal(tight.resizePlacement(0, { width: 0.82 }).why, "");
   await sent(tight.spec);
 });
 
@@ -873,11 +927,20 @@ test("a bar counter dropped by a wall stands with its back to it, off a riser; i
   await sent({ ...structuredClone(layout.spec), items: [placed.item] });
   // A riser in wall D at y 1.75 (the server's fixtures): its top would run through it there, not beside it.
   const risen = await open([], { openings: [{ kind: "riser", wall: 3, offset: 1.0, width: 0.1, height: 0, sill: 0 }] });
-  assert.ok(!risen.itemAt("bar", "bar_160", { x: 0.3, y: 1.5 }, false)[0].ok, "through the riser");
+  const [through] = risen.itemAt("bar", "bar_160", { x: 0.3, y: 1.5 }, false);
+  assert.ok(!through.ok && /water riser/.test(through.why), "through the riser");
+  assert.deepEqual(through.blockers, [{ type: "opening", index: 0 }]);
+  const sink = await open([{ wall: 0, modules: [m("sink", 0.6, 1.5)] }]);
+  const tap = sink.newItem({ kind: "bar", model: "bar_160", x: 1.8, y: 0.2, angle: 0, legs: 0, chairs: [] });
+  assert.match(tap.why, /tap of the sink/);
+  assert.deepEqual(tap.blockers, [{ type: "module", run: 0, index: 0 }]);
   const [beside] = risen.itemAt("bar", "bar_160", { x: 0.3, y: 0.9 }, false);
   await sent({ ...structuredClone(risen.spec), items: [beside.item] });
   const bar = await open([], { items: [{ kind: "bar", model: "bar_160", x: 1.8, y: 1.4, angle: 0, chairs: [] }] }), seat = (x) => ({ x, y: 0.21, facing: -90 });
   assert.deepEqual([bar.chairFits(0, -1, seat(-0.7)), bar.chairFits(0, -1, seat(0))], [false, true], "in a leg, its middle off the top; clear of it");
+  const stopped = bar.chairPlacement(0, -1, seat(-0.7));
+  assert.match(stopped.why, /stool.*bar counter/);
+  assert.deepEqual(stopped.blockers, [{ type: "item", item: 0 }]);
   assert.equal(bar.chairAt({ x: 1.8, y: 2.2 }, "bar").item, 0);
   assert.equal(bar.chairAt({ x: 1.8, y: 2.2 }), null, "no table for a chair");
   // Where two parts of a half-moon's top meet is under it too.
@@ -892,34 +955,35 @@ test("a bar counter dropped by a wall stands with its back to it, off a riser; i
 test("a bar counter given another height or more legs is checked as it is then", async () => {
   const drawers = [{ wall: 1, modules: [m("drawers", 0.8, 0.6), m("drawers", 0.8, 1.4)] }];
   const resting = await open(drawers, { items: [{ kind: "bar", model: "counter_160", x: 3.35, y: 1.4, angle: 90, height: 0.898, legs: 0, chairs: [] }] });
-  assert.equal(resting.resize(0, { height: 0.85 }), "There is no room for it there", "its top lowered into the worktop");
+  const lowered = resting.resizePlacement(0, { height: 0.85 }); // its top into the worktop, and why
+  assert.deepEqual([lowered.why, lowered.blockers], ["Bar counter would overlap the drawers on wall B", [{ type: "module", run: 0, index: 0 }, { type: "module", run: 0, index: 1 }]]);
   const bar = await open([], { items: [{ kind: "bar", model: "bar_160", x: 1.8, y: 1.4, angle: 0, chairs: [{ x: 0, y: 0.21, facing: -90 }] }] });
-  assert.deepEqual([bar.resize(0, { height: 1.1 }), bar.spec.items[0].height], ["", 1.1]);
-  assert.equal(bar.resize(0, { legs: 3 }), "");
+  assert.deepEqual([bar.resizePlacement(0, { height: 1.1 }).why, bar.spec.items[0].height], ["", 1.1]);
+  assert.equal(bar.resizePlacement(0, { legs: 3 }).why, "");
   const [moved] = bar.spec.items[0].chairs; // where the third leg goes, under its middle
   assert.ok(moved.y > 0.21 + 1e-9 && bar.chairFits(0, 0, moved), `the stool there moves off it: ${JSON.stringify(moved)}`);
   await sent(bar.spec);
   // Made deeper at wall C, its back stays there: it comes forward.
   const walled = await open([], { items: [{ kind: "bar", model: "bar_160", x: 1.75, y: 2.6, angle: 180, chairs: [] }] });
-  assert.equal(walled.resize(0, { depth: 0.5 }), "");
+  assert.equal(walled.resizePlacement(0, { depth: 0.5 }).why, "");
   assert.ok(near(walled.spec.items[0].y, 2.55), JSON.stringify(walled.spec.items[0]));
   await sent(walled.spec);
   // So it does given a deeper model.
   const remodelled = await open([], { items: [{ kind: "bar", model: "bar_160", x: 1.75, y: 2.6, angle: 180, chairs: [] }] });
-  assert.equal(remodelled.remodel(0, "counter_160"), "");
+  assert.equal(remodelled.remodel(0, "counter_160").why, "");
   assert.ok(near(remodelled.spec.items[0].y, 2.55), JSON.stringify(remodelled.spec.items[0]));
   await sent(remodelled.spec);
   // An L-shaped one's other arm made longer: its first arm and the stools at it stay where they were.
   const ell = await open([], { sizes: { width: 5, depth: 5 }, items: [{ kind: "bar", model: "bar_l_160", x: 2.5, y: 2, angle: 0 }] });
   const centres = (pieces) => pieces.filter((p) => p.name === "chair").map(({ corners }) => ({ x: corners.reduce((s, c) => s + c.x, 0) / 4, y: corners.reduce((s, c) => s + c.y, 0) / 4 }));
   const before = centres(ell.pieces.filter((p) => p.item === 0));
-  assert.equal(ell.resize(0, { side: 2.4 }), "");
+  assert.equal(ell.resizePlacement(0, { side: 2.4 }).why, "");
   const after = centres(ell.piecesOf(ell.spec.items[0], ell.spec.items[0].chairs, 0));
   assert.ok(before.length === 2 && after.every((c, i) => near(c.x, before[i].x) && near(c.y, before[i].y)), JSON.stringify({ before, after }));
   await sent(ell.spec);
   // A half-moon made so small that its six posts would stand in one another is refused, as the server would.
   const moon = await open([], { items: [{ kind: "bar", model: "bar_arc_160", x: 1.8, y: 1.4, angle: 0, legs: 6, leg: "post", chairs: [] }] });
-  assert.equal(moon.resize(0, { width: 0.6 }), "There is no room for it there");
+  assert.equal(moon.resizePlacement(0, { width: 0.6 }).why, "The legs of the bar counter would overlap");
 });
 
 // What holds a bar counter up, as the page has it while it is dragged, dropped or changed (Layout.held), is the server's:
@@ -933,17 +997,19 @@ test("what holds a bar counter up is the server's: legs, brackets at a wall, a u
   // unit placed freely at x: one under the end of that arm past its middle line holds none of it there.
   const ell = { kind: "bar", model: "bar_l_160", x: 1.6, y: 1.2, angle: 0, height: 0.898, legs: 0, chairs: [] }, under = (x) => [{ wall: -1, free: true, origin: { x, y: 0.35 }, angle: 0, modules: [m("drawers", 0.6, 0)] }];
   // Brackets: how many hold it, 45 cm apart at most and 5 cm in from the ends of its 160 cm along the wall (kitchen.yaml).
-  for (const [name, item, held, many, runs = [], openings = []] of [
+  const opening = (index) => ({ type: "opening", index }), drawer = (index) => ({ type: "module", run: 0, index });
+  for (const [name, item, held, many, runs = [], openings = [], blocked = []] of [
     ["on its legs", bar(), true, 0],
     ["on no legs in the middle of the room", bar({ legs: 0 }), false, 0],
     ["its back to wall C", atC(2.6), true, 5],
     ["3 cm off it", atC(2.57), true, 5],
     ["8 cm off it, past the brackets' reach", atC(2.52), false, 0],
-    ["before a recess as high as its brackets", atC(2.6), false, 0, [], [recess(2.4)]],
+    ["before a recess as high as its brackets", atC(2.6), false, 0, [], [recess(2.4)], [opening(0)]],
     ["before a recess under them", atC(2.6), true, 5, [], [recess(0.8)]],
-    ["before two, one over the other, that take all their heights between them", atC(2.6), false, 0, [], [recess(0.9), recess(0.6, 0.9)]],
+    ["before two, one over the other, that take all their heights between them", atC(2.6), false, 0, [], [recess(0.9), recess(0.6, 0.9)], [opening(0), opening(1)]],
+    ["the last bracket spans two recesses", atC(2.6), false, 0, [], [{ ...recess(2.4), width: 1.9 }, { ...recess(2.4), offset: 2.6, width: 0.3 }], [opening(0), opening(1)]],
     ["its top on the drawers' worktop", onDrawers(0.898), true, 0, drawers],
-    ["2 cm over it, its brackets in the drawers", onDrawers(0.918), false, 0, drawers],
+    ["2 cm over it, its brackets in the drawers", onDrawers(0.918), false, 0, drawers, [], [drawer(0), drawer(1)]],
     ["an L-shaped one on a unit under its first arm", ell, true, 0, under(1.5)],
     ["on one under that arm's end past its middle line", ell, false, 0, under(2.25)],
   ]) {
@@ -954,12 +1020,14 @@ test("what holds a bar counter up is the server's: legs, brackets at a wall, a u
     assert.deepEqual([made.ok, server], held ? [true, []] : [false, [server.find((e) => e.startsWith("The bar counter stands on nothing"))]], `${name}: ${made.why} / ${server}`);
     assert.ok(brackets.length === many && apart(empty.brackets(piece, []).flatMap((b) => b.outline), brackets.flatMap(corners)), `${name}: its ${brackets.length} brackets are the server's`);
     if (!held) assert.match(made.why, /stand on nothing/, name);
+    assert.deepEqual(made.blockers, blocked, name);
+    if (blocked.length) assert.match(made.why, /wall brackets.*(recess|drawers)/i, name);
   }
   // Dragged off wall C into the room it is refused, with why; one an earlier plan has on nothing moves as it is, in the
   // room or from a wall where its brackets would stand in the units.
   const walled = await open([], { items: [atC(2.6)] }), loose = await built({ ...structuredClone(walled.spec), items: [bar({ legs: 0 })] });
   const over = await built({ ...structuredClone(walled.spec), runs: drawers, items: [onDrawers(0.918)] });
-  assert.deepEqual([walled.itemMove(0, { x: 0, y: -0.5 }), walled.itemMove(0, { x: -0.5, y: 0 }), loose.itemFits(0, { x: 0.3, y: 0 }), over.itemFits(0, { x: -0.5, y: 0 })],
+  assert.deepEqual([walled.itemMove(0, { x: 0, y: -0.5 }).why, walled.itemMove(0, { x: -0.5, y: 0 }).why, loose.itemFits(0, { x: 0.3, y: 0 }), over.itemFits(0, { x: -0.5, y: 0 })],
     ["It would stand on nothing there: give it legs, or stand it at a wall or on a unit", "", true, true]);
   // The drawers a counter of their width rests on, 10 cm off wall B where no bracket reaches, moved out from under it, are
   // refused, and why; moved along under it they go, and from under one at the wall, which its brackets hold then.
@@ -967,6 +1035,7 @@ test("what holds a bar counter up is the server's: legs, brackets at a wall, a u
   for (const [name, x0, x, why] of [["out from under it", 3.25, 2, "A bar counter would stand on nothing then: give it legs first"], ["along under it", 3.25, 1.1, ""], ["from under one at the wall", 3.35, 2, ""]]) {
     const layout = await open(one, { items: [{ ...onDrawers(0.898), x: x0, y: 1.4, width: 0.8 }] }), placed = layout.place(layout.walls[1], layout.moduleAt(moving), x, moving, true);
     assert.deepEqual([placed.why, placed.ok && near(placed.at, x)], [why, !why], name);
+    assert.deepEqual(placed.blockers, why ? [{ type: "item", item: 0 }] : []);
     if (!why) await put(layout, placed, moving);
   }
 });

@@ -72,12 +72,14 @@ export function fieldNote(away = () => {}) {
 // why not; say(why) shows the reason, "" for none. It is taken by Enter and when the field is left, given up by Escape.
 // What the plan has already is asked for again only if it can come to something else (again). Its show(text) is what the
 // plan has, put in the field unless what is typed there waits or was refused; type(text) types in it, take() takes what
-// is typed.
-export function entry(input, { read, commit, say = () => {}, again = true }) {
+// is typed. A size with a live preview keeps its draft until confirmation. On refusal
+// it restores the last accepted number and reports the reason through rejected.
+export function entry(input, { read, commit, say = () => {}, again = true, preview, rejected }) {
   // What the plan has, and what the text in the field is: the plan's, typed and not asked yet, asked, or refused, for
   // what it says or by the plan.
-  let has = "", state = "plan", asked = 0, answered = 0;
+  let has = "", state = "plan", asked = 0, answered = 0, draft;
   const be = (next, why = "") => {
+    if (next !== "typed") { draft?.clear(); draft = null; }
     state = next;
     // Taken away, not left empty: an empty title would hide its field's.
     for (const [name, value] of [["title", why], ["aria-invalid", "true"]]) {
@@ -87,21 +89,34 @@ export function entry(input, { read, commit, say = () => {}, again = true }) {
     say(why);
   };
   const reset = () => { input.value = has; be("plan"); };
+  const type = () => {
+    if (!preview) return be("typed");
+    draft?.clear();
+    draft = null;
+    const { value, why } = read(input.value);
+    if (!why && input.value !== String(has)) draft = preview(value);
+    be("typed", why || draft?.why);
+  };
+  const refuse = (next, why) => {
+    if (!preview) return be(next, why);
+    reset();
+    rejected(why);
+  };
   const take = async () => {
     if (state === "plan" || state === "asked") return;
     if (!again && asked === answered && input.value === String(has)) return reset(); // as the plan has it
     const { value, why } = read(input.value);
-    if (why) return be("wrong", why);
+    if (why) return refuse("wrong", why);
     const turn = ++asked;
     be("asked");
     const answer = await commit(value);
     answered++;
     if (turn !== asked || state !== "asked") return; // something else has been typed since
-    if (answer) be("refused", answer);
+    if (answer) refuse("refused", answer);
     else reset();
   };
   const taken = () => { if (state === "typed") take(); };
-  input.addEventListener("input", () => be("typed"));
+  input.addEventListener("input", type);
   input.addEventListener("change", taken);
   input.addEventListener("blur", taken);
   input.addEventListener("keydown", (e) => {
@@ -114,10 +129,11 @@ export function entry(input, { read, commit, say = () => {}, again = true }) {
   });
   return {
     reset, take: taken,
-    type(text) { input.value = text; be("typed"); },
+    type(text) { input.value = text; type(); },
     show(text) {
       has = text;
       if (state === "plan") reset();
+      else if (state === "typed" && preview) type();
       else if (state === "wrong") be("wrong", read(input.value).why || "fits now: press Enter to set it");
     },
   };
@@ -126,7 +142,7 @@ export function entry(input, { read, commit, say = () => {}, again = true }) {
 // measure is a size in millimetres (entry): range is what the field takes now ([least, most] in metres), commit asks
 // the plan for it. Its show(metres, off) is what the plan has; off is why the size cannot be set here. Its label and title
 // may be functions, read again each time it is shown: of a size measured from what the plan says (Layout.corner).
-export function measure({ label, name, title = "", range, commit, note }) {
+export function measure({ label, name, title = "", range, commit, note, preview, rejected }) {
   const now = (text) => (typeof text === "function" ? text() : text);
   const input = el("input", { type: "number", inputMode: "numeric", step: 1, name }), caption = el("span", { textContent: now(label) });
   const field = el("label", { className: "field", title: now(title) }, caption, el("span", { className: "measure" }, input));
@@ -137,7 +153,7 @@ export function measure({ label, name, title = "", range, commit, note }) {
       if (text === "" || value < least || value > most) return { why: `from ${least} to ${most} mm` };
       return Number.isInteger(value) ? { value: value / 1000 } : { why: "whole millimetres" };
     },
-    commit, again: false, say: (why) => note.say(field, why && `${caption.textContent} ${input.value || "left empty"}: ${why[0].toLowerCase()}${why.slice(1)}`),
+    commit, preview, rejected, again: false, say: (why) => note.say(field, why && `${caption.textContent} ${input.value || "left empty"}: ${why[0].toLowerCase()}${why.slice(1)}`),
   });
   input.addEventListener("wheel", () => input.blur(), { passive: true });
   // The arrows go to the next whole centimetre, the size taken once the key is let go.

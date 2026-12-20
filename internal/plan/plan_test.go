@@ -253,7 +253,8 @@ func TestCheckRefuses(t *testing.T) {
 		{"a wall the room lacks", func(s *Spec) { s.Room.Openings[0].Wall = 9 }, "room.openings[0].wall is 9"},
 		{"a door wider than its wall", func(s *Spec) { s.Room.Openings[0].Width = 9 }, "does not fit wall A"},
 		{"a module wider than any", func(s *Spec) { s.Runs[0].Modules[0].Width = 3 }, "runs[0].modules[0].width is 3: from 0.15 to 1.5"},
-		{"a base unit of its own height", func(s *Spec) { s.Runs[0].Modules[0].Height = 0.7 }, "the worktop sets the height of"},
+		{"a base unit too low", func(s *Spec) { s.Runs[0].Modules[0].Height = 0.3 }, ".height is 0.3: from 0.5 to 2.4"},
+		{"a corner against both walls", func(s *Spec) { s.Runs[0].Modules[0] = Module{Kind: "corner_l", Width: 0.9, Height: 0.7} }, "the worktop sets the height of"},
 		{"a unit too far from its wall", func(s *Spec) { s.Runs[0].Modules[0].Gap = 0.5 }, ".gap is 0.5: from 0 to 0.3"},
 		{"a base unit hung at a height", func(s *Spec) { s.Runs[0].Modules[0] = Module{Kind: "drawers", Width: 0.6, Bottom: 1.5} }, "runs[0].modules[0].bottom is 1.5: drawers hangs where it comes"},
 		{"a shelf lower than the wall cabinets", func(s *Spec) {
@@ -326,6 +327,13 @@ func TestEditsAreChecked(t *testing.T) {
 	island := func(s *Spec, kind string, y float64) {
 		run(s, Island, Module{Kind: kind, Width: 0.6})
 		s.Runs[1].Origin = &Point{X: 1.0, Y: y}
+	}
+	// free places a unit freely along wall A (or another, onto), so far along it and its back so far off it.
+	free := func(s *Spec, kind string, along, off float64, onto ...int) {
+		wall := Walls(s.Room)[append(onto, 0)[0]]
+		origin := wall.At(along, off)
+		s.Runs = append(s.Runs, Run{Wall: Island, Free: true, Origin: &Point{origin.X, origin.Y}, Angle: math.Atan2(wall.Dir.Y, wall.Dir.X) * 180 / math.Pi,
+			Modules: []Module{{Kind: kind, Width: 0.6}}})
 	}
 	// beside puts a cabinet of a depth on wall B by a door in wall C, 500 mm from the corner.
 	beside := func(s *Spec, depth float64) {
@@ -532,6 +540,50 @@ func TestEditsAreChecked(t *testing.T) {
 			add(s, "chimney_hood", 0.6, 1.8)
 		}, "fit", Warning, 2, ""},
 		{"a hob with no hood over it", func(s *Spec) { add(s, "cooking", 0.6, 1.8) }, "hood", Warning, 2, ""},
+		{"a hob placed freely at the wall with no hood over it", func(s *Spec) { free(s, "cooking", 1.8, 0.02) }, "hood", Warning, -1, "No hood above"},
+		{"a hob placed freely at the wall with its hood over it", func(s *Spec) { free(s, "cooking", 1.8, 0.02); add(s, "chimney_hood", 0.6, 1.8) }, "", "", 0, ""},
+		{"a hob placed freely further off the wall than a unit of its run may stand", func(s *Spec) { free(s, "cooking", 1.8, 0.35) }, "", "", 0, ""},
+		{"a hob placed freely at the wall under a window", func(s *Spec) { s.Room.Openings = []Opening{window}; free(s, "cooking", 2.2, 0.02) }, "hob_window", Warning, -1, ""},
+		{"a hob placed freely at wall C beside a window there, its hood over it", func(s *Spec) {
+			s.Room.Openings = []Opening{{Kind: "window", Wall: 2, Offset: 1.05, Width: 1.2, Height: 1.4, Sill: 0.9}}
+			free(s, "cooking", 0.45, 0.02, 2)
+			run(s, 2, Module{Kind: "chimney_hood", Width: 0.6, At: 0.45})
+		}, "", "", 0, ""},
+		{"that hob, a cooker before it in the run", func(s *Spec) {
+			s.Room.Openings = []Opening{window}
+			add(s, "cooker", 0.6, 0)
+			free(s, "cooking", 2.2, 0.02)
+		}, "hob_window", Warning, -1, ""},
+		{"a sink placed freely at the wall with drawers and a dishwasher beside it", func(s *Spec) {
+			s.Runs[0].Modules = s.Runs[0].Modules[1:]
+			add(s, "dishwasher", 0.6, 1.8)
+			free(s, "sink", 0.6, 0)
+		}, "", "", 0, ""},
+		{"a sink placed freely off an island, drawers and a dishwasher beside it there", func(s *Spec) {
+			s.Runs[0].Modules = s.Runs[0].Modules[1:]
+			s.Runs = append(s.Runs, Run{Wall: Island, Origin: &Point{X: 1, Y: 1.2}, Modules: []Module{{Kind: "drawers", Width: 0.6, At: 0.6}, {Kind: "dishwasher", Width: 0.6, At: 1.2}}},
+				Run{Wall: Island, Free: true, Origin: &Point{X: 1, Y: 1.2}, Modules: []Module{{Kind: "sink", Width: 0.6}}})
+		}, "", "", 0, ""},
+		{"a dishwasher 900 mm from the sink", func(s *Spec) { add(s, "dishwasher", 0.6, 2.1) }, "", "", 0, ""},
+		{"the dishwasher further along", func(s *Spec) {
+			s.Runs[0].Modules = s.Runs[0].Modules[1:]
+			add(s, "dishwasher", 0.6, 2.4)
+			free(s, "sink", 0.6, 0)
+		}, "dishwasher", Warning, 1, "is 1200 mm from the sink"},
+		{"drawers placed freely at the wall under a sill lower than the worktop", func(s *Spec) {
+			low := window
+			low.Sill = 0.85
+			s.Room.Openings = []Opening{low}
+			free(s, "drawers", 2.2, 0.02)
+		}, "sill", Warning, -1, "rises 8 mm over the sill"},
+		{"a hob with its hood cabinet over it", func(s *Spec) { add(s, "cooking", 0.6, 1.8); add(s, "hood_cabinet", 0.6, 1.8) }, "", "", 0, ""},
+		{"a hob raised under its hood cabinet", func(s *Spec) {
+			add(s, "cooking", 0.6, 1.8)
+			s.Runs[0].Modules[2].Height = 0.9
+			add(s, "hood_cabinet", 0.6, 1.8)
+		}, "hood", Warning, 3, "508 mm over the hob, 550 mm wanted"},
+		{"a wall cabinet over the sink", func(s *Spec) { add(s, "wall_cabinet", 0.6, 0.6) }, "", "", 0, ""},
+		{"a sink raised into the way of its tap", func(s *Spec) { s.Runs[0].Modules[0].Height = 1.2; add(s, "wall_cabinet", 0.6, 0.6) }, "overlap", Error, 2, "runs into the tap of the sink"},
 		{"a hood away from the hob", func(s *Spec) {
 			add(s, "cooking", 0.6, 1.8)
 			add(s, "chimney_hood", 0.6, 0.6)
@@ -549,7 +601,7 @@ func TestEditsAreChecked(t *testing.T) {
 		hit, a := false, Analyse(cat, spec)
 		for _, check := range a.Checks {
 			// The bare run lacks a fridge and a hob on purpose: those missing are not what these cases are about.
-			if check.Rule == "fit" || check.Rule == "overlap" || check.Rule == "blocked" || check.Rule == "hood" || check.Rule == "openings" || check.Rule == "room" || check.Rule == "sill" {
+			if check.Rule == "fit" || check.Rule == "overlap" || check.Rule == "blocked" || check.Rule == "hood" || check.Rule == "openings" || check.Rule == "room" || check.Rule == "sill" || check.Rule == "hob_window" || check.Rule == "dishwasher" {
 				said := check.Rule + ": " + check.Message
 				if slices.Contains(found, said) {
 					t.Errorf("%s: %q said twice", example.name, said)
@@ -750,17 +802,125 @@ func TestRecessTakes(t *testing.T) {
 	}
 }
 
-// The worktop beside a module counts the modules standing against it, not those across a gap.
+// A short cabinet can be previewed, with a warning for the appliance that would not fit.
+func TestBaseApplianceHeight(t *testing.T) {
+	cat := shipped(t)
+	for _, tc := range []struct{ kind, appliance string }{
+		{"washer", "washer"}, {"dishwasher", "dishwasher"}, {"cooking_oven", "oven"},
+	} {
+		module := Module{Kind: tc.kind, Width: 0.6, At: 1.8}
+		model := Model(cat, module)
+		minimum := cat.Kitchen.Worktop.Thickness
+		if tc.appliance == "oven" {
+			model, _ = Also(cat, module, tc.appliance)
+			minimum += cat.Kitchen.Base.Plinth
+		}
+		minimum += model.Height
+		for _, height := range []float64{0.5, minimum - 0.001, minimum, cat.Kitchen.WorktopTop()} {
+			spec := bareRun(t, cat)
+			module.Height = height
+			spec.Runs[0].Modules = append(spec.Runs[0].Modules, module)
+			if err := spec.Check(cat); err != nil {
+				t.Fatal(err)
+			}
+			var warned bool
+			for _, check := range Analyse(cat, spec).Checks {
+				if check.Rule == "fit" && check.Index == 2 {
+					warned = check.Severity == Warning && strings.Contains(check.Message, lower(model.Name)) && strings.Contains(check.Message, mm(minimum)+" high")
+					if !warned {
+						t.Errorf("%s: unexpected fit check %v", tc.kind, check)
+					}
+				}
+			}
+			if warned != (height < minimum-1e-6) {
+				t.Errorf("%s at %g: warning %t, minimum %g", tc.kind, height, warned, minimum)
+			}
+		}
+	}
+}
+
+func TestLandingBesideFreestandingAppliance(t *testing.T) {
+	cat := shipped(t)
+	for _, kind := range []string{"fridge", "cooker"} {
+		spec := bareRun(t, cat)
+		spec.Runs[0].Modules[0].Kind = kind
+		spec.Runs[0].Modules[1].Height = 0.7
+		spec.Runs[0].Modules = append(spec.Runs[0].Modules, Module{Kind: "doors", Width: 0.6, At: 1.8, Height: 1.1})
+		a := Analyse(cat, spec)
+		if got := a.landing(&a.Placed[0], 1); math.Abs(got-0.6) > 1e-9 {
+			t.Errorf("%s: landing %g, want the first worktop only", kind, got)
+		}
+	}
+}
+
+// A blind corner unit keeps its blind part at the corner nearer it, behind 700 mm deep drawers round that corner 600 mm
+// from it, the same each standing in its wall's run or placed freely at its wall (a base unit given a height of its own
+// is): at the start of wall A, the drawers on wall D; as near both ends of a 2000 mm wall C, at its end, the drawers on
+// D; on one 2001 mm long, whichever end, the same whatever the sums along the wall come to: its start typed, or 401 mm
+// from the left corner (startAt in edit.js).
+func TestBlindCornerPlacedFreely(t *testing.T) {
+	cat := shipped(t)
+	left := func(length, from, width float64) float64 { return length - from - width }
+	for _, example := range []struct {
+		room, at, width float64 // how wide the room is
+		wall            int
+		from            float64     // the drawers from the start of wall D
+		blind           *[2]float64 // from the unit's start; nil: any, the same in every cell
+	}{{3.6, 0, 0.9, 0, 2.8 - 1.2, &[2]float64{0, 0.7}}, {2, 0.4, 1.2, 2, 0.6, &[2]float64{0.9, 1.2}}, {2.001, 0.4, 1.2, 2, 0.6, nil}, {2.001, left(2.001, 0.401, 1.2), 1.2, 2, 0.6, nil}} {
+		var first [2]float64
+		for k, free := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
+			spec := bareRun(t, cat)
+			spec.Room.Sizes["width"] = example.room
+			walls := Walls(spec.Room)
+			at := func(wall Wall, along float64, module Module, free bool) Run {
+				if !free {
+					module.At = along
+					return Run{Wall: wall.Index, Modules: []Module{module}}
+				}
+				origin := wall.At(along, 0)
+				return Run{Wall: Island, Free: true, Origin: &Point{origin.X, origin.Y}, Angle: math.Atan2(wall.Dir.Y, wall.Dir.X) * 180 / math.Pi, Modules: []Module{module}}
+			}
+			spec.Runs = []Run{at(walls[example.wall], example.at, Module{Kind: "corner", Width: example.width}, free[0]),
+				at(walls[3], example.from, Module{Kind: "drawers", Width: 0.6, Depth: 0.7}, free[1])}
+			a := Analyse(cat, spec)
+			p := a.Placed[0]
+			blind, door := a.Corner(cat, p)
+			got := [2]float64{blind.Lo - p.S0, blind.Hi - p.S0}
+			if k == 0 {
+				first = got
+			}
+			want := first
+			if example.blind != nil {
+				want = *example.blind
+			}
+			if math.Abs(got[0]-want[0]) > 1e-9 || math.Abs(got[1]-want[1]) > 1e-9 || math.Abs(door.Len()+blind.Len()-example.width) > 1e-9 {
+				t.Errorf("a %g m room, corner placed freely %v, the drawers %v: blind %v from its start, want %v; door %+v", example.room, free[0], free[1], got, want, door)
+			}
+			for _, check := range a.Checks {
+				if check.Rule == "overlap" || check.Rule == "blocked" {
+					t.Errorf("a %g m room, corner placed freely %v, the drawers %v: %s", example.room, free[0], free[1], check.Message)
+				}
+			}
+		}
+	}
+}
+
+// A gap or a change of height interrupts the worktop even between runs.
 func TestLandingStopsAtAGap(t *testing.T) {
 	cat := shipped(t)
 	for _, example := range []struct {
-		drawersAt float64
-		run       int // the run of the wall the drawers are in
-		want      float64
-	}{{1.2, 0, 0.6}, {1.25, 0, 0}, {1.2, 1, 0.6}} {
+		drawersAt, sinkHeight, drawersHeight float64
+		run                                  int
+		want                                 float64
+	}{
+		{1.2, 0, 0, 0, 0.6}, {1.25, 0, 0, 0, 0}, {1.2, 0, 0, 1, 0.6},
+		{1.2, 0, 0.7, 0, 0}, {1.2, 0.7, 0.7, 0, 0.6},
+		{1.2, 0, 2.4, 1, 0}, {1.2, 1, 1, 1, 0.6},
+	} {
 		spec := bareRun(t, cat)
+		spec.Runs[0].Modules[0].Height = example.sinkHeight
 		drawers := &spec.Runs[0].Modules[1]
-		drawers.At = example.drawersAt
+		drawers.At, drawers.Height = example.drawersAt, example.drawersHeight
 		if example.run == 1 {
 			moved := *drawers
 			moved.Kind = "dishwasher" // the worktop goes on over it
@@ -769,8 +929,20 @@ func TestLandingStopsAtAGap(t *testing.T) {
 		}
 		a := Analyse(cat, spec)
 		if got := a.landing(a.find("sink"), 1); math.Abs(got-example.want) > 1e-9 {
-			t.Errorf("drawers at %g in run %d: landing %g, want %g", example.drawersAt, example.run, got, example.want)
+			t.Errorf("%+v: landing %g", example, got)
 		}
+	}
+	// Past drawers of another run, placed freely between the sink and the rest of its own, the worktop goes on into its
+	// own run again: 300 and 600 mm.
+	spec := bareRun(t, cat)
+	spec.Runs[0].Modules[1].At = 1.5
+	wall := Analyse(cat, spec).Walls[0]
+	origin := wall.At(1.2, 0)
+	spec.Runs = append(spec.Runs, Run{Wall: Island, Free: true, Origin: &Point{origin.X, origin.Y}, Angle: math.Atan2(wall.Dir.Y, wall.Dir.X) * 180 / math.Pi,
+		Modules: []Module{{Kind: "drawers", Width: 0.3}}})
+	a := Analyse(cat, spec)
+	if got := a.landing(a.find("sink"), 1); math.Abs(got-0.9) > 1e-9 {
+		t.Errorf("past drawers placed freely: landing %g, want 0.9", got)
 	}
 }
 
@@ -1052,6 +1224,12 @@ func TestBar(t *testing.T) {
 			[]string{"bar warning: An end of the bar counter reaches 451 mm past its last leg"}}, // round half its middle line, 150 mm out, less 20
 		{"held by brackets 50 mm off a wall", Item{Kind: ItemBar, Model: "bar_160", X: 3.6 - 0.05 - 0.2, Y: 1.4, Angle: 90, Legs: legs(0), Chairs: []Seat{}}, nil, nil},
 		{"its top through the riser", Item{Kind: ItemBar, Model: "bar_160", X: 0.2, Y: 1.9, Angle: 270}, nil, []string{"dining error: The bar counter stands in the way of the water riser"}},
+		// What holds it up is told whatever else is wrong with it: moved clear of the rest, it has the error it had.
+		{"on no legs, a stool where two parts of a half-moon meet", with(mid("bar_arc_160"), func(i *Item) { i.Legs, i.Chairs = legs(0), []Seat{{X: 0, Y: 0.3, Facing: -90}} }), nil,
+			[]string{"dining error: A stool stands on a bar counter", "bar error: The bar counter stands on nothing"}},
+		{"its legs in one another, through the riser", with(mid("bar_arc_160"), func(i *Item) {
+			i.X, i.Y, i.Angle, i.Width, i.Depth, i.Legs, i.Leg, i.Chairs = 0.16, 1.75, 270, 0.6, 0.3, legs(6), "post", []Seat{}
+		}), nil, []string{"dining error: The bar counter stands in the way of the water riser", "bar error: The bar counter's legs stand in one another"}},
 	} {
 		spec, _ := NewSpec(cat, "rectangle")
 		spec.Runs, spec.Items = example.runs, []Item{example.item}

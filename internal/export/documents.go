@@ -415,21 +415,30 @@ func specification(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, day 
 	return doc
 }
 
-// unitRows are the specification's rows of the units: wall by wall, the floor's and then the wall's, each in the
-// order of its distance from the corner the plan measures from; then the islands', run by run.
+// unitRows are the specification's rows of the units: wall by wall (a unit placed freely by the wall it stands at), the
+// floor's and then the wall's, each in the order of its distance from the corner the plan measures from; then the
+// islands', run by run.
 func unitRows(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis) [][]string {
 	units := slices.Concat(a.Placed, a.Uppers)
-	at := func(p plan.Placed) float64 {
-		if p.Line.Wall == plan.Island {
-			return p.S0
+	// A unit is listed at the wall it stands at, as it stands there (plan.Analysis.Against): a corner unit of two walls at
+	// its own; one standing free at the wall its back is along.
+	against := func(p plan.Placed) (plan.Placed, bool) {
+		if arms := a.Against(p); len(arms) > 0 {
+			return arms[0], true
 		}
-		return spec.Near(a.Walls[p.Line.Wall].Length, p.S0, p.S1)
+		return p, false
+	}
+	at := func(p plan.Placed) float64 {
+		if arm, ok := against(p); ok {
+			return spec.Near(a.Walls[arm.Line.Wall].Length, arm.S0, arm.S1)
+		}
+		return p.S0
 	}
 	wall := func(p plan.Placed) int {
-		if p.Line.Wall == plan.Island {
-			return len(a.Walls) + p.Run
+		if arm, ok := against(p); ok {
+			return arm.Line.Wall
 		}
-		return p.Line.Wall
+		return len(a.Walls) + p.Run
 	}
 	slices.SortStableFunc(units, func(p, q plan.Placed) int {
 		if w := wall(p) - wall(q); w != 0 {
@@ -463,8 +472,8 @@ func unitRows(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis) [][]strin
 		if spec.Runs[p.Run].Free {
 			where = "Placed freely" // by hand, where it was put, lined up with nothing
 		}
-		if p.Line.Wall != plan.Island {
-			where, from, off = plan.WallName(p.Line.Wall), mm(at(p)), mm(p.Gap)
+		if arm, ok := against(p); ok {
+			where, from, off = plan.WallName(arm.Line.Wall), mm(at(p)), mm(arm.Gap)
 		}
 		if bend := p.Bend(); bend != nil {
 			where += ", " + plan.WallName(bend.Round.Wall) // round its corner, as wide along both

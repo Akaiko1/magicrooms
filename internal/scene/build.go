@@ -587,8 +587,8 @@ func (b *builder) base(f Frame, p plan.Placed, id string) {
 	case "washer":
 		b.washer(o, f, p, depth+k.Base.Front)
 	case "hob":
-		if oven, ok := plan.Also(b.cat, p.Module, "oven"); ok && oven.Place == "under_hob" {
-			ovenHeight := oven.Height
+		if oven, ok := p.UnderHob(b.cat); ok {
+			ovenHeight := math.Min(oven.Height, carcassTop-plinth)
 			b.fronts(o, "fronts", f, p, s0, s1, depth, plinth, carcassTop-ovenHeight, frontPanel, false)
 			b.oven(f, p, s0, s1, depth+k.Base.Front, carcassTop-ovenHeight, carcassTop, id)
 		} else {
@@ -699,7 +699,7 @@ func (b *builder) worktop(f Frame, p plan.Placed, id string) {
 	o, slab := b.object(id+":worktop", "worktop", "Worktop", p.Run, p.Index, "worktop"), p.Slab()
 	t0, t1, z0, z1, skip := slab.Back, slab.Front, slab.Z0, slab.Z1, FaceBottom
 	sides := b.ends(p) | sides(b.a.Placed, p, func(other plan.Placed) bool {
-		return other.Slab().Back <= t0+plan.Touching && other.Depth >= p.Depth-plan.Touching
+		return p.SameWorktopHeight(other) && other.Slab().Back <= t0+plan.Touching && other.Depth >= p.Depth-plan.Touching
 	})
 	hidden := sides
 	if p.Line.Wall != plan.Island && t0 < plan.Touching {
@@ -713,10 +713,11 @@ func (b *builder) worktop(f Frame, p plan.Placed, id string) {
 		return
 	}
 	hole := plan.OnTop(b.cat, p)
-	o.box("worktop", f, p.S0, p.S1, t0, hole.T0, z0, z1, skip, hidden)
-	o.box("worktop", f, p.S0, p.S1, hole.T1, t1, z0, z1, FaceBottom, sides)
-	o.box("worktop", f, p.S0, hole.S0, hole.T0, hole.T1, z0, z1, FaceBottom|FaceBack|FaceFront, sides&FaceLeft)
-	o.box("worktop", f, hole.S1, p.S1, hole.T0, hole.T1, z0, z1, FaceBottom|FaceBack|FaceFront, sides&FaceRight)
+	// Only the steel bowl faces into the cut-out. The four strips meet inside the slab.
+	o.box("worktop", f, p.S0, p.S1, t0, hole.T0, z0, z1, skip|FaceFront, hidden)
+	o.box("worktop", f, p.S0, p.S1, hole.T1, t1, z0, z1, skip|FaceBack, sides)
+	o.box("worktop", f, p.S0, hole.S0, hole.T0, hole.T1, z0, z1, skip|FaceBack|FaceFront|FaceRight, sides&FaceLeft)
+	o.box("worktop", f, hole.S1, p.S1, hole.T0, hole.T1, z0, z1, skip|FaceBack|FaceFront|FaceLeft, sides&FaceRight)
 }
 
 // sink: the bowls in the worktop, their rim and the tap.
@@ -733,7 +734,8 @@ func (b *builder) sink(f Frame, p plan.Placed, top float64, id string) {
 	end := hole.S0
 	for _, bowl := range hole.Bowls(sink.Bowls) {
 		if bowl.S0 > end {
-			steel.Box(f, end, bowl.S0, hole.T0, hole.T1, top-sink.Height, top+deck, FaceBack|FaceFront|FaceBottom)
+			// The two bowls already supply the divider's sides up to the rim.
+			steel.Box(f, end, bowl.S0, hole.T0, hole.T1, top, top+deck, FaceBack|FaceFront|FaceBottom)
 		}
 		steel.bowl(f, bowl.S0, bowl.S1, bowl.T0, bowl.T1, top-sink.Height, top)
 		end = bowl.S1
@@ -1042,14 +1044,14 @@ func (b *builder) chimneyHood(f Frame, unit plan.Placed, id string) {
 }
 
 // backsplash: the wall between the worktop and the wall cabinets of the wall runs, along each wall a base unit stands at
-// (plan.Placed.Arms): one of two walls in its corner has it on both; up to a hole in the wall over it (plan.Holes), a
-// window or a niche.
+// (plan.Analysis.Against): one of two walls in its corner has it on both, one standing free at the wall its back is
+// along; up to a hole in the wall over it (plan.Holes), a window or a niche.
 func (b *builder) backsplash() {
 	for _, unit := range b.a.Placed {
 		if unit.Kind.Row != catalog.RowBase {
 			continue
 		}
-		for i, p := range unit.Arms() {
+		for i, p := range b.a.Against(unit) {
 			worktop, top := p.Slab().Z1, b.k.WallBottom()
 			for _, upper := range b.a.Uppers {
 				if upper.Line.Wall == p.Line.Wall && upper.Kind.Chimney() && upper.S0 < p.S1-plan.Touching && upper.S1 > p.S0+plan.Touching {

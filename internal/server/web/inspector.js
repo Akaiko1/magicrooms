@@ -13,7 +13,7 @@ const SHAPE_NAMES = { rectangle: "With sides", oval: "Oval", round: "Round" };
 const BAR_NAMES = { straight: "Straight", rounded: "Rounded", l: "L-shaped", arc: "Half-moon" };
 
 // What can be done with most things; what it does to one is in the title.
-const rotate = (title, off) => ({ label: "Rotate", title: `${title} (R)`, off, act: (edits, ref) => edits.turn(ref) });
+const rotate = (title, off) => ({ label: "Rotate", title: `${title} (R)`, off, act: (edits, ref, blocked) => edits.turn(ref, blocked) });
 const remove = (title = "Delete it") => ({ label: "Delete", title: `${title} (⌫)`, danger: true, act: (edits, ref) => edits.remove(ref) });
 // addSeat is one more chair at a table or stool at a bar counter (SEATS: what each is called, by what it goes with).
 const addSeat = ({ seat, at }) => ({ label: `Add a ${seat}`, title: `One more ${seat} where there is room at the ${at} (D)`, act: (edits, { item }) => edits.addChair(item) });
@@ -33,6 +33,8 @@ export class Inspector {
   constructor(app) {
     this.app = app;
     this.box = $("inspector");
+    this.box.addEventListener("input", () => { this.hideRefusal?.(); app.moves.reset(); }, true);
+    this.box.addEventListener("keydown", (e) => { if (e.key === "Escape") app.moves.reset(); }, true);
   }
 
   // What is selected, as it is in the plan now: a part is made once for a thing, which may move in the plan since.
@@ -56,7 +58,7 @@ export class Inspector {
   leave() { if (this.box.contains(document.activeElement)) document.activeElement.blur(); }
 
   // ask puts a change of what is selected in line, and says why when it is not made.
-  ask(change) { return this.app.tell(change(this.app.edits, this.ref)); }
+  ask(change) { return this.app.tell(change(this.app.edits, this.ref, this.app.moves.request())); }
 
   // ---- What every thing has ------------------------------------------------------------------------------------
 
@@ -82,7 +84,7 @@ export class Inspector {
     return lay.placedFreely(ref.run) ? "Placed freely" : lay.island(ref.run) ? `In an island of ${modules.length} units` : "Stands free";
   }
 
-  // actions are the buttons of what can be done with the thing: {label, title, act(edits, ref), danger, off: why not}.
+  // actions are the buttons of what can be done with the thing: {label, title, act(edits, ref, blocked), danger, off: why not}.
   actions(list, name = "actions") {
     return { name, make: () => el("div", { className: "actions" }, list.map(({ label, act, danger }) => el("button", { type: "button", className: danger ? "danger" : "", textContent: label, onclick: () => this.ask(act) }))),
       show: (node) => list.forEach(({ title, off }, i) => Object.assign(node.children[i], { disabled: !!off, title: off || title })) };
@@ -138,14 +140,23 @@ export class Inspector {
     ];
   }
 
+  // A size previews and commits the same change, including both axes of a diameter.
+  sizeField(note, label, key, range, title = "", change = (value) => ({ [key]: value })) {
+    const { app } = this;
+    return measure({ label, name: key, title, note, range,
+      preview: (value) => { this.hideRefusal?.(); return app.hands.size(app.sizeView(), this.ref, change(value)); },
+      commit: (value) => app.edits.size(this.ref, change(value)),
+      rejected: (why) => { this.hideRefusal = app.toast(why); } });
+  }
+
   // unitSize is a unit's width, depth and height, any within its limits, and the widths it comes in.
   unitSize() {
     const limits = () => this.lay.limits(this.unit);
     return { name: "size", make: () => {
-      const note = fieldNote(this.app.toast), size = (label, key, title = "") => measure({ label, name: key, title, note, range: () => limits()[key] || [0, 0],
-        commit: (value) => this.app.edits.unit(this.ref, (module) => ({ ...module, [key]: value })) });
+      const note = fieldNote(this.app.toast), size = (label, key, title) => this.sizeField(note, label, key, () => limits()[key] || [0, 0], title);
       const node = section("Size"), picks = el("div", { className: "widths", role: "group", "aria-label": "Widths it comes in" });
-      node.fields = { width: size("Width", "width"), depth: size("Depth", "depth"), height: size("Height", "height") };
+      node.fields = { width: size("Width", "width"), depth: size("Depth", "depth"), height: size("Height", "height",
+        () => this.lay.kind(this.unit.kind).row === "base" ? "Includes the worktop. Changing the height places this unit freely." : "") };
       node.picks = picks;
       node.append(el("div", { className: "three" }, Object.values(node.fields)), note, picks);
       return node;
@@ -156,7 +167,7 @@ export class Inspector {
       const own = kind.shelf ? "Its board and the room kept over it for what stands on it, set" : "Set";
       fields.height.show(z1 - z0, limits().height ? "" : `${own} by ${kind.height_by}`);
       picks.hidden = widths.length < 2;
-      keyed(picks, widths.map((width) => ({ key: mm(width), make: () => el("button", { type: "button", textContent: mm(width), title: `${mm(width)} mm wide`, onclick: () => this.ask((edits, ref) => edits.unit(ref, (module) => ({ ...module, width }))) }),
+      keyed(picks, widths.map((width) => ({ key: mm(width), make: () => el("button", { type: "button", textContent: mm(width), title: `${mm(width)} mm wide`, onclick: () => this.ask((edits, ref, blocked) => edits.unit(ref, (module) => ({ ...module, width }), blocked)) }),
         show: (button) => button.setAttribute("aria-pressed", String(Math.abs(width - unit.width) < SHOWN)) })));
     } };
   }
@@ -170,17 +181,17 @@ export class Inspector {
       const note = fieldNote(this.app.toast), node = section(null);
       node.fields = [
         measure({ label: () => fromCorner(this.lay).label, name: "at", title: () => fromCorner(this.lay).title, note,
-          range: () => this.lay.nearLimits(line(), this.lay.startLimits(line(), this.unit.width, this.ref), this.unit.width), commit: (value) => this.app.edits.unitAt(this.ref, value) }),
+          range: () => this.lay.nearLimits(line(), this.lay.startLimits(line(), this.unit.width, this.ref), this.unit.width), commit: (value) => this.app.edits.unitAt(this.ref, value, this.app.moves.request()) }),
         measure({ label: "Off the wall", name: "gap", title: "Between its back and the wall: for a radiator, a pipe or a socket behind it", note,
-          range: () => limits().gap || [0, 0], commit: (gap) => this.app.edits.unit(this.ref, (module) => ({ ...module, gap })) }),
+          range: () => limits().gap || [0, 0], commit: (gap) => this.app.edits.unit(this.ref, (module) => ({ ...module, gap }), this.app.moves.request()) }),
       ];
       // From the ceiling to its board's top, as far as its board may hang: from its top at the ceiling to as low as it may.
       node.high = measure({ label: "From the ceiling", name: "bottom", title: "From the ceiling down to the top of its board", note,
         range: () => { const [low, high] = limits().bottom; return [ceiling() - this.lay.boardTop(high), ceiling() - this.lay.boardTop(low)]; },
-        commit: (value) => this.app.edits.unit(this.ref, (module, lay) => ({ ...module, bottom: ceiling() - value - lay.boardTop(0) })) });
+        commit: (value) => this.app.edits.unit(this.ref, (module, lay) => ({ ...module, bottom: ceiling() - value - lay.boardTop(0) }), this.app.moves.request()) });
       node.row = el("div", { className: "two" }, node.high);
       node.wall = el("div", { className: "two" }, node.fields);
-      node.loose = check({ label: "Placed freely", title: PLACING, pick: (on) => this.ask((edits, ref) => edits.free(ref, on)) });
+      node.loose = check({ label: "Placed freely", title: PLACING, pick: (on) => this.ask((edits, ref, blocked) => edits.free(ref, on, blocked)) });
       node.free = el("p", { className: "hint" });
       node.append(node.wall, node.row, node.loose, node.free, note);
       return node;
@@ -208,7 +219,7 @@ export class Inspector {
       return kind ? [{ value: kind.id, name, icon: [svgIcon(CORNER_GLYPHS[shape], "0 0 24 18"), name], title: kind.name }] : [];
     });
     return kinds.length > 1 && { name: `corner ${row}`, make: () => {
-      const shapes = seg({ label: "Corner", className: "wide shapes-seg", options: kinds, pick: (id) => this.ask((edits, ref) => edits.unit(ref, (module, lay) => lay.ofKind(module, id))) });
+      const shapes = seg({ label: "Corner", className: "wide shapes-seg", options: kinds, pick: (id) => this.ask((edits, ref, blocked) => edits.unit(ref, (module, lay) => lay.ofKind(module, id), blocked)) });
       return Object.assign(section(shapes.label, shapes), { shapes });
     }, show: ({ shapes }) => shapes.show(this.unit.kind) };
   }
@@ -216,8 +227,8 @@ export class Inspector {
   // unitKind is what the unit is, another of its row to put in its place, and the model of what it holds.
   unitKind() {
     return { name: "kind", make: () => {
-      const model = choice({ label: "Model", pick: (id) => this.ask((edits, ref) => edits.unit(ref, (module, lay) => lay.withModel(module, id))) });
-      const kind = choice({ label: "Unit", pick: (id) => this.ask((edits, ref) => edits.unit(ref, (module, lay) => lay.ofKind(module, id))) });
+      const model = choice({ label: "Model", pick: (id) => this.ask((edits, ref, blocked) => edits.unit(ref, (module, lay) => lay.withModel(module, id), blocked)) });
+      const kind = choice({ label: "Unit", pick: (id) => this.ask((edits, ref, blocked) => edits.unit(ref, (module, lay) => lay.ofKind(module, id), blocked)) });
       return Object.assign(section(null, el("div", { className: "stack" }, kind, model)), { model, kind });
     }, show: (node) => {
       const { lay, unit } = this, { holds, models, row } = lay.kind(unit.kind), kinds = this.app.catalog.modules.filter((m) => m.row === row);
@@ -247,7 +258,7 @@ export class Inspector {
     return [
       this.actions([
         rotate(bench ? "Turn it a quarter" : "Turn it with its chairs a quarter"),
-        bench ? { label: "Add its table", title: `${this.lay.option("dining", table).name}, in the bench's corner`, act: (edits, at) => edits.tableTo(at, table) }
+        bench ? { label: "Add its table", title: `${this.lay.option("dining", table).name}, in the bench's corner`, act: (edits, at, blocked) => edits.tableTo(at, table, blocked) }
           : addSeat(SEATS.dining),
         remove(bench ? undefined : "Delete it with its chairs"),
       ]),
@@ -263,7 +274,7 @@ export class Inspector {
   itemShape(served, names, glyphs) {
     return { name: "shape", make: () => {
       const shapes = seg({ label: "Shape", className: "wide shapes-seg", options: served.map(({ shape: value, name }) => ({ value, name: names[value], title: name, icon: [svgIcon(glyphs[value], "0 0 24 18"), names[value]] })),
-        pick: (shape) => this.ask((edits, ref) => edits.item(ref, (lay, index) => lay.reshaped(index, shape))) });
+        pick: (shape) => this.ask((edits, ref, blocked) => edits.size(ref, (lay, { item }) => lay.reshaped(item, shape), blocked)) });
       return Object.assign(section(shapes.label, shapes), { shapes });
     }, show: ({ shapes }) => shapes.show(this.lay.furniture(this.item).shape) };
   }
@@ -281,7 +292,7 @@ export class Inspector {
     };
     return { name: `size bar ${shape}`, make: () => {
       const note = fieldNote(this.app.toast), node = section("Size");
-      const field = (label, key, title = "") => measure({ label, name: key, title, note, range: ranges[key], commit: (value) => this.app.edits.item(this.ref, { [key]: value }) });
+      const field = (label, key, title) => this.sizeField(note, label, key, ranges[key], title);
       node.fields = {
         width: shape === "arc" ? field("Width", "width", "Across its straight back") : field("Length", "width"),
         depth: field("Depth", "depth", shape === "arc" ? "Of its top, from its round edge in" : "Of its top"),
@@ -301,9 +312,9 @@ export class Inspector {
     const { legs: kinds, most_legs: most } = this.app.catalog.kitchen.bar, counts = Array.from({ length: most + 1 }, (_, n) => n);
     return { name: "legs", make: () => {
       const kind = seg({ label: "Legs", className: "wide shapes-seg", options: kinds.map((leg) => ({ value: leg.id, name: leg.name, icon: [svgIcon(legGlyph(leg), "0 0 24 18"), leg.name] })),
-        pick: (leg) => this.ask((edits, ref) => edits.item(ref, { leg })) });
+        pick: (leg) => this.ask((edits, ref, blocked) => edits.size(ref, { leg }, blocked)) });
       const count = seg({ label: "How many legs", className: "wide", options: counts.map((n) => ({ value: n, name: String(n), title: n ? `${n} ${n === 1 ? "leg" : "legs"}` : "No legs: held by brackets at a wall, or resting on units" })),
-        pick: (legs) => this.ask((edits, ref) => edits.item(ref, { legs })) });
+        pick: (legs) => this.ask((edits, ref, blocked) => edits.size(ref, { legs }, blocked)) });
       return Object.assign(section(kind.label, kind, count), { kind, count });
     }, show: ({ kind, count }) => {
       const { legs, leg } = this.lay.furniture(this.item), apart = (n, id) => this.lay.legsApart(this.item, n, id);
@@ -317,8 +328,8 @@ export class Inspector {
     const limits = () => this.app.catalog.kitchen.sizes[of === "bench" ? "bench" : "table"], round = of === "round";
     const both = ([a, b], [c, d]) => [Math.max(a, c), Math.min(b, d)];
     return { name: `size ${of}`, make: () => {
-      const note = fieldNote(this.app.toast), size = (label, key, title = "") => measure({ label, name: key, title, note,
-        range: () => (round ? both(limits().width, limits().depth) : limits()[key]), commit: (value) => this.app.edits.item(this.ref, round ? { width: value, depth: value } : { [key]: value }) });
+      const note = fieldNote(this.app.toast), size = (label, key, title) => this.sizeField(note, label, key,
+        () => round ? both(limits().width, limits().depth) : limits()[key], title, round ? (value) => ({ width: value, depth: value }) : undefined);
       const node = section("Size");
       node.fields = round ? [size("Diameter", "width")] : of === "bench" ? [size("One side", "width", "Seen from its corner, the one to the right"), size("Other side", "depth", "Seen from its corner, the one to the left")] : [size("Width", "width"), size("Depth", "depth")];
       node.append(el("div", { className: "two" }, node.fields), note);
@@ -332,7 +343,7 @@ export class Inspector {
 
   itemModel() {
     return { name: "model", make: () => {
-      const model = choice({ label: "Model", pick: (id) => this.ask((edits, ref) => edits.itemModel(ref, id)) });
+      const model = choice({ label: "Model", pick: (id) => this.ask((edits, ref, blocked) => edits.itemModel(ref, id, blocked)) });
       return Object.assign(section(model.label, model), { model });
     }, show: ({ model }) => model.show(named(this.lay.options(this.item.kind)), this.item.model) };
   }

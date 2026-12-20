@@ -11,8 +11,119 @@ class Element extends EventTarget {
   blur() { this.dispatchEvent(new Event("blur")); }
   select() {}
 }
-globalThis.document = { createElement: () => new Element() };
+globalThis.document = { createElement: () => new Element(), getElementById: () => new Element() };
 const { entry, fieldNote, measure } = await import("../web/dom.js");
+const { MoveFeedback } = await import("../web/hands.js");
+const { Inspector } = await import("../web/inspector.js");
+const { elevationView } = await import("../web/plan.js");
+
+test("an elevation shifts the neighbours in the proposed layout and clears the shift", () => {
+  const face = new Element(), classes = new Set();
+  face.dataset = { run: "0", index: "1" };
+  face.classList = { add: (c) => classes.add(c), remove: (...all) => all.forEach((c) => classes.delete(c)),
+    toggle: (c, on) => on ? classes.add(c) : classes.delete(c) };
+  const sheet = { dataset: { wall: "0" }, querySelector: () => null, querySelectorAll: () => [face] };
+  const root = { querySelectorAll: (selector) => selector.startsWith("svg") ? [sheet] : selector === ".moved" && classes.has("moved") ? [face] : [] };
+  const wall = { length: 4, origin: { x: 4, y: 0 }, dir: { x: 0, y: 1 }, normal: { x: -1, y: 0 } };
+  const view = elevationView(root, { walls: [wall] });
+  const moves = [{ ref: { type: "module", run: 0, index: 1 }, from: { x: 4, y: 1.6 }, to: { x: 4, y: 1.8 } }];
+  const feedback = new MoveFeedback(() => {}, 0);
+  for (const ok of [true, false]) {
+    const draft = feedback.preview(view, { moves, shapes: [], ok }, { blockers: [] });
+    assert.equal(face.attributes.transform, "translate(-200 0)");
+    assert.equal(classes.has("refused"), !ok);
+    draft.clear();
+    assert.equal(face.attributes.transform, undefined);
+    assert.equal(classes.size, 0);
+  }
+});
+
+test("a key release and a late refusal cannot overwrite the next move", () => {
+  let marks;
+  const moves = new MoveFeedback((refs) => { marks = refs; }, 1000);
+  const first = moves.request("ArrowLeft");
+  first(["sink"]);
+  assert.deepEqual(marks, ["sink"]);
+  moves.release("ArrowRight");
+  assert.deepEqual(marks, ["sink"]);
+  moves.reset();
+  first(["sink"]);
+  assert.deepEqual(marks, []);
+  const next = moves.request("ArrowLeft");
+  next(["sink"]);
+  moves.reset(["door"]);
+  moves.release("ArrowLeft");
+  next(["sink"]);
+  assert.deepEqual(marks, ["door"]);
+});
+
+test("inspector rotation and typed distance mark obstacles until another attempt or expiry", async () => {
+  let marks;
+  const moves = new MoveFeedback((refs) => { marks = refs; }, 0);
+  const session = { spec: { items: [{ kind: "dining" }] }, layout: {
+    moduleAt: () => ({ width: 0.6 }), lineOf: () => ({}), startLimits: () => [0, 3], nearLimits: (_, limits) => limits,
+  } };
+  const edits = {
+    turn: (_, mark) => mark?.(["door"]),
+    unitAt: (_, value, mark) => { mark?.(["radiator"]); return "A radiator is in its way"; },
+  };
+  const app = { moves, session, edits, tell: (answer) => answer, selection: { type: "chair", item: 0, chair: 0 } };
+  const inspector = new Inspector(app), settle = () => new Promise((done) => setTimeout(done));
+  const rotate = inspector.chairParts()[0].make().children.find((button) => button.textContent === "Rotate");
+  rotate.onclick();
+  assert.deepEqual(marks, ["door"], "Rotate marks the obstruction");
+  await settle();
+  assert.deepEqual(marks, [], "the mark expires with the notice");
+  app.selection = { type: "module", run: 0, index: 0 };
+  const field = inspector.unitPlace().make().fields[0], input = field.children[1].children[0];
+  input.value = "1200";
+  input.dispatchEvent(new Event("input"));
+  input.blur();
+  assert.deepEqual(marks, ["radiator"], "a distance committed on blur marks the obstruction");
+  inspector.box.dispatchEvent(new Event("input"));
+  assert.deepEqual(marks, []);
+});
+
+test("a size stays in preview until confirmed, corrected or cancelled", async () => {
+  const refused = "Table would hit the door", note = fieldNote(), commits = [], notices = [];
+  let shown;
+  const field = measure({ label: "Width", range: () => [0.5, 3], note,
+    preview: (width) => {
+      shown = width;
+      return { why: width > 1.3 ? refused : "", clear: () => { shown = null; } };
+    },
+    commit: async (width) => { commits.push(width); return width > 1.3 ? refused : null; },
+    rejected: (why) => notices.push(why),
+  });
+  const input = field.children[1].children[0], type = (text) => { input.value = text; input.dispatchEvent(new Event("input")); };
+  const press = (key) => input.dispatchEvent(Object.assign(new Event("keydown"), { key }));
+  field.show(1.2);
+  for (const confirm of [() => press("Enter"), () => input.blur()]) {
+    const before = commits.length;
+    type("1400");
+    assert.deepEqual([input.value, shown, commits.length], ["1400", 1.4, before]);
+    assert.match(note.textContent, /1400.*door/);
+    confirm();
+    await Promise.resolve();
+    assert.deepEqual([input.value, shown, note.textContent, notices.at(-1)], [1200, null, "", refused]);
+    assert.equal(commits.length, before + 1);
+  }
+  type("1400");
+  type("1300");
+  assert.deepEqual([shown, note.textContent], [1.3, ""]);
+  press("Escape");
+  assert.deepEqual([input.value, shown], [1200, null]);
+  type("4000");
+  assert.match(note.textContent, /from 500 to 3000/);
+  input.blur();
+  assert.equal(input.value, 1200);
+  assert.deepEqual(commits, [1.4, 1.4]);
+  type("1300");
+  press("Enter");
+  field.show(1.3);
+  await Promise.resolve();
+  assert.deepEqual([input.value, shown, commits.at(-1)], [1300, null, 1.3]);
+});
 
 test("what is typed in a size is taken or stays with the reason", async () => {
   const asked = [], away = [], note = fieldNote((why) => away.push(why));

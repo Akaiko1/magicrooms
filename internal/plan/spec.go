@@ -376,7 +376,7 @@ func checkItem(cat *catalog.Catalog, item Item) error {
 		name  string
 		value float64
 		limit catalog.Range
-	}{{"width", item.Width, limits.Width}, {"depth", item.Depth, limits.Depth}, {"height", item.Height, limits.Height}, {"side", item.Side, limits.Width}} {
+	}{{"width", item.Width, limits.Width}, {"depth", item.Depth, limits.Depth}, {"height", item.Height, *limits.Height}, {"side", item.Side, limits.Width}} {
 		if size.value != 0 && !size.limit.Holds(size.value) {
 			return fmt.Errorf(".%s is %g: from %g to %g", size.name, size.value, size.limit[0], size.limit[1])
 		}
@@ -437,7 +437,7 @@ func checkSizes(cat *catalog.Catalog, kind catalog.Module, module Module, wall i
 		limit catalog.Range
 		given bool // else 0 says: as it comes
 	}{{"width", module.Width, limits.Width, true}, {"depth", module.Depth, limits.Depth, module.Depth != 0},
-		{"height", module.Height, limits.Height, module.Height != 0}, {"gap", module.Gap, catalog.Range{0, cat.Kitchen.Sizes.WallGap}, true}} {
+		{"height", module.Height, *limits.Height, module.Height != 0}, {"gap", module.Gap, catalog.Range{0, cat.Kitchen.Sizes.WallGap}, true}} {
 		switch {
 		case size.given && size.name == "height" && kind.HeightBy != "":
 			return fmt.Errorf("height is %g: %s sets the height of %s", size.value, kind.HeightBy, kind.ID)

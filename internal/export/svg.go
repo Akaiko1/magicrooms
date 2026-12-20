@@ -564,7 +564,7 @@ func dimensions(s *svg, sh sheet, cat *catalog.Catalog, spec *plan.Spec, a *plan
 				edges = append(edges, opening.Offset*1000, (opening.Offset+opening.Width)*1000)
 			}
 		}
-		for _, unit := range arms(slices.Concat(a.Placed, a.Uppers)) {
+		for _, unit := range arms(a, slices.Concat(a.Placed, a.Uppers)) {
 			if unit.Line.Wall != i {
 				continue
 			}
@@ -607,14 +607,13 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 	for r, run := range spec.Runs {
 		onWall[r] = run.Wall == wall
 	}
-	// A corner unit of two walls stands at this wall too when the wall goes round its corner, and its slant is seen
-	// from both (bent: by its run and its place there).
-	bent, round := map[[2]int]bool{}, map[[2]int]bool{}
+	// A unit stands at this wall too when it is against it (plan.Analysis.Against): a corner unit of two walls when the
+	// wall goes round its corner, its slant seen from both (bent: by its run and its place there); one standing free with
+	// its back along it.
+	bent, against := map[[2]int]bool{}, map[[2]int]bool{}
 	for _, p := range slices.Concat(a.Placed, a.Uppers) {
-		if bend := p.Bend(); bend != nil {
-			bent[[2]int{p.Run, p.Index}] = true
-			round[[2]int{p.Run, p.Index}] = bend.Round.Wall == wall
-		}
+		bent[[2]int{p.Run, p.Index}] = p.Bend() != nil
+		against[[2]int{p.Run, p.Index}] = slices.ContainsFunc(a.Against(p), func(arm plan.Placed) bool { return arm.Line.Wall == wall })
 	}
 	// A bar counter at the wall (plan.AtWall) is seen at it, its top, legs and brackets, and measured: how high its top is
 	// and where along the wall it runs. Its stools stand free in the room.
@@ -636,7 +635,7 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 		if o.Class != "bar" {
 			bar = nil
 		}
-		if !(o.Wall == wall && o.ID != fmt.Sprintf("wall:%d", wall) && o.ID != fmt.Sprintf("shell:%d", wall) || o.Run >= 0 && (onWall[o.Run] || round[unit]) || bar != nil) {
+		if !(o.Wall == wall && o.ID != fmt.Sprintf("wall:%d", wall) && o.ID != fmt.Sprintf("shell:%d", wall) || o.Run >= 0 && (onWall[o.Run] || against[unit]) || bar != nil) {
 			continue
 		}
 		facing := 0.98 // a face of the wall's units faces the room, one of a corner unit's slant at a slant
@@ -736,7 +735,7 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 	// The units' widths along the floor, and at the side the heights they reach.
 	var widths, upper []float64
 	heights := append([]float64{0, height * 1000}, barTops...)
-	for _, p := range arms(a.Placed) {
+	for _, p := range arms(a, a.Placed) {
 		if p.Line.Wall != wall {
 			continue
 		}
@@ -751,7 +750,7 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 			heights = append(heights, n.Z0*1000, math.Min(n.Z1, height)*1000) // what fits in it
 		}
 	}
-	for _, unit := range arms(a.Uppers) {
+	for _, unit := range arms(a, a.Uppers) {
 		switch {
 		case unit.Line.Wall != wall:
 			continue
@@ -846,11 +845,12 @@ func surfaces(m *scene.Mesh, quads []int) [][]int {
 	return out
 }
 
-// arms are the units as they stand at each wall they stand at (plan.Placed.Arms): a corner unit of two walls at both.
-func arms(units []plan.Placed) []plan.Placed {
+// arms are the units as they stand at each wall they stand at (plan.Analysis.Against): a corner unit of two walls at
+// both, one standing free at the wall its back is along.
+func arms(a *plan.Analysis, units []plan.Placed) []plan.Placed {
 	var out []plan.Placed
 	for _, p := range units {
-		out = append(out, p.Arms()...)
+		out = append(out, a.Against(p)...)
 	}
 	return out
 }
