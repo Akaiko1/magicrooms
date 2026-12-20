@@ -224,6 +224,18 @@ test("a new unit: above the base unit selected or beside it, a hood over the hob
     assert.deepEqual([Math.round(placed.at * 1000), placed.moves.length], [want, 0], name);
     await put(plan, placed, null);
   }
+  // So over the unit selected placed freely (a base unit given a height of its own is) at wall A, no further off it than a
+  // unit of the wall's run may stand (plan.Analysis.Against); further off it is at no wall: the first free place.
+  for (const [name, kind, off, want] of [
+    ["a hood over a hob placed freely at the wall", "cooking", 0.02, 1500],
+    ["a wall cabinet over drawers placed freely at the wall", "drawers", 0.02, 1500],
+    ["a hood with the hob placed freely further off", "cooking", 0.35, 0],
+  ]) {
+    const plan = await open([{ wall: 0, modules: [m("drawers", 0.6, 0.2)] }, { wall: -1, free: true, origin: { x: 1.5, y: off }, angle: 0, modules: [m(kind, 0.6, 0, { height: 0.9 })] }]);
+    const placed = plan.spot(m(kind === "cooking" ? "chimney_hood" : "wall_cabinet", 0.6), { type: "module", run: 1, index: 0 });
+    assert.deepEqual([placed.line.wall, Math.round(placed.at * 1000), placed.moves.length], [0, want, 0], name);
+    await put(plan, placed, null);
+  }
   // Another beside drawers with a radiator in the way on their right: against their left side.
   const warm = await open([{ wall: 0, modules: [m("drawers", 0.6, 1)] }], { openings: [{ kind: "radiator", wall: 0, offset: 1.7, width: 0.4, height: 0.5, sill: 0.12 }] });
   const copy = warm.spot(m("drawers", 0.6), { type: "module", run: 0, index: 0 });
@@ -689,6 +701,12 @@ test("a new table brings the chairs there is room for", async () => {
     assert.ok(placed.ok && count(placed) === chairs, `${name}: ${count(placed)} chairs`);
     await sent({ ...structuredClone(layout.spec), items: [placed.item] });
   }
+  // Before a counter on no legs, held by its brackets at wall A, the two chairs at its side would stand in all of them
+  // together, though each leaves one: the table brings those that leave it held, as the server finds them all at once.
+  const counter = { kind: "bar", model: "counter_160", x: 2, y: 0.2, angle: 0, width: 0.6, depth: 0.4, height: 1.05, legs: 0, chairs: [] };
+  const held = await open([], { items: [counter] }), [table] = held.itemAt("dining", "table_120", { x: 2, y: 0.85 });
+  assert.ok(table.ok && count(table) === 3, `before a counter at the wall: ${count(table)} chairs`);
+  await sent({ ...structuredClone(held.spec), items: [counter, table.item] });
 });
 
 test("a corner bench goes into a corner, its table to its seats; resized, it keeps its corner", async () => {
@@ -700,7 +718,7 @@ test("a corner bench goes into a corner, its table to its seats; resized, it kee
   assert.ok(set.itemFits(1, { x: -0.5, y: 0.5 }) && !set.itemFits(1, { x: 0.2, y: 0 }), "the table away from the bench, not over its seat");
   assert.ok(layout.atBench(bench.item, "table_120").pieces.length < 5, "a larger table there leaves the chairs the bench is in the way of");
   const longer = await sent({ ...structuredClone(layout.spec), items: [bench.item] });
-  assert.equal(longer.resize(0, { width: 1.9 }), "");
+  assert.equal(longer.resizePlacement(0, { width: 1.9 }).why, "");
   assert.ok((await sent(longer.spec)).pieces[0].corners.some((p) => near(p.x, 5.2) && near(p.y, 0)), "still in the corner");
 });
 
@@ -744,38 +762,38 @@ test("a table given other sizes keeps its listed chairs at its edge", async () =
   const from = (l, x, y) => Math.abs(y) - l.frameOf(l.spec.items[0]).half.y, out = (l) => l.seats(0).map(({ x, y }) => Math.round(from(l, x, y) * 1000));
   let wide = await sent(listed);
   const [first] = wide.spec.items[0].chairs;
-  assert.equal(wide.resize(0, { width: 1.5, depth: 0.9 }), "");
+  assert.equal(wide.resizePlacement(0, { width: 1.5, depth: 0.9 }).why, "");
   assert.equal(wide.spec.items[0].chairs[0], first, "each is the chair it was");
   wide = await sent(wide.spec);
   assert.deepEqual(out(wide), out(layout));
   for (const width of [1.2, 1.6]) {
     const oval = await sent({ ...structuredClone(listed), items: [{ ...structuredClone(listed.items[0]), width }] });
-    assert.equal(oval.resize(0, oval.reshaped(0, "oval")), "", `${width} m wide as an oval one`);
+    assert.equal(oval.resizePlacement(0, oval.reshaped(0, "oval")).why, "", `${width} m wide as an oval one`);
     assert.equal((await sent(oval.spec)).seats(0).length, 4, "with all its chairs, those with no room side by side in other places");
   }
   wide.spec.items[0].chairs[0].y = -0.1;
-  assert.equal(wide.resize(0, { depth: 0.8 }), "");
+  assert.equal(wide.resizePlacement(0, { depth: 0.8 }).why, "");
   await sent(wide.spec); // one under the top goes to a place at it
 });
 
 test("a table's chairs stay where they are when it stays as it is, and where they have no other place", async () => {
   const sit = (x, y, facing) => ({ x, y, facing }), round = { kind: "dining", model: "round_100", x: 2.6, y: 2.3, angle: 0, chairs: [sit(0.75, 0, 90)] };
   const turned = await open([], { ...big, items: [round] });
-  assert.equal(turned.resize(0, turned.reshaped(0, "round")), "");
+  assert.equal(turned.resizePlacement(0, turned.reshaped(0, "round")).why, "");
   assert.deepEqual(turned.spec.items[0].chairs, round.chairs, "the one turned away from the table still is");
   // As deep as it is wide, it is an oval one still, and as a round one takes the same floor.
   const even = await open([], { ...big, items: [{ kind: "dining", model: "oval_140", depth: 1.4, x: 2.6, y: 2.3, angle: 0 }] }), seats = even.seats(0);
-  assert.deepEqual([even.resize(0, even.reshaped(0, "oval")), even.spec.items[0].depth, even.resize(0, even.reshaped(0, "round")), even.spec.items[0].chairs], ["", 1.4, "", seats]);
+  assert.deepEqual([even.resizePlacement(0, even.reshaped(0, "oval")).why, even.spec.items[0].depth, even.resizePlacement(0, even.reshaped(0, "round")).why, even.spec.items[0].chairs], ["", 1.4, "", seats]);
   // The size a round one is shown with, given to it, leaves it the sides it had.
   const sides = await open([], { ...big, items: [{ kind: "dining", model: "table_120", width: 1.2, depth: 0.8, x: 2.6, y: 2.3, angle: 0 }] });
-  sides.resize(0, sides.reshaped(0, "round"));
-  sides.resize(0, { width: 0.8, depth: 0.8 });
+  sides.resizePlacement(0, sides.reshaped(0, "round"));
+  sides.resizePlacement(0, { width: 0.8, depth: 0.8 });
   assert.deepEqual([sides.spec.items[0].width, sides.spec.items[0].depth], [1.2, 0.8]);
   // Between two rows of units there is a metre: no chair finds a place at the sides.
   const row = (wall) => ({ wall, modules: [m("drawers", 0.9, 0.3), m("drawers", 0.9, 1.2)] });
   const chairs = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, y]) => sit(0.22 * x, 0.472 * y, -90 * y));
   const tight = await open([row(1), row(3)], { sizes: { width: 2.2, depth: 2.4 }, items: [{ kind: "dining", model: "table_120", width: 1, depth: 0.8, x: 1.1, y: 1.2, angle: 0, chairs }] });
-  assert.equal(tight.resize(0, { width: 0.82 }), "");
+  assert.equal(tight.resizePlacement(0, { width: 0.82 }).why, "");
   await sent(tight.spec);
 });
 
@@ -937,34 +955,35 @@ test("a bar counter dropped by a wall stands with its back to it, off a riser; i
 test("a bar counter given another height or more legs is checked as it is then", async () => {
   const drawers = [{ wall: 1, modules: [m("drawers", 0.8, 0.6), m("drawers", 0.8, 1.4)] }];
   const resting = await open(drawers, { items: [{ kind: "bar", model: "counter_160", x: 3.35, y: 1.4, angle: 90, height: 0.898, legs: 0, chairs: [] }] });
-  assert.equal(resting.resize(0, { height: 0.85 }), "There is no room for it there", "its top lowered into the worktop");
+  const lowered = resting.resizePlacement(0, { height: 0.85 }); // its top into the worktop, and why
+  assert.deepEqual([lowered.why, lowered.blockers], ["Bar counter would overlap the drawers on wall B", [{ type: "module", run: 0, index: 0 }, { type: "module", run: 0, index: 1 }]]);
   const bar = await open([], { items: [{ kind: "bar", model: "bar_160", x: 1.8, y: 1.4, angle: 0, chairs: [{ x: 0, y: 0.21, facing: -90 }] }] });
-  assert.deepEqual([bar.resize(0, { height: 1.1 }), bar.spec.items[0].height], ["", 1.1]);
-  assert.equal(bar.resize(0, { legs: 3 }), "");
+  assert.deepEqual([bar.resizePlacement(0, { height: 1.1 }).why, bar.spec.items[0].height], ["", 1.1]);
+  assert.equal(bar.resizePlacement(0, { legs: 3 }).why, "");
   const [moved] = bar.spec.items[0].chairs; // where the third leg goes, under its middle
   assert.ok(moved.y > 0.21 + 1e-9 && bar.chairFits(0, 0, moved), `the stool there moves off it: ${JSON.stringify(moved)}`);
   await sent(bar.spec);
   // Made deeper at wall C, its back stays there: it comes forward.
   const walled = await open([], { items: [{ kind: "bar", model: "bar_160", x: 1.75, y: 2.6, angle: 180, chairs: [] }] });
-  assert.equal(walled.resize(0, { depth: 0.5 }), "");
+  assert.equal(walled.resizePlacement(0, { depth: 0.5 }).why, "");
   assert.ok(near(walled.spec.items[0].y, 2.55), JSON.stringify(walled.spec.items[0]));
   await sent(walled.spec);
   // So it does given a deeper model.
   const remodelled = await open([], { items: [{ kind: "bar", model: "bar_160", x: 1.75, y: 2.6, angle: 180, chairs: [] }] });
-  assert.equal(remodelled.remodel(0, "counter_160"), "");
+  assert.equal(remodelled.remodel(0, "counter_160").why, "");
   assert.ok(near(remodelled.spec.items[0].y, 2.55), JSON.stringify(remodelled.spec.items[0]));
   await sent(remodelled.spec);
   // An L-shaped one's other arm made longer: its first arm and the stools at it stay where they were.
   const ell = await open([], { sizes: { width: 5, depth: 5 }, items: [{ kind: "bar", model: "bar_l_160", x: 2.5, y: 2, angle: 0 }] });
   const centres = (pieces) => pieces.filter((p) => p.name === "chair").map(({ corners }) => ({ x: corners.reduce((s, c) => s + c.x, 0) / 4, y: corners.reduce((s, c) => s + c.y, 0) / 4 }));
   const before = centres(ell.pieces.filter((p) => p.item === 0));
-  assert.equal(ell.resize(0, { side: 2.4 }), "");
+  assert.equal(ell.resizePlacement(0, { side: 2.4 }).why, "");
   const after = centres(ell.piecesOf(ell.spec.items[0], ell.spec.items[0].chairs, 0));
   assert.ok(before.length === 2 && after.every((c, i) => near(c.x, before[i].x) && near(c.y, before[i].y)), JSON.stringify({ before, after }));
   await sent(ell.spec);
   // A half-moon made so small that its six posts would stand in one another is refused, as the server would.
   const moon = await open([], { items: [{ kind: "bar", model: "bar_arc_160", x: 1.8, y: 1.4, angle: 0, legs: 6, leg: "post", chairs: [] }] });
-  assert.equal(moon.resize(0, { width: 0.6 }), "There is no room for it there");
+  assert.equal(moon.resizePlacement(0, { width: 0.6 }).why, "The legs of the bar counter would overlap");
 });
 
 // What holds a bar counter up, as the page has it while it is dragged, dropped or changed (Layout.held), is the server's:

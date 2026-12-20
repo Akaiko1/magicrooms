@@ -6,7 +6,6 @@ const EPS = 1e-6;
 const MM = 0.001; // sizes are shown and typed in whole millimetres
 export const SHOWN = MM / 2; // less is no distance to show, and no other size than the one shown
 const NONE = new Set();
-const NO_ROOM = "There is no room for it there";
 const ON_NOTHING = "It would stand on nothing there: give it legs, or stand it at a wall or on a unit"; // a bar counter held by none of them
 const LEFT_ON_NOTHING = "A bar counter would stand on nothing then: give it legs first"; // a unit moved from under the one it held up
 export const IN_CORNER = "A corner unit stands in a corner of the room, against both walls"; // why it goes nowhere else
@@ -405,7 +404,7 @@ export class Layout {
     return { s: [s - wide, s + wide], t: [t - deep, t + deep] };
   }
 
-  // A sink carries its tap, including when a neighbour pushes it aside (plan.Fixture).
+  // A sink carries its tap (plan.Placed.taps), including when a neighbour pushes it aside.
   tapOf(o) {
     const { behind, radius, reach, height } = this.tap, { s: [lo, hi], t: [back] } = this.cutout(o);
     const s = (lo + hi) / 2, t = Math.max(back - behind, this.proud + radius), z0 = o.unit.z1;
@@ -867,10 +866,12 @@ export class Layout {
   }
 
   // meets are what a unit as standing has it runs into: what the openings keep clear (keepouts: all), the
-  // furniture (pieces: all), and of the units given.
+  // furniture (pieces: all), and of the units given, a sink's tap taken as its sink's (plan.checkFit).
   meets(o, units, pieces = this.pieces, keepouts = this.keepouts) {
     const { line, bodies } = o, kept = (keep) => (line.wall < 0 ? collide(bodies, [keep.body]) : this.arms(o).some((arm) => this.inWay(keep, arm.line, arm.unit, arm.s0, arm.s1)));
-    return [...keepouts.filter(kept), ...[...pieces, ...units].filter((o) => collide(bodies, o.bodies))];
+    const tap = (u) => (u.unit.kind.holds === "sink" ? this.tapOf(u).bodies : []), own = tap(o);
+    return [...keepouts.filter(kept), ...pieces.filter((p) => collide(bodies, p.bodies)),
+      ...units.filter((u) => collide(bodies, u.bodies) || collide(bodies, tap(u)) || collide(own, u.bodies))];
   }
 
   // outOf is how much of a convex outline, or with oval of the ellipse in a rectangle given by its corners, is out of the
@@ -1293,10 +1294,11 @@ export class Layout {
   }
 
   // A drag or step snapped back to its starting place did not move anything. A magnet
-  // on that very spot, a move to another line or a rearrangement is still a valid placement.
-  moveOn(line, module, x, from) {
+  // on that very spot, a move to another line or, for a drag, a rearrangement is still a valid placement; a step by a
+  // key (itself) moves the unit or nothing.
+  moveOn(line, module, x, from, itself = false) {
     const placed = this.place(line, module, x, from), was = from && this.placedAt(from);
-    if (!placed.ok || !was || !this.along(line, was) || placed.moves.length) return placed;
+    if (!placed.ok || !was || !this.along(line, was) || placed.moves.length && !itself) return placed;
     const stopped = Math.abs(x - was.s0) >= SHOWN && Math.abs(placed.at - was.s0) < SHOWN;
     return stopped ? { ...placed, ...this.blockedAt(placed, from) } : placed;
   }
@@ -1559,8 +1561,8 @@ export class Layout {
   // is, those it moved from its way where they went (moves). Null when there is no such wall, the back is too far from
   // it to be that wall's, or there is no room for it there.
   backed(line, own, from, moves = [], strict = false) {
-    const wall = this.wallBehind(line, own);
-    if (!wall || wall.t > this.sizes.wall_gap + EPS) return null;
+    const wall = this.wallAt(line, own);
+    if (!wall) return null;
     const placed = this.put(wall.line, wall.at, { ...own.unit.module, gap: wall.t > EPS ? wall.t : 0 }, from, moves, strict);
     return placed.ok ? placed : null;
   }
@@ -1586,7 +1588,8 @@ export class Layout {
   }
 
   // wallBehind is the wall a unit standing free on a line has its back along, the nearest behind it (or its back in it
-  // by less than half its depth), and where on it the unit starts. Null when there is none as long as the unit.
+  // by less than half its depth), where on it the unit starts (s) and where it may start (at), and how far off it is (t).
+  // Null when there is none as long as the unit.
   wallBehind(line, { s0, width, unit }) {
     let near = null;
     for (const wall of this.walls) {
@@ -1594,9 +1597,24 @@ export class Layout {
       const { s, t } = local(wall, at(line, s0));
       const ends = this.ends(wall);
       if (t < -unit.front / 2 || near && t > near.t || beyond(s + width / 2, ends.lo, ends.hi) > 0 || !roomFor(ends, width)) continue;
-      near = { line: wall, at: clamp(s, starts(ends, width)), t };
+      near = { line: wall, s, at: clamp(s, starts(ends, width)), t };
     }
     return near;
+  }
+
+  // wallAt is the wall a unit standing free on a line stands at: the one its back is along (wallBehind), no further off
+  // it than a unit of the wall's run may stand (sizes.wall_gap). Null for none. plan.Analysis.Against has the same wall.
+  wallAt(line, own) {
+    const wall = this.wallBehind(line, own);
+    return wall && wall.t <= this.sizes.wall_gap + EPS ? wall : null;
+  }
+
+  // against is a placed unit as it stands at its wall: one of a wall's run as it is; one standing free on the wall it
+  // stands at (wallAt), where along it. Null for one standing free elsewhere.
+  against(o) {
+    if (o.line.wall >= 0) return o;
+    const wall = this.wallAt(o.line, o);
+    return wall && { ...o, line: wall.line, s0: wall.s, s1: wall.s + o.width };
   }
 
   // ---- Units placed freely --------------------------------------------------------------------------------------
@@ -1633,7 +1651,7 @@ export class Layout {
   // nudge moves a placed module by a step along its line.
   nudge(from, step) {
     const module = this.moduleAt(from);
-    return this.moveOn(this.lineOf(from.run), module, module.at + step, from);
+    return this.moveOn(this.lineOf(from.run), module, module.at + step, from, true);
   }
 
   // A base unit given its own height leaves the run with its own top, in place.
@@ -1659,10 +1677,11 @@ export class Layout {
   }
 
   // spot is where a new module goes when added without dragging: a corner unit of two walls into a corner of the room
-  // (placeCorner), of the wall of the unit selected first; a hood over a hob, the one selected first; else a
-  // wall unit over the unit selected; else beside the unit selected (one of the floor beside a unit placed freely, placed
-  // freely too); else in the first free stretch of the walls that fits it, the walls with a run first, on the wall row
-  // over the base units. Over a unit, nothing else moves. Null when no wall has room.
+  // (placeCorner), of the wall of the unit selected first; a hood over a hob at a wall (against: one placed freely there
+  // too), the one selected first; else a wall unit over the unit selected, at its wall; else beside the unit selected
+  // (one of the floor beside a unit placed freely, placed freely too); else in the first free stretch of the walls that
+  // fits it, the walls with a run first, on the wall row over the base units. Over a unit, nothing else moves. Null when
+  // no wall has room.
   spot(module, selected) {
     const unit = this.unit(module), width = unit.width, high = this.higher(unit, null);
     if (high) return refused(high);
@@ -1678,23 +1697,24 @@ export class Layout {
       return null;
     }
     if (unit.kind.holds === "hood") {
-      const hobs = this.units.filter((o) => o.unit.kind.holds === "hob" && o.line.wall >= 0).sort((p, q) => same(q, selected) - same(p, selected));
-      for (const o of hobs) {
-        const placed = this.serving(o.line, module, o.s0 + (o.width - width) / 2, o, (p) => this.covers({ line: p.line, s0: p.at, s1: p.at + width, width, unit: p.unit }, o));
+      const hobs = this.units.filter((o) => o.unit.kind.holds === "hob").map((o) => [o, this.against(o)]).filter(([, wall]) => wall).sort(([p], [q]) => same(q, selected) - same(p, selected));
+      for (const [o, wall] of hobs) {
+        const placed = this.serving(wall.line, module, wall.s0 + (o.width - width) / 2, wall, (p) => this.covers({ line: p.line, s0: p.at, s1: p.at + width, width, unit: p.unit }, o));
         if (placed) return placed;
       }
     }
     const beside = selected?.type === "module" && this.placedAt(selected);
     if (beside) {
-      const line = this.lineOf(selected.run);
+      // Over it, from its start, at the wall it stands at (against).
+      const line = this.lineOf(selected.run), wall = !unit.floor && beside.unit.floor && this.against(beside);
+      const over = wall && this.serving(wall.line, module, wall.s0, wall);
+      if (over) return over;
       if (line.free && unit.floor) {
         const placed = [beside.s1, beside.s0 - width].map((s) => this.put(this.freeLine(at(line, s), line.angle, null, true), 0, module)).find((p) => p.ok);
         if (placed) return placed;
       } else if (line.wall >= 0 || unit.floor) {
-        // Over it, from its start; else against it on either side (sides: where it stands then, if it stepped aside), the
-        // others stepping aside, before anywhere they make room.
-        const over = !unit.floor && beside.unit.floor && this.serving(line, module, beside.s0, beside);
-        if (over) return over;
+        // Else against it on either side (sides: where it stands then, if it stepped aside), the others stepping aside,
+        // before anywhere they make room.
         const sides = (s0) => [s0 + beside.width, s0 - width], tried = sides(beside.s0).map((x) => this.place(line, module, x));
         const against = (placed) => sides(startOf(beside, placed.moves)).some((x) => near(placed.at, x));
         const placed = tried.find((p) => p.ok && against(p)) || tried.find((p) => p.ok);
@@ -1939,11 +1959,16 @@ export class Layout {
 
   // newItem is a new table or bench standing where an item says, as it would be drawn and whether it stands clear;
   // also are pieces that will stand there with it, index the place in the plan of the one it stands in for. Of the
-  // chairs its model comes with it brings those there is room for.
+  // chairs its model comes with it brings those there is room for: each clear of the table or the counter and of those
+  // before it, so that all of them together leave every bar counter held (plan.checkBars sees them together).
   newItem(item, also = [], index = undefined) {
     const skip = (p) => p.item === index, [own] = this.piecesOf(item); // own: the table or the counter, for its chairs or stools (clash)
     const { width, depth, height } = this.furniture(item), comes = item.chairs || this.comesWith[item.kind]?.[item.model] || [];
-    const seats = comes.filter((seat) => this.standsClear(this.piecesOf(item, [seat]).slice(1), skip, [...also, own]));
+    const seats = [];
+    for (const seat of comes) {
+      const [, ...chairs] = this.piecesOf(item, [...seats, seat]);
+      if (this.standsClear(chairs.slice(-1), skip, [...also, own, ...chairs.slice(0, -1)])) seats.push(seat);
+    }
     const full = seats.length === comes.length, { corners: [corner] } = own;
     const result = this.hindrance(this.piecesOf(item, [], index), skip, also);
     return { item: full ? item : { ...item, chairs: seats }, pieces: this.piecesOf(item, seats), full, line: this.freeLine(corner, item.angle), at: 0, width, depth, height, ...result };
@@ -2024,12 +2049,6 @@ export class Layout {
 
   // ---- Chairs: each stands where its table's frame says (spec item.chairs), null for its model's own.
 
-  // Model and shape changes only need the short reason. Size fields also draw the proposed pieces.
-  resize(index, change) {
-    const result = this.resizePlacement(index, change);
-    return result.noRoom ? NO_ROOM : result.why;
-  }
-
   // resizePlacement gives a draft item another model, shape or sizes (a bar counter's height and legs too):
   // a table or a counter about its middle, a bench from its corner. Its
   // chairs or stools stay as far from its edge as they are; one with no room there then goes to the next free place at
@@ -2084,13 +2103,14 @@ export class Layout {
   }
 
   // remodel gives an item of the plan another model in its sizes, a bench in its corner, a table with the chairs
-  // of that model there is room for, and says why it cannot stand there then, "" when it does.
+  // of that model there is room for: whether it stands clear then, why not and what is in its way (newItem,
+  // resizePlacement).
   remodel(index, model) {
     const item = this.spec.items[index], { kind, x, y, angle } = item;
-    if (kind === "bench") return this.resize(index, { model, width: null, depth: null });
+    if (kind === "bench") return this.resizePlacement(index, { model, width: null, depth: null });
     const placed = this.newItem(this.keptBack({ kind, model, x, y, angle }, this.frameOf(item)), [], index);
     become(item, placed.item);
-    return placed.why;
+    return placed;
   }
 
   // keptBack is a bar counter as an item has it once its box is another (was: its frame before), its back where it was,

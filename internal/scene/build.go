@@ -1044,14 +1044,14 @@ func (b *builder) chimneyHood(f Frame, unit plan.Placed, id string) {
 }
 
 // backsplash: the wall between the worktop and the wall cabinets of the wall runs, along each wall a base unit stands at
-// (plan.Placed.Arms): one of two walls in its corner has it on both; up to a hole in the wall over it (plan.Holes), a
-// window or a niche.
+// (plan.Analysis.Against): one of two walls in its corner has it on both, one standing free at the wall its back is
+// along; up to a hole in the wall over it (plan.Holes), a window or a niche.
 func (b *builder) backsplash() {
 	for _, unit := range b.a.Placed {
 		if unit.Kind.Row != catalog.RowBase {
 			continue
 		}
-		for i, p := range unit.Arms() {
+		for i, p := range b.a.Against(unit) {
 			worktop, top := p.Slab().Z1, b.k.WallBottom()
 			for _, upper := range b.a.Uppers {
 				if upper.Line.Wall == p.Line.Wall && upper.Kind.Chimney() && upper.S0 < p.S1-plan.Touching && upper.S1 > p.S0+plan.Touching {

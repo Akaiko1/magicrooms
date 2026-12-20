@@ -86,6 +86,7 @@ type Analysis struct {
 
 	ceiling   float64 // how high it is
 	clearance float64 // kept along the walls round a keepout
+	wallGap   float64 // the farthest a unit's back stands off its wall (sizes.wall_gap): of one standing free, too (Against)
 	furniture []piece // the tables, the chairs, the benches, the bar counters and the stools where they stand, by item
 }
 
@@ -94,7 +95,7 @@ func Analyse(cat *catalog.Catalog, spec *Spec) *Analysis {
 	walls := Walls(spec.Room)
 	// Lists stay lists when empty: the page reads them as such.
 	a := &Analysis{Outline: Outline(spec.Room), Walls: walls, Keepouts: keepouts(cat, spec, walls),
-		ceiling: spec.Room.Height, clearance: cat.Kitchen.Rules.DoorClearance,
+		ceiling: spec.Room.Height, clearance: cat.Kitchen.Rules.DoorClearance, wallGap: cat.Kitchen.Sizes.WallGap,
 		Lines: []Line{}, Placed: []Placed{}, Uppers: []Placed{}, Dining: []Dining{}, Benches: []Bench{}, Bars: []Bar{}, Checks: []Check{}}
 	niches := Niches(cat, spec.Room)
 	for r, run := range spec.Runs {
@@ -327,12 +328,12 @@ func (a *Analysis) units() []*Placed {
 }
 
 // checkFit: every module inside the room and under its ceiling, clear of the doors, the windows and the
-// radiators, and no two in one place, on the floor or on the walls.
+// radiators, and no two in one place, on the floor or on the walls, nor one in a sink's tap.
 func (a *Analysis) checkFit(cat *catalog.Catalog, spec *Spec) {
 	units := a.units()
-	bodies := make([][]body, len(units))
+	bodies, taps := make([][]body, len(units)), make([][]body, len(units))
 	for i, unit := range units {
-		bodies[i] = unit.bodies()
+		bodies[i], taps[i] = unit.bodies(), unit.taps(cat)
 		stands := "stands"
 		if !catalog.OnFloor(unit.Kind.Row) {
 			stands = "hangs"
@@ -363,6 +364,12 @@ func (a *Analysis) checkFit(cat *catalog.Catalog, spec *Spec) {
 		}
 		for j, other := range units[:i] {
 			if !collide(bodies[i], bodies[j]) {
+				if sink, in := j, i; collide(bodies[i], taps[j]) || collide(taps[i], bodies[j]) {
+					if len(taps[i]) > 0 {
+						sink, in = i, j
+					}
+					a.add(Error, "overlap", 0.5, units[in], "%s runs into the tap of the %s", units[in].Name, lower(units[sink].Name)).With = refUnit(units[sink])
+				}
 				continue
 			}
 			excess, into := 0.5, fmt.Sprintf("runs into %s %s", lower(other.Name), where(other))
@@ -406,9 +413,10 @@ func (a *Analysis) clearOff(cat *catalog.Catalog, spec *Spec, unit Placed, keep 
 	return module.Gap, module.Gap <= cat.Kitchen.Sizes.WallGap+1e-9 && a.inWayOf(place(cat, unit.Line, unit.Run, unit.Index, module, a.ceiling)) == nil
 }
 
-// checkSills: a base run stands before a window of its wall (Analysis.lets) with its worktop under the window's sill,
-// by rules.window_sill_over_worktop or more: said once for each unit and window. A corner unit of two walls stands at
-// both (Arms).
+// checkSills: a base unit stands at the wall of a window before it (Analysis.lets) with its worktop under the window's
+// sill, by rules.window_sill_over_worktop or more: said once for each unit and window. A corner unit of two walls stands
+// at both, one standing free at the wall it stands against (Against); not of one in the way of that window (checkFit
+// says so).
 func (a *Analysis) checkSills(cat *catalog.Catalog, spec *Spec) {
 	margin := cat.Kitchen.Rules.WindowSillOverWorktop
 	for i := range a.Placed {
@@ -416,11 +424,12 @@ func (a *Analysis) checkSills(cat *catalog.Catalog, spec *Spec) {
 		if unit.Kind.Row != catalog.RowBase {
 			continue
 		}
+		blocked := a.inWayOf(*unit)
 		for j, opening := range spec.Room.Openings {
 			before := func(arm Placed) bool {
 				return opening.Wall == arm.Line.Wall && geom.Shares(arm.S0, arm.S1, opening.Offset, opening.Offset+opening.Width)
 			}
-			if cat.Openings[opening.Kind].Clear != catalog.ClearLight || !slices.ContainsFunc(unit.Arms(), before) {
+			if cat.Openings[opening.Kind].Clear != catalog.ClearLight || !slices.ContainsFunc(a.Against(*unit), before) || blocked != nil && blocked.Opening == j {
 				continue
 			}
 			switch under := opening.Sill - unit.slab.Z1; {
@@ -494,25 +503,38 @@ func (a *Analysis) checkAppliances(cat *catalog.Catalog, spec *Spec) {
 			}
 		}
 	}
-	if hob := a.find("hob"); hob != nil && hob.Line.Wall != Island {
-		for _, opening := range spec.Room.Openings {
-			if opening.Kind == "window" && opening.Wall == hob.Line.Wall && hob.S1 > opening.Offset && hob.S0 < opening.Offset+opening.Width {
-				a.add(Warning, "hob_window", 0.3, hob, "The hob is under the window: curtains and draughts by the flame or the pans")
+	for i := range a.Placed { // every hob, at its wall, standing free there too
+		hob := &a.Placed[i]
+		if hob.Holds() != "hob" {
+			continue
+		}
+		for _, at := range a.Against(*hob) {
+			for _, opening := range spec.Room.Openings {
+				if opening.Kind == "window" && opening.Wall == at.Line.Wall && geom.Shares(at.S0, at.S1, opening.Offset, opening.Offset+opening.Width) {
+					a.add(Warning, "hob_window", 0.3, hob, "The hob is under the window: curtains and draughts by the flame or the pans")
+				}
 			}
 		}
 	}
 	if dw, sink := a.find("dishwasher"), a.find("sink"); dw != nil && sink != nil {
-		gap := math.Max(dw.S0-sink.S1, sink.S0-dw.S1)
-		if dw.Run != sink.Run {
-			gap = dw.FrontCentre().Dist(sink.FrontCentre())
+		// Between their ends along a line both stand on: their own, of a run or one a unit was placed freely off, or the
+		// wall they stand at (Against); else between the middles of their fronts.
+		gap := dw.FrontCentre().Dist(sink.FrontCentre())
+		for _, d := range append(a.Against(*dw), *dw) {
+			for _, s := range append(a.Against(*sink), *sink) {
+				if apart, ok := d.alongside(s); ok {
+					gap = math.Min(gap, apart)
+				}
+			}
 		}
-		if limit := cat.Kitchen.Rules.DishwasherToSink; gap > limit {
+		if limit := cat.Kitchen.Rules.DishwasherToSink; gap > limit+1e-6 {
 			a.add(Warning, "dishwasher", gap-limit, dw, "The dishwasher is %s from the sink: within %s keeps the drain and the dishes short", mm(gap), mm(limit))
 		}
 	}
 }
 
-// checkHood: a hood over every hob along a wall, a chimney one high enough over it, and every hood over a hob.
+// checkHood: a hood over every hob at a wall (Against), a chimney one high enough over it, one in a wall cabinet no nearer it
+// than over the worktop, and every hood over a hob.
 func (a *Analysis) checkHood(cat *catalog.Catalog) {
 	used := make([]bool, len(a.Uppers))
 	for i := range a.Placed {
@@ -528,9 +550,12 @@ func (a *Analysis) checkHood(cat *catalog.Catalog) {
 			covered, used[j] = true, true
 			if want, has := aboveHob(cat, hob), hood.Z0-hob.Z1; hood.Kind.Chimney() && has < want-1e-6 {
 				a.add(Warning, "hood", want-has, hood, "%s is %s over the %s, %s wanted: the ceiling is too low for more", hood.Name, mm(has), lower(hob.Name), mm(want))
+			} else if want := math.Min(want, cat.Kitchen.WallCabinet.AboveWorktop); !hood.Kind.Chimney() && has < want-1e-6 {
+				// One in a wall cabinet hangs where those do: as far over the hob as over the worktop, so near at most.
+				a.add(Warning, "hood", want-has, hood, "%s is %s over the %s, %s wanted: lower the hob, or hang the hood higher", hood.Name, mm(has), lower(hob.Name), mm(want))
 			}
 		}
-		if !covered && hob.Line.Wall != Island {
+		if !covered && len(a.Against(*hob)) > 0 { // at a wall: one standing free there too
 			a.add(Warning, "hood", 0.5, hob, "No hood above the %s: steam and smells go into the room", lower(hob.Name))
 		}
 	}
@@ -577,7 +602,7 @@ func (p Placed) worktopFree() bool {
 
 // landing is the free worktop beside a module on one side: the base modules standing against it in a row,
 // up to the first that holds a sink or a hob or is not under the worktop, and past the row's end the worktop
-// of the units of other runs standing against it. A gap or change of level ends it.
+// of the units standing against it, of other runs or, past one of them, of its own again. A gap or change of level ends it.
 func (a *Analysis) landing(placed *Placed, side int) float64 {
 	// Beside a fridge or freestanding cooker the first worktop sets the level.
 	level := placed
@@ -618,7 +643,7 @@ func (a *Analysis) landing(placed *Placed, side int) float64 {
 	for further := true; further; {
 		further = false
 		for _, other := range a.Placed {
-			if other.Run == placed.Run || !continues(other) {
+			if !continues(other) { // what is already counted reaches end at most, and adds nothing
 				continue
 			}
 			for _, part := range other.Parts(other.Back, other.Depth) {

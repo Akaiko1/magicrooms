@@ -219,7 +219,7 @@ export class Inspector {
       return kind ? [{ value: kind.id, name, icon: [svgIcon(CORNER_GLYPHS[shape], "0 0 24 18"), name], title: kind.name }] : [];
     });
     return kinds.length > 1 && { name: `corner ${row}`, make: () => {
-      const shapes = seg({ label: "Corner", className: "wide shapes-seg", options: kinds, pick: (id) => this.ask((edits, ref) => edits.unit(ref, (module, lay) => lay.ofKind(module, id))) });
+      const shapes = seg({ label: "Corner", className: "wide shapes-seg", options: kinds, pick: (id) => this.ask((edits, ref, blocked) => edits.unit(ref, (module, lay) => lay.ofKind(module, id), blocked)) });
       return Object.assign(section(shapes.label, shapes), { shapes });
     }, show: ({ shapes }) => shapes.show(this.unit.kind) };
   }
@@ -227,8 +227,8 @@ export class Inspector {
   // unitKind is what the unit is, another of its row to put in its place, and the model of what it holds.
   unitKind() {
     return { name: "kind", make: () => {
-      const model = choice({ label: "Model", pick: (id) => this.ask((edits, ref) => edits.unit(ref, (module, lay) => lay.withModel(module, id))) });
-      const kind = choice({ label: "Unit", pick: (id) => this.ask((edits, ref) => edits.unit(ref, (module, lay) => lay.ofKind(module, id))) });
+      const model = choice({ label: "Model", pick: (id) => this.ask((edits, ref, blocked) => edits.unit(ref, (module, lay) => lay.withModel(module, id), blocked)) });
+      const kind = choice({ label: "Unit", pick: (id) => this.ask((edits, ref, blocked) => edits.unit(ref, (module, lay) => lay.ofKind(module, id), blocked)) });
       return Object.assign(section(null, el("div", { className: "stack" }, kind, model)), { model, kind });
     }, show: (node) => {
       const { lay, unit } = this, { holds, models, row } = lay.kind(unit.kind), kinds = this.app.catalog.modules.filter((m) => m.row === row);
@@ -258,7 +258,7 @@ export class Inspector {
     return [
       this.actions([
         rotate(bench ? "Turn it a quarter" : "Turn it with its chairs a quarter"),
-        bench ? { label: "Add its table", title: `${this.lay.option("dining", table).name}, in the bench's corner`, act: (edits, at) => edits.tableTo(at, table) }
+        bench ? { label: "Add its table", title: `${this.lay.option("dining", table).name}, in the bench's corner`, act: (edits, at, blocked) => edits.tableTo(at, table, blocked) }
           : addSeat(SEATS.dining),
         remove(bench ? undefined : "Delete it with its chairs"),
       ]),
@@ -274,7 +274,7 @@ export class Inspector {
   itemShape(served, names, glyphs) {
     return { name: "shape", make: () => {
       const shapes = seg({ label: "Shape", className: "wide shapes-seg", options: served.map(({ shape: value, name }) => ({ value, name: names[value], title: name, icon: [svgIcon(glyphs[value], "0 0 24 18"), names[value]] })),
-        pick: (shape) => this.ask((edits, ref) => edits.item(ref, (lay, index) => lay.reshaped(index, shape))) });
+        pick: (shape) => this.ask((edits, ref, blocked) => edits.size(ref, (lay, { item }) => lay.reshaped(item, shape), blocked)) });
       return Object.assign(section(shapes.label, shapes), { shapes });
     }, show: ({ shapes }) => shapes.show(this.lay.furniture(this.item).shape) };
   }
@@ -312,9 +312,9 @@ export class Inspector {
     const { legs: kinds, most_legs: most } = this.app.catalog.kitchen.bar, counts = Array.from({ length: most + 1 }, (_, n) => n);
     return { name: "legs", make: () => {
       const kind = seg({ label: "Legs", className: "wide shapes-seg", options: kinds.map((leg) => ({ value: leg.id, name: leg.name, icon: [svgIcon(legGlyph(leg), "0 0 24 18"), leg.name] })),
-        pick: (leg) => this.ask((edits, ref) => edits.item(ref, { leg })) });
+        pick: (leg) => this.ask((edits, ref, blocked) => edits.size(ref, { leg }, blocked)) });
       const count = seg({ label: "How many legs", className: "wide", options: counts.map((n) => ({ value: n, name: String(n), title: n ? `${n} ${n === 1 ? "leg" : "legs"}` : "No legs: held by brackets at a wall, or resting on units" })),
-        pick: (legs) => this.ask((edits, ref) => edits.item(ref, { legs })) });
+        pick: (legs) => this.ask((edits, ref, blocked) => edits.size(ref, { legs }, blocked)) });
       return Object.assign(section(kind.label, kind, count), { kind, count });
     }, show: ({ kind, count }) => {
       const { legs, leg } = this.lay.furniture(this.item), apart = (n, id) => this.lay.legsApart(this.item, n, id);
@@ -343,7 +343,7 @@ export class Inspector {
 
   itemModel() {
     return { name: "model", make: () => {
-      const model = choice({ label: "Model", pick: (id) => this.ask((edits, ref) => edits.itemModel(ref, id)) });
+      const model = choice({ label: "Model", pick: (id) => this.ask((edits, ref, blocked) => edits.itemModel(ref, id, blocked)) });
       return Object.assign(section(model.label, model), { model });
     }, show: ({ model }) => model.show(named(this.lay.options(this.item.kind)), this.item.model) };
   }

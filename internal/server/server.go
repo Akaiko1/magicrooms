@@ -178,7 +178,7 @@ type elevation struct {
 	Wall int    `json:"wall"`
 	Name string `json:"name"`
 	SVG  string `json:"svg"`
-	Runs bool   `json:"runs"` // the wall has a run of cabinets
+	Runs bool   `json:"runs"` // units stand or hang at the wall (plan.Analysis.Against)
 }
 
 func (s *Server) result(spec *plan.Spec, notes []string) result {
@@ -191,8 +191,8 @@ func (s *Server) result(spec *plan.Spec, notes []string) result {
 	}
 	for i := range a.Walls {
 		runs := false
-		for _, run := range spec.Runs {
-			runs = runs || run.Wall == i
+		for _, p := range slices.Concat(a.Placed, a.Uppers) {
+			runs = runs || slices.ContainsFunc(a.Against(p), func(arm plan.Placed) bool { return arm.Line.Wall == i })
 		}
 		out.Elevations = append(out.Elevations, elevation{Wall: i, Name: plan.WallName(i), SVG: export.Elevation(s.cat, spec, a, sc, i), Runs: runs})
 	}

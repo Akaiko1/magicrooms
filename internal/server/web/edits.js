@@ -63,11 +63,14 @@ export class Edits {
     return this.sizePlacement(this.session.layoutOf(structuredClone(this.session.spec)), ref, change);
   }
 
-  size(ref, change) {
+  // size gives a unit or an item other sizes, an item another shape or legs too: change has what is new, or works it
+  // out of the layout and the thing as it is by then (change(lay, ref)), null for the model's own. The placement is the
+  // one previewSize showed; what stops it is said, and what stands in the way marked (blocked).
+  size(ref, change, blocked) {
     return this.run([ref], (spec, lay, from) => {
-      const placed = this.sizePlacement(lay, from, change);
-      if (placed.module) put(spec, placed, from);
-      else check(placed);
+      const placed = this.sizePlacement(lay, from, typeof change === "function" ? change(lay, from) : change);
+      if (placed.module) put(spec, placed, from, { blocked });
+      else check(placed, blocked);
     });
   }
 
@@ -205,33 +208,20 @@ export class Edits {
     });
   }
 
-  // tableTo gives a bench a table of a model in its corner.
-  tableTo(ref, model) {
+  // tableTo gives a bench a table of a model in its corner, or says what is in its way there.
+  tableTo(ref, model, blocked) {
     return this.run([ref], (spec, lay, { item }) => {
       const placed = lay.atBench(spec.items[item], model);
-      if (!placed.ok) throw new Refusal("There is no room for a table at the bench");
+      check({ ...placed, why: `There is no room for a table at the bench. ${placed.why}` }, blocked);
       spec.items.push(placed.item);
       return placed.item;
     });
   }
 
-  // item gives a table, a bench or a bar counter another shape, sizes or legs: change has what is new (or works it out, of the layout
-  // and the item's place), null for the model's own. What the planner then finds wrong with it, a chair in the way
-  // of a wall, is why it is not made.
-  item(ref, change) {
-    return this.run([ref], (spec, lay, { item }) => {
-      const why = lay.resize(item, typeof change === "function" ? change(lay, item) : change);
-      if (why) throw new Refusal(why);
-    });
-  }
-
   // itemModel gives a table, a bench or a bar counter another model in its sizes, a table or a counter with the chairs or
-  // stools of that model.
-  itemModel(ref, model) {
-    return this.run([ref], (spec, lay, { item }) => {
-      const why = lay.remodel(item, model);
-      if (why) throw new Refusal(why);
-    });
+  // stools of that model; refused as size is.
+  itemModel(ref, model, blocked) {
+    return this.run([ref], (spec, lay, { item }) => check(lay.remodel(item, model), blocked));
   }
 
   // seat puts a chair of a table, or a stool of a counter, where a seat says: from then on the plan lists them all.

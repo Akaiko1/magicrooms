@@ -65,7 +65,7 @@ test("a draft size draws the same collision as confirmation without touching the
   }
 });
 
-test("a resize checks taps and brackets of stationary counters against the server", async () => {
+test("a resize checks taps against stationary counters and the units over a sink, and brackets, as the server does", async () => {
   const item = (item) => ({ type: "item", item });
   const sink = (height, y = 1.45) => [{ wall: -1, free: true, origin: { x: 1.7, y }, modules: [m("sink", 0.6, 0, { height })] }];
   const bar = { kind: "bar", model: "counter_160", x: 2, y: 1.55, height: 1.05, legs: 2, chairs: [] };
@@ -98,6 +98,19 @@ test("a resize checks taps and brackets of stationary counters against the serve
       assert.match(errors(built).at(-1).message, /tap|stands on nothing/);
     }
     assert.equal(await edits.size(ref, change), draft.why || null);
+    assert.equal(session.result === before, !!reason);
+  }
+  // A sink raised under a wall cabinet would have its tap in it: refused, the cabinet marked, as the server finds it;
+  // raised less, it goes.
+  for (const [height, reason] of [[1.2, /wall cabinet/i], [1]]) {
+    const { session, edits } = await open([{ wall: 0, modules: [m("sink", 0.6, 1), m("wall_cabinet", 0.6, 1)] }]);
+    const before = session.result, proposed = structuredClone(session.spec);
+    proposed.runs[0].modules[0].height = height;
+    const built = await ask("/api/build", proposed), tapped = built.analysis.checks.some((c) => c.severity === "error" && c.message.includes("tap of the sink"));
+    const draft = edits.previewSize(unit(0, 0), { height });
+    assert.deepEqual([draft.ok, tapped, draft.blockers], [!reason, !!reason, reason ? [unit(0, 1)] : []], `raised to ${height}: ${draft.why}`);
+    if (reason) assert.match(draft.why, reason);
+    assert.equal(await edits.size(unit(0, 0), { height }), draft.why || null);
     assert.equal(session.result === before, !!reason);
   }
 });
@@ -174,7 +187,7 @@ test("a refused move names the part in trouble and marks every obstacle, by drag
   }
 });
 
-test("the same passage stops a bench, an island, a unit along a wall and a table turning", async () => {
+test("the same passage stops a bench, an island, a unit along a wall, a table turning and one of another model", async () => {
   const bench = { kind: "bench", model: "nook_150", x: 1.4, y: 2, angle: 0 };
   const island = { wall: -1, origin: { x: 2, y: 2 }, angle: 0, modules: [m("drawers", 0.6, 0), m("doors", 0.6, 0.6)] };
   const wall = { wall: 0, modules: [m("doors", 0.6, 1 + served.catalog.kitchen.rules.door_clearance)] };
@@ -184,6 +197,7 @@ test("the same passage stops a bench, an island, a unit along a wall and a table
     [[island], [], (e, mark) => e.step({ type: "run", run: 0 }, { x: -1.6, y: -1.6 }, null, mark)],
     [[wall], [], (e, mark) => e.step(unit(0, 0), null, () => -0.05, mark)],
     [[], [{ ...table120, x: 1.1, y: 1.3 }], (e, mark) => e.turn(table, mark)],
+    [[], [{ ...table120, model: "table_80", x: 1.1, y: 1.2, angle: 90 }], (e, mark) => e.itemModel(table, "oval_140", mark)],
   ]) {
     const { edits } = await open(runs, items, [passage]);
     let marked;
@@ -216,9 +230,17 @@ test("a unit snapped back to its start explains the refusal on drag, drop, step 
   assert.ok(drag(start + grab + 0.15, 0.3).ok, "room to move");
   const across = drag(layout.walls[0].length - 0.3, start + grab);
   assert.ok(across.ok && across.line.wall === 1 && Math.abs(across.at - start) < 1e-6, "same distance on another wall");
+  // A step moves the unit itself or nothing: in a run of units in one another, the first stepping into its corner does
+  // not push the others apart while it stays; stepping away it goes, the others with it.
+  const tangled = await open([{ wall: 0, modules: [m("pantry", 0.4, 0), m("pantry", 0.6, 0.34), m("washer", 0.6, 0.85)] }]), was = tangled.session.result;
+  let marked;
+  assert.match(await tangled.edits.step(ref, null, () => -0.05, (refs) => { marked = refs; }), /outside the room at wall D/);
+  assert.deepEqual(marked, [{ type: "wall", index: 3 }]);
+  assert.equal(tangled.session.result, was);
+  assert.equal(await tangled.edits.step(ref, null, () => 0.05), null);
 });
 
-test("a counter only marks the units in the way of its brackets when none can hold it", async () => {
+test("a counter only marks the units in the way of its brackets when none can hold it; one on nothing moves as it is", async () => {
   const counter = { kind: "bar", model: "counter_160", x: 2.9, y: 0.25, angle: 0, height: 0.918, legs: 0, chairs: [] };
   for (const count of [1, 2]) {
     const modules = [2.2, 3].slice(0, count).map((x) => m("drawers", 0.8, x));
@@ -228,6 +250,14 @@ test("a counter only marks the units in the way of its brackets when none can ho
     assert.deepEqual(placed.blockers, placed.ok ? [] : [unit(0, 0), unit(0, 1)]);
     assert.equal(await edits.step(ref, delta), placed.why || null);
   }
+  // One already standing on nothing, in a door's way too: moved clear of the door, as it is, on the page and the server.
+  const { session, edits } = await open([], [{ ...counter, y: 0.6 }], [{ kind: "door", wall: 0, offset: 1.85, width: 0.9, height: 2, sill: 0 }]);
+  const ref = { type: "item", item: 0 }, delta = { x: 0, y: 1.5 }, issues = () => session.result.analysis.checks.filter((c) => c.severity === "error").map((c) => c.message).join(" | ");
+  assert.match(issues(), /^The bar counter stands in the way of the door .* \| The bar counter stands on nothing/);
+  assert.ok(floorMove(session.layout, ref, delta).ok);
+  assert.equal(await edits.step(ref, delta), null);
+  assert.equal(session.spec.items[0].y, 2.1);
+  assert.match(issues(), /^The bar counter stands on nothing[^|]*$/);
 });
 
 test("drag feedback follows the pointer and ends on release or cancellation", async (t) => {
@@ -320,7 +350,7 @@ test("a chair waits for its table: kept through its size, gone with another mode
   await session.undo();
   // Too short for two side by side, it keeps all four: at its ends, or all round. As wide as it is, it is as it was.
   for (const change of [{ width: 1 }, (lay) => lay.reshaped(0, "round"), { width: 1.2 }]) {
-    assert.deepEqual(await Promise.all([edits.item(item, change), edits.remove(chair)]), [null, null]);
+    assert.deepEqual(await Promise.all([edits.size(item, change), edits.remove(chair)]), [null, null]);
     assert.deepEqual([session.spec.items[0].chairs.length, session.result.analysis.dining[0].chairs.length], [3, 3]);
     await Promise.all([session.undo(), session.undo()]);
   }
@@ -342,12 +372,12 @@ test("a plan saved by an earlier version is worked on with all there is now, its
       ["a narrower fridge", () => edits.unit(fridge(), (module) => ({ ...module, width: width - 0.05 })), { kind: "fridge", width: width - 0.05 }],
       ["one less deep, off the wall", () => edits.unit(fridge(), (module) => ({ ...module, depth: 0.6, gap: 0.03 })), { kind: "fridge", width: width - 0.05, depth: 0.6, gap: 0.03 }],
       ["the door opens the other way", () => edits.opening(door, (opening) => Object.assign(opening, { hinge: "end", swing: "out" })), { kind: "door", hinge: "end", swing: "out" }],
-      ["a round table", () => edits.item(table, (lay, item) => lay.reshaped(item, "round")), { kind: "dining", shape: "round" }],
+      ["a round table", () => edits.size(table, (lay, { item }) => lay.reshaped(item, "round")), { kind: "dining", shape: "round" }],
       ["a floor of another colour", () => edits.finish("floor", (finish) => ({ ...finish, colour: "#3a5a8c" })), { surface: "floor", colour: "#3a5a8c" }],
       ["a boiler", () => edits.add({ kind: "boiler", width: 0.4 }, null), { kind: "boiler", width: 0.4 }, true],
       ["a corner bench", () => edits.addItems({ kind: "bench", model: "nook_150" }), { kind: "bench", model: "nook_150" }, true],
       ["a bar counter", () => edits.addItems({ kind: "bar", model: "bar_160" }), { kind: "bar", model: "bar_160" }, true],
-      ["the bar counter higher, and no more", () => edits.item({ type: "item", item: session.spec.items.length - 1 }, { height: 1.1 }), { kind: "bar", height: 1.1 }],
+      ["the bar counter higher, and no more", () => edits.size({ type: "item", item: session.spec.items.length - 1 }, { height: 1.1 }), { kind: "bar", height: 1.1 }],
       ["a recess", () => edits.addOpening("niche"), { kind: "niche" }, true],
       ["an arch", () => edits.addOpening("arch"), { kind: "arch" }, true], // the last: where it is in the way of units they move next
     ];
