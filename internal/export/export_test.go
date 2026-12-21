@@ -313,6 +313,28 @@ func furnished(t *testing.T) (*catalog.Catalog, *plan.Spec, *plan.Analysis, *sce
 	return cat, spec, a, scene.Build(cat, spec, a)
 }
 
+// Plates one over another on a wall step into the room on the plan, 180 mm at a time, the lowest where it is: a socket
+// over another, and a switch over both; one beside them, one at the same place of another wall and a plate further along
+// stay at the wall. On wall C a socket in a niche 180 mm deep over one under the niche is a step from it already: at the
+// niche's back; one more over it, a step into the room from the lower one.
+func TestStackedPlates(t *testing.T) {
+	cat, spec, _, _ := kitchen(t)
+	plate := func(kind string, wall int, offset, sill float64) plan.Opening {
+		return plan.Opening{Kind: kind, Wall: wall, Offset: offset, Width: 0.08, Height: 0.08, Sill: sill}
+	}
+	spec.Room.Openings = []plan.Opening{plate("socket", 0, 1, 1.06), plate("socket", 0, 1, 0.3), plate("switch", 0, 1.05, 1.4),
+		plate("socket", 1, 1, 0.3), plate("socket", 0, 1.2, 0.3), plate("switch", 0, 1.5, 0.86),
+		{Kind: "niche", Wall: 2, Offset: 0.5, Width: 1, Height: 1, Sill: 1, Depth: 0.18}, plate("socket", 2, 0.9, 0.3), plate("socket", 2, 0.9, 1.2), plate("switch", 2, 0.9, 1.6)}
+	in, want := stacked(cat, spec, 0.16, 0.18), []float64{0.18, 0, 0.36, 0, 0, 0, 0, 0, -0.18, 0.18}
+	got := make([]float64, len(want))
+	for i := range got {
+		got[i] = math.Round(in[i]*1000) / 1000
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("into the room %v, want %v", got, want)
+	}
+}
+
 // The plan draws every module as a group the page can pick, the triangle and the walls' letters; each wall
 // with a run has an elevation of the faces facing the room.
 func TestDrawings(t *testing.T) {
@@ -767,25 +789,30 @@ func TestDocuments(t *testing.T) {
 	// on a part of no finish changes the drawers' fronts, and nothing of a washing machine, which has none.
 	drawers, _ := plan.NewSpec(cat, "rectangle")
 	drawers.Room.Openings, drawers.Items = nil, nil
+	// So do the doors of a microwave cabinet, where it is high enough for one over the microwave; one too low shows
+	// none, and its own finish of them is kept but neither drawn nor listed.
+	wallFronts := map[string]catalog.Finish{"wall_fronts": {Colour: "#a3b096"}}
 	drawers.Runs = []plan.Run{{Wall: 0, Modules: []plan.Module{{Kind: "drawers", At: 0.6, Width: 0.6,
-		Finishes: map[string]catalog.Finish{"fronts": {Colour: "#a3b096"}, "backsplash": {Colour: "#c9c2b6"}}}, {Kind: "washer", At: 1.2, Width: 0.6}}}}
+		Finishes: map[string]catalog.Finish{"fronts": {Colour: "#a3b096"}, "backsplash": {Colour: "#c9c2b6"}}}, {Kind: "washer", At: 1.2, Width: 0.6},
+		{Kind: "microwave_cabinet", At: 0.6, Width: 0.6, Finishes: wallFronts}, {Kind: "microwave_cabinet", At: 1.2, Width: 0.6, Height: 0.45, Finishes: wallFronts}}}}
 	splashed := scene.Build(cat, drawers, plan.Analyse(cat, drawers))
 	used, clicked := map[string]bool{}, map[string]string{}
 	for _, o := range splashed.Objects {
-		if o.Run == 0 && (o.Class == "base_cabinet" || o.Class == "washer") {
-			clicked[o.Class] = o.Surface
+		if o.Run == 0 && (o.Class == "base_cabinet" || o.Class == "washer" || o.Class == "wall_cabinet") {
+			clicked[fmt.Sprintf("%s %d", o.Class, o.Index)] = o.Surface
 		}
 		for _, m := range o.Meshes {
-			if surface := splashed.Materials[m.Material].Surface; surface == "fronts" || surface == "backsplash" {
+			if surface := splashed.Materials[m.Material].Surface; surface == "fronts" || surface == "backsplash" || surface == "wall_fronts" {
 				used[m.Material] = true
 			}
 		}
 	}
 	listed := ownFinishes(cat, drawers, plan.Analyse(cat, drawers))
-	if !maps.Equal(used, map[string]bool{"fronts@module:0:0": true, "backsplash": true}) || len(listed) != 1 || !strings.Contains(listed[0][0], "fronts") {
-		t.Errorf("the drawers' fronts and backsplash in the model %v, listed %v", used, listed)
+	if !maps.Equal(used, map[string]bool{"fronts@module:0:0": true, "backsplash": true, "wall_fronts@module:0:2": true}) || len(listed) != 2 ||
+		!strings.Contains(listed[0][0], "fronts") || !strings.Contains(listed[1][0], "wall cabinet fronts") {
+		t.Errorf("the drawers' fronts, the backsplash and the microwave cabinets' doors in the model %v, listed %v", used, listed)
 	}
-	if !maps.Equal(clicked, map[string]string{"base_cabinet": "fronts", "washer": ""}) {
+	if !maps.Equal(clicked, map[string]string{"base_cabinet 0": "fronts", "washer 1": "", "wall_cabinet 2": "wall_fronts", "wall_cabinet 3": ""}) {
 		t.Errorf("a click on a part of no finish changes %v", clicked)
 	}
 	for _, corner := range []string{plan.MeasureLeft, plan.MeasureRight} {

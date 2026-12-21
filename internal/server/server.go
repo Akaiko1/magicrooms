@@ -140,9 +140,10 @@ func (s *Server) catalog(w http.ResponseWriter, _ *http.Request) {
 	}
 	s.reply(w, map[string]any{"catalog": s.cat, "name": plan.DefaultName, "layouts": plan.Layouts, "openings": s.cat.OpeningKinds(), "tables": tables, "bars": bars, "corners": corners, "doors": export.DoorWays(), "seats": seats,
 		"inside": map[string]float64{"unit": plan.InsideUnit, "furniture": plan.InsideFurniture}, "ellipse": geom.EllipseCorners, "overhang": plan.IslandBack(s.cat),
-		"cooktop": map[string]float64{"forward": plan.BehindTap, "edge": plan.CutoutEdge("hob"), "aside": plan.Aside, "sink_edge": plan.CutoutEdge("sink")},
-		"tap":     map[string]float64{"behind": plan.TapBehind, "radius": plan.TapRadius, "reach": plan.TapReach, "height": plan.TapHeight},
-		"proud":   plan.Proud, "leg_corners": plan.LegCorners, "rest_on": plan.RestOn, "touching": plan.Touching, "file": plan.FileSuffix})
+		"cooktop": map[string]float64{"forward": plan.BehindTap, "edge": plan.CutoutEdge("hob"), "aside": plan.Aside, "sink_edge": plan.CutoutEdge("sink"),
+			"thick": plan.CooktopThick, "rise_gas": plan.HobRise(catalog.Appliance{Fuel: "gas"}), "rise": plan.HobRise(catalog.Appliance{})},
+		"tap":   map[string]float64{"behind": plan.TapBehind, "radius": plan.TapRadius, "reach": plan.TapReach, "height": plan.TapHeight},
+		"proud": plan.Proud, "leg_corners": plan.LegCorners, "rest_on": plan.RestOn, "touching": plan.Touching, "file": plan.FileSuffix})
 }
 
 // tinted is a texture of the catalog, by its id, recoloured to a colour (rrggbb): the image the 3D view

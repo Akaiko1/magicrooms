@@ -155,6 +155,9 @@ func TestCatalogOfAnEarlierVersion(t *testing.T) {
 		switch name {
 		case AppliancesFile:
 			cut("  bar:\n    options:", "")
+			// Its built-in fridge, which said nothing of a freezer and was drawn with one.
+			cut("      - {id: built_in, name:", "      - {id: built_in_158")
+			text = strings.Replace(text, "      - {id: built_in_158", "      - {id: built_in, name: \"Built-in, in a tall unit\", width: 0.56, depth: 0.55, height: 1.78, module: 0.60, built_in: true, doors: 1}\n      - {id: built_in_158", 1)
 		case KitchenFile:
 			cut(", height: [0.50, 2.40]", "}")
 			cut("  bar: {width:", "  wall_gap:")
@@ -185,6 +188,10 @@ func TestCatalogOfAnEarlierVersion(t *testing.T) {
 	}
 	if got := *cat.Kitchen.Sizes.Base.Height; got != *cat.Kitchen.Sizes.Free.Height {
 		t.Errorf("legacy base height range %v, want the freestanding range", got)
+	}
+	fridges := cat.Appliances.Values["fridge"].Options
+	if built := fridges[3]; built.ID != "built_in" || !built.Freezer || fridges[0].Freezer || fridges[len(fridges)-1].Freezer {
+		t.Errorf("an earlier built-in fridge %+v, want it with a freezer, and none on a freestanding one or a shipped 88 cm %+v", built, fridges)
 	}
 }
 

@@ -592,7 +592,8 @@ func fill(cat *catalog.Catalog, prefer string, length float64, atEnd bool) []Mod
 	if target <= 0 {
 		return nil
 	}
-	fillerMin, fillerMax := int(math.Round(k.Filler.Min*1000)), int(math.Round(k.Filler.Max*1000))
+	fillers, _ := cat.Module("filler") // the widths it may take, as a unit of it is checked (kitchen.yaml filler)
+	fillerMin, fillerMax := int(math.Round(fillers.Limits.Width[0]*1000)), int(math.Round(fillers.Limits.Width[1]*1000))
 	for _, kindID := range []string{prefer, "doors"} {
 		kind, _ := cat.Module(kindID)
 		widths := make([]int, len(kind.Widths))

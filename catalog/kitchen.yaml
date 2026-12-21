@@ -96,7 +96,8 @@ edit:
                             # stretch of wall it goes in where no cell there takes it; the table in cells
                             # of the room; arrow keys move by one cell
   fine: 0.01                # the cell with Alt held; a new door goes on it where neither the grid nor an
-                            # end of its stretch gives a start from which its leaf opens clear of the walls
+                            # end of its stretch gives a start from which its leaf opens clear of the walls;
+                            # the least an opening is made wide, high or deep
   magnet: 10                # pixels: a module dragged this close to a neighbour's edge, a wall's end or an
                             # opening's edge lines up with it; a table, a bench, a bar counter, a chair or an
                             # island dragged this close to what stops it goes up against it

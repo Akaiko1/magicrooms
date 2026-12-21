@@ -111,7 +111,8 @@ func (p Placed) Arms() []Placed {
 // is. None for a unit standing free elsewhere. What is drawn, listed and advised along a wall (its elevation and the
 // sizes on it and on the plan, the backsplash, the specification, a window's sill, a window over a hob, a hood wanted
 // over one) asks it of these; where a unit may stand asks it of the arms, as a unit standing free keeps clear of a wall's
-// keepouts by its body alone (inWayOf). The page has the same wall (edit.js wallAt).
+// keepouts by its body alone (inWayOf), but before a window at the wall it stands at, as one of that wall's run (lets).
+// The page has the same wall (edit.js wallAt).
 func (a *Analysis) Against(p Placed) []Placed {
 	if p.Line.Wall != Island {
 		return p.Arms()
@@ -235,16 +236,7 @@ func (p Placed) Fronts() []Front {
 // place settles a module's sizes on its line, under a ceiling.
 func place(cat *catalog.Catalog, line Line, run, index int, module Module, ceiling float64) Placed {
 	kind, _ := cat.Module(module.Kind)
-	size := kind.Size(module.Model)
-	if module.Depth > 0 {
-		size.Depth = module.Depth
-	}
-	if module.Height > 0 && kind.HeightBy == "" {
-		size.Height = module.Height
-	}
-	if module.Bottom > 0 && kind.Lowest > 0 {
-		size.Bottom = module.Bottom
-	}
+	size := Sized(kind, module)
 	p := Placed{Run: run, Index: index, Kind: kind, Module: module, S0: module.At, S1: module.At + module.Width,
 		Back: module.Gap, Gap: module.Gap, Depth: module.Gap + size.Depth, Z0: size.Bottom, Z1: size.Bottom + size.Height, Line: line, Name: kind.Name}
 	if back := setback(line.niches, kind, p.S0, p.S1, p.Z1, p.Depth); back > 0 {
@@ -264,6 +256,28 @@ func place(cat *catalog.Catalog, line Line, run, index int, module Module, ceili
 		p.Back = math.Min(p.Gap, p.slab.Back)
 	}
 	return p
+}
+
+// Sized is a unit's size: its model's, with the depth, the height and the bottom it has of its own where its kind lets
+// it have them.
+func Sized(kind catalog.Module, module Module) catalog.Size {
+	size := kind.Size(module.Model)
+	if module.Depth > 0 {
+		size.Depth = module.Depth
+	}
+	if module.Height > 0 && kind.HeightBy == "" {
+		size.Height = module.Height
+	}
+	if module.Bottom > 0 && kind.Lowest > 0 {
+		size.Bottom = module.Bottom
+	}
+	return size
+}
+
+// UnitShows are the finished surfaces a unit shows as it is now (catalog.Module.Shows).
+func UnitShows(cat *catalog.Catalog, module Module) []string {
+	kind, _ := cat.Module(module.Kind)
+	return kind.Shows(module.Model, Sized(kind, module).Height)
 }
 
 // IslandBack is how far an island's worktop reaches behind its back line: the seating overhang.
@@ -450,7 +464,7 @@ func (c Cut) Tap() (s, t float64) {
 }
 
 // taps are the room a unit's sink's tap takes over its worktop, from its stem to the end of its spout: none for a unit
-// with no sink. Nothing else may stand in it (Analysis.checkFit, Fixture; the page's Layout.tapOf).
+// with no sink (onWorktop).
 func (p Placed) taps(cat *catalog.Catalog) []body {
 	if p.Holds() != "sink" {
 		return nil
@@ -458,6 +472,43 @@ func (p Placed) taps(cat *catalog.Catalog) []body {
 	cut := OnTop(cat, p)
 	s, t := cut.Tap()
 	return []body{rectBody(p.Line.Rect(s-TapRadius, s+TapRadius, t-TapRadius, cut.T0+TapReach), p.slab.Z1, p.slab.Z1+TapHeight)}
+}
+
+// A hob's top: its glass, or a gas one's steel, CooktopThick thick on the worktop (on a cooker, in its top), and over a
+// gas one's its grates, from GrateFrom over it GrateThick thick (scene: hob).
+const (
+	CooktopThick = 0.006
+	GrateFrom    = 0.025
+	GrateThick   = 0.01
+)
+
+// HobRise is how high a hob's top rises over the worktop: its glass, and a gas one's grates over it.
+func HobRise(hob catalog.Appliance) float64 {
+	if hob.Fuel == "gas" {
+		return CooktopThick + GrateFrom + GrateThick
+	}
+	return CooktopThick
+}
+
+// hobTop is the room a unit's hob takes over its worktop (a cooker's over its top): none for a unit with no hob.
+func (p Placed) hobTop(cat *catalog.Catalog) []body {
+	if p.Holds() != "hob" {
+		return nil
+	}
+	z := p.Z1
+	if p.Kind.AsModel() {
+		z -= CooktopThick
+	}
+	return []body{rectBody(Cooktop(cat, p), z, z+HobRise(Model(cat, p.Module)))}
+}
+
+// onWorktop is what stands on a unit's worktop, and the room it takes: a sink's tap (taps), a hob's top (hobTop). Nothing
+// else may stand in it, and it is under the ceiling (Analysis.checkFit, Analysis.fixtures; the page's Layout.onWorktop).
+func (p Placed) onWorktop(cat *catalog.Catalog) (string, []body) {
+	if taps := p.taps(cat); len(taps) > 0 {
+		return "tap", taps
+	}
+	return "top", p.hobTop(cat)
 }
 
 // divider is the width between two bowls of a sink.
@@ -747,16 +798,17 @@ func Radiator(cat *catalog.Catalog, wall Wall, opening Opening, back float64) ge
 }
 
 // lets says whether a keepout lets a module stand in it, and the clearance the module keeps round it if not: a
-// window lets a base unit standing at its wall (walls: a corner unit of two walls by either arm) stand before its glass
-// and its sill, its worktop warned of instead (checkSills); a niche's mouth lets what stands on the floor stand before
-// it or in it, not what hangs (no wall behind it).
+// window lets a base unit standing at its wall (walls: a corner unit of two walls by either arm; one standing free there:
+// Against) stand before its glass and its sill, its worktop warned of instead (checkSills); a niche's mouth lets what
+// stands on the floor stand before it or in it, not what hangs (no wall behind it).
 func (a *Analysis) lets(k Keepout, p Placed) (bool, float64) {
 	clearance := k.Clearance
 	switch k.Clear {
 	case catalog.ClearRecess:
 		return catalog.OnFloor(p.Kind.Row), clearance
 	case catalog.ClearLight:
-		return p.Kind.Row == catalog.RowBase && slices.Contains(p.walls(), k.Wall), clearance
+		at := slices.Contains(p.walls(), k.Wall) || p.Line.Wall == Island && slices.ContainsFunc(a.Against(p), func(arm Placed) bool { return arm.Line.Wall == k.Wall })
+		return p.Kind.Row == catalog.RowBase && at, clearance
 	}
 	return false, clearance
 }
@@ -804,8 +856,8 @@ func (a *Analysis) Free(p Placed) []geom.Interval {
 // inWayOf is the keepout a module is in the way of, nil when none: one at a wall with the clearance along it, one
 // standing free where it stands.
 func (a *Analysis) inWayOf(p Placed) *Keepout {
-	if p.Line.Wall == Island {
-		return a.blocks(p.bodies(), nil)
+	if p.Line.Wall == Island { // in all it takes but what a window at its wall lets it (lets)
+		return a.blocks(p.bodies(), func(k Keepout) bool { lets, _ := a.lets(k, p); return lets && k.Clear == catalog.ClearLight })
 	}
 	for _, arm := range p.Arms() {
 		for i, keep := range a.Keepouts {

@@ -1,6 +1,7 @@
 package export
 
 import (
+	"cmp"
 	"fmt"
 	"html"
 	"math"
@@ -314,15 +315,17 @@ func Plan(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, page bool) st
 
 // plates draws each socket and switch over all at its wall (at the back of a niche it stands in), as the symbols of
 // electrical plans have them: a socket a cup on the wall with the bar of its earth, a switch a ring off the wall with
-// its lever.
+// its lever. Plates one over another on a wall, whose symbols would lie on each other, step into the room one after
+// another, the lowest where it is (stacked).
 func plates(s *svg, sh sheet, cat *catalog.Catalog, spec *plan.Spec, walls []plan.Wall) {
-	const cup, ring, lever = 0.08, 0.03, 0.08
+	const cup, ring, lever, step = 0.08, 0.03, 0.08, 0.18
+	in := stacked(cat, spec, 2*cup, step)
 	for i, opening := range spec.Room.Openings {
 		kind := cat.Openings[opening.Kind]
 		if kind.Clear != catalog.ClearPlate {
 			continue
 		}
-		wall, back := walls[opening.Wall], plan.Recessed(cat, spec.Room, i)
+		wall, back := walls[opening.Wall], -in[i]
 		mid, _ := opening.Middle()
 		at := func(s, t float64) geom.Vec2 { return wall.At(mid+s, t-back) } // from its middle, into the room
 		round := func(c geom.Vec2, r, from, to float64) []geom.Vec2 {
@@ -344,6 +347,38 @@ func plates(s *svg, sh sheet, cat *catalog.Catalog, spec *plan.Spec, walls []pla
 		}
 		s.add(`</g>`)
 	}
+}
+
+// stacked is how far into the room each plate's symbol is drawn (by its opening's index): at its wall, or less than
+// nothing at the back of a niche it stands in (Recessed), unless a symbol of one lower on its wall (or as low, and
+// before it in the plan) whose middle is less than apart from its own is less than a step from there; then as many
+// steps further in as take it a step from each of those.
+func stacked(cat *catalog.Catalog, spec *plan.Spec, apart, step float64) map[int]float64 {
+	var order []int
+	for i, opening := range spec.Room.Openings {
+		if cat.Openings[opening.Kind].Clear == catalog.ClearPlate {
+			order = append(order, i)
+		}
+	}
+	openings := spec.Room.Openings
+	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(openings[a].Sill, openings[b].Sill) })
+	in := map[int]float64{}
+	for k, i := range order {
+		var near []float64
+		for _, j := range order[:k] {
+			one, _ := openings[i].Middle()
+			other, _ := openings[j].Middle()
+			if openings[i].Wall == openings[j].Wall && math.Abs(one-other) < apart {
+				near = append(near, in[j])
+			}
+		}
+		at := -plan.Recessed(cat, spec.Room, i)
+		for slices.ContainsFunc(near, func(t float64) bool { return math.Abs(t-at) < step-1e-9 }) {
+			at += step
+		}
+		in[i] = at
+	}
+	return in
 }
 
 // legSize is the length of a leg of the work triangle, and the middle of where it is written.

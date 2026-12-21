@@ -35,6 +35,16 @@ function own(thing, surface, finish) {
   else delete thing.finishes;
 }
 
+// finished gives a plan's finish (target) another one, how(finish) of the one it has: a thing's own (it refuses one
+// that is gone), or the plan's, which takes every thing's own of that surface away (Edits.finish; Finishes.planned
+// shows the choices not answered yet so).
+export function finished(spec, target, how) {
+  const { surface, owner } = parseTarget(target);
+  if (owner) return own(ownerIn(spec, owner), surface, how(finishIn(spec, target)));
+  spec.finishes[surface] = how(spec.finishes[surface]);
+  for (const [, thing] of owners(spec)) own(thing, surface, null);
+}
+
 // floorMove is a thing on the floor moved by delta, as far as it goes (Layout.pushed: up against what stops it, within
 // magnet metres of the pointer, aim, for a drag; an item's top, which may pass over what is lower, to the edge of that
 // first, there or on the way of a step), including the new direction a chair or stool will face; by is the move it
@@ -45,8 +55,12 @@ export function floorMove(lay, ref, delta, { aim = delta, magnet = 0, step = fal
     : (by) => lay.islandMove(ref.run, islandMoved(lay.spec.runs[ref.run], by));
   const met = (by) => lay.floorMet(lay.itemMoved(ref.item, by, 0, true), ref.item), had = ref.type === "item" && met({ x: 0, y: 0 });
   const bare = had ? (by) => [...met(by)].every((id) => had.has(id)) : null;
-  // A chair turns to face its table as it goes: where it touches what is in its way is not found from how it stands.
-  return lay.pushed(move, delta, { aim, magnet, bare, step, own: ref.type === "chair" ? null : lay.occupied(ref) });
+  // A chair turns to face its table as it goes: where it touches what is in its way is found from each way it may face,
+  // and the way back looks where it turns.
+  const turns = ref.type === "chair"
+    ? { own: lay.chairRound(ref.item, ref.chair), shapes: lay.chairTurns(ref.item, ref.chair, aim), turns: (dir, far) => lay.chairTurnsAt(ref.item, ref.chair, dir, far) }
+    : { own: lay.occupied(ref) };
+  return lay.pushed(move, delta, { aim, magnet, bare, step, ...turns });
 }
 
 // furnish is where new furniture stands, each piece of it as Layout.newItem has it: for a point of the floor
@@ -199,7 +213,10 @@ export class Edits {
   moved(spec, lay, from, delta, blocked, step = false) {
     const placed = floorMove(lay, from, delta, { step }), { by } = placed;
     check(placed, blocked);
-    if (from.type === "run") Object.assign(spec.runs[from.run], islandMoved(spec.runs[from.run], by));
+    if (from.type === "run") {
+      Object.assign(spec.runs[from.run], islandMoved(spec.runs[from.run], by));
+      for (const move of placed.moves || []) spec.runs[move.run].modules[move.index].at = move.at; // the hoods over its hobs (Layout.trailed)
+    }
     else if (from.type === "chair") this.seat(spec, lay, from, placed.seat);
     else { const item = spec.items[from.item]; item.x += by.x; item.y += by.y; }
   }
@@ -328,13 +345,10 @@ export class Edits {
       return this.run([ownerRef(owner)], (spec, lay, from) => {
         const its = lay.ownTargetOf(surface, from);
         if (!its) throw new Refusal(`It has no ${this.catalog.finishes.find((f) => f.key === surface).value.name.toLowerCase()} now`);
-        own(ownerIn(spec, keyOf(from)), surface, how(finishIn(spec, its)));
+        finished(spec, its, how);
       }, { strict: false });
     }
-    return this.session.run({ change: (spec) => {
-      spec.finishes[surface] = how(spec.finishes[surface]);
-      for (const [, thing] of owners(spec)) own(thing, surface, null);
-    } });
+    return this.session.run({ change: (spec) => finished(spec, surface, how) });
   }
 
   // plain gives a unit or a piece of furniture the plan's finishes again: none of its own.

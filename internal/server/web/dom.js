@@ -42,6 +42,7 @@ export function keyed(box, parts) {
     return node;
   });
   for (const node of old.values()) {
+    for (const input of node.querySelectorAll("input")) input.gone = true; // what is typed in it goes with it (entry)
     node.remove();
     for (const note of node.querySelectorAll(".field-note")) note.left();
   }
@@ -115,7 +116,9 @@ export function entry(input, { read, commit, say = () => {}, again = true, previ
     if (answer) refuse("refused", answer);
     else reset();
   };
-  const taken = () => { if (state === "typed") take(); };
+  // A field taken out of the page (keyed) with something typed in it, losing the focus as it goes, asks nothing: what it was
+  // of is not there.
+  const taken = () => { if (state === "typed" && !input.gone) take(); };
   input.addEventListener("input", type);
   input.addEventListener("change", taken);
   input.addEventListener("blur", taken);
@@ -140,7 +143,8 @@ export function entry(input, { read, commit, say = () => {}, again = true, previ
 }
 
 // measure is a size in millimetres (entry): range is what the field takes now ([least, most] in metres), commit asks
-// the plan for it. Its show(metres, off) is what the plan has; off is why the size cannot be set here. Its label and title
+// the plan for it. Its show(metres, off) is what the plan has; off is why the size cannot be set here; reset() gives up
+// what is typed or refused in it, for a field that does not apply now. Its label and title
 // may be functions, read again each time it is shown: of a size measured from what the plan says (Layout.corner).
 export function measure({ label, name, title = "", range, commit, note, preview, rejected }) {
   const now = (text) => (typeof text === "function" ? text() : text);
@@ -175,6 +179,7 @@ export function measure({ label, name, title = "", range, commit, note, preview,
     typed.show(mm(metres));
     if (off) typed.reset();
   };
+  field.reset = typed.reset;
   return field;
 }
 

@@ -218,6 +218,7 @@ test("a new unit: above the base unit selected or beside it, a hood over the hob
     ["a wall cabinet between two over the drawers", [m("drawers", 0.9, 1), m("wall_cabinet", 0.3, 1), m("wall_cabinet", 0.6, 1.9)], [], "wall_cabinet", 0, 1300],
     ["a hood beside a cabinet over the hob", [m("cooking", 0.6, 1), m("wall_cabinet", 0.6, 0.5)], [], "chimney_hood", 0, 1100],
     ["a hood over the second hob, selected", [m("cooking", 0.6, 0.2), m("drawers", 0.6, 0.8), m("cooking", 0.6, 2)], [], "chimney_hood", 2, 2000],
+    ["a wall cabinet beside a raised sink's tap, at its wall", [m("sink", 0.6, 1, { height: 1.2 }), m("drawers", 0.6, 1.6)], [], "wall_cabinet", 0, 1318],
     ["a hood over a gas hob, as high over it as clears a fridge", [m("cooking", 0.6, 1, { model: "gas_60" }), m("wall_cabinet", 0.6, 0.5), m("fridge", 0.6, 1.6, { height: 1.55 })], [], "chimney_hood", null, 1100],
   ]) {
     const plan = await open([{ wall: 0, modules }], { openings }), placed = plan.spot(m(kind, 0.6), index == null ? null : { type: "module", run: 0, index });
@@ -381,6 +382,13 @@ test("a unit placed freely stands where it is put, lined up with nothing, till i
     ({ layout: free, at: freed, unit } = await put(free, placed, freed));
     assert.ok(same(corner(free, freed), at(wallA, s, t)) && run().free, `it stands at ${[s, t]}, placed freely`);
   }
+  // Flush with the wall before a window there, its sill lower than the worktop, as a unit of the wall's run may stand: its
+  // worktop over the sill warned of, not refused (plan.Analysis.lets).
+  const low = await open([{ wall: 0, modules: [m("drawers", 0.6, 1.0)] }], { ...big, openings: [{ kind: "window", wall: 0, offset: 1.6, width: 1.2, height: 1.2, sill: 0.85 }] });
+  const set = await put(low, low.detach(first), first), sill = drag(set.layout, set.at, set.unit, 2.0, 0);
+  assert.deepEqual([sill.ok, sill.line.wall, sill.line.free], [true, -1, true], `before the window: ${sill.why}`);
+  const { analysis: under } = await ask("/api/build", (await put(set.layout, sill, set.at)).spec);
+  assert.deepEqual(under.checks.filter((c) => /window/.test(c.message)).map((c) => [c.severity, c.rule]), [["warning", "sill"]]);
   // With no overhang behind it, it moves nearer the wall; turned, it stays placed freely, its back by the wall or not.
   const nearer = { origin: at(wallA, 0.3, 0.02), angle: run().angle };
   assert.ok(free.islandFits(freed.run, nearer) && !free.islandFits(freed.run, { ...nearer, origin: at(wallA, 0.3, 0.01 - free.overhang) }));
@@ -503,8 +511,8 @@ test("a door slides along its wall on the grid, lines up with a window, stays on
   const past = await built({ ...structuredClone(room), items: [], runs: [{ wall: 0, modules: [m("drawers", 0.6, 0), m("drawers", 0.9, 0.6), m("fridge", 0.6, 4)] }], room: { ...room.room, openings: [{ ...door, wall: 1 }], sizes: { width: 2.6, depth: 2.8 } } });
   const to = past.openingSpot(past.spec.room.openings[0], [0], 0);
   assert.ok(to.offset > 1.5 - 1e-6 && to.offset + door.width < 2.6 + 1e-6, `at ${to.offset}`);
-  // A new opening goes clear of what it keeps clear: a window over a run whose worktop passes under its sill, and up to
-  // a tall unit beside it; a radiator behind units set off the wall farther than it reaches, not
+  // A new opening goes clear of what it keeps clear: a window over a run whose worktop passes under its sill, or over
+  // drawers placed freely at its wall as a unit of the run may stand there, and up to a tall unit beside it; a radiator behind units set off the wall farther than it reaches, not
   // into flush ones, and out of the way through a door round the corner; a door clear of the units round the corner, of
   // a bench and of a radiator round the corner, and where its leaf has room to open, by a wall that leans over it, on
   // the fine grid when the grid has no start for that; a socket over units, which it keeps nothing clear of, beside a
@@ -516,6 +524,8 @@ test("a door slides along its wall on the grid, lines up with a window, stays on
   const rect = (width) => ({ sizes: { width, depth: 2.8 } }), cut = { shape: "chamfer", sizes: { width: 2.1, depth: 2.1, cut_width: 1.8 } };
   for (const [name, opening, runs, items, openings, shape, walls, wall, offset] of [
     ["a window over a run whose worktop passes under its sill", window_, [{ wall: 0, modules: [m("drawers", 0.6, 1.5)] }], [], [], rect(3.6), undefined, 0, 1.2],
+    ["so too over drawers placed freely there, flush with the wall, their worktop over the sill (warned of)", window_,
+      [{ wall: -1, free: true, origin: { x: 1.5, y: 0 }, angle: 0, modules: [m("drawers", 0.6, 0, { height: 0.92 })] }], [], [], rect(3.6), undefined, 0, 1.2],
     ["a window up to a tall unit", window_, [{ wall: 0, modules: [m("pantry", 0.65, 0)] }], [], [], rect(2), [0], 0, 0.7],
     ["a radiator behind units off the wall", radiator, [{ wall: 0, modules: [m("drawers", 0.9, 0, { gap: 0.2 }), m("drawers", 0.6, 1.4)] }], [], [], rect(2), [0], 0, 0.25],
     ["a radiator before a door round the corner", radiator, [], [], [{ ...door, wall: 1, offset: 0.05 }], rect(2), [0], 0, 0.2],
@@ -705,10 +715,26 @@ for (const c of [
   { name: "a rounded one at a wall by its end, as far off it as its brackets still hold it", runs: [], sizes: { width: 5, depth: 4 },
     item: { kind: "bar", model: "bar_rounded_140", shape: "rounded", width: 1.4, depth: 0.5, x: 4.3, y: 1, angle: 0, legs: 0, chairs: [] },
     by: -0.1, byY: 2, aim: -0.08, aimY: 2, magnet: 0.05, end: 3.55, off: 1e-4, endY: 2.75, contact: true, short: true, held: true },
-  ...[[2.99, "aside to where its one bracket is clear of them", 3.55, 2.725], [2.98, "further in, where it has two and one is clear of them", 3.5654, 2.75]].map(([at, where, end, endY]) => ({
+  // Where it stands nearest the pointer, found by trying every place on a grid of 0.02 mm round it: further in and aside at
+  // once there, as its two brackets spread, to within what is shown (half a millimetre).
+  ...[{ at: 2.99, where: "aside to where its one bracket is clear of them, held up no nearer", end: 3.55, endY: 2.725, off: 1e-4, held: true },
+    { at: 2.965, where: "further in and aside at once, where it has two and one is clear of them", end: 3.5654, endY: 2.7349, off: 5e-4, stopped: [{ type: "module", run: 0, index: 0 }] },
+    { at: 2.965, where: "so too with a socket below its brackets beside them, which holds no bracket off", end: 3.5654, endY: 2.7349, off: 5e-4, stopped: [{ type: "module", run: 0, index: 0 }],
+      openings: [{ kind: "socket", wall: 1, offset: 3.015, width: 0.08, height: 0.08, sill: 0.3 }] },
+  ].map(({ at, where, ...row }) => ({
     name: `and where drawers stand in that bracket's way, from ${at}: ${where}`, runs: [{ wall: 1, modules: [m("drawers", 0.6, at)] }], sizes: { width: 5, depth: 4 },
     item: { kind: "bar", model: "bar_rounded_140", shape: "rounded", width: 1.4, depth: 0.5, x: 4.3, y: 1, angle: 0, legs: 0, chairs: [] },
-    by: -0.1, byY: 2, aim: -0.08, aimY: 2, magnet: 0.05, end, off: 1e-4, endY, contact: true, short: true, stopped: [{ type: "module", run: 0, index: 0 }] })),
+    by: -0.1, byY: 2, aim: -0.08, aimY: 2, magnet: 0.05, contact: true, short: true, ...row })),
+  // Its two brackets where the pointer has it (the grid's cell 24 mm short of it) both in the drawers' way, one in the
+  // middle fits between them further out: as near the pointer as the 0.02 mm grid round it has the nearest place it stands
+  // (two are about as near). With a gap as wide as a bracket, no cell of a grid round it stands, but one place is known
+  // to: (4267.104, 3000), where one fits it exactly; no further than that.
+  ...[{ at: [2.37, 3.03], where: "a gap one fits in, further out, with one", magnet: 0.022, near: 0.016463 },
+    { at: [2.425, 3.055], where: "a gap as wide as one", magnet: 0.012, atMost: Math.hypot(4.267104 - 4.276, 0) },
+  ].map(({ at, where, ...row }) => ({
+    name: `and where its two brackets meet drawers either side of ${where}`, runs: [{ wall: 1, modules: at.map((x) => m("drawers", 0.6, x)) }], sizes: { width: 5, depth: 4 },
+    item: { kind: "bar", model: "bar_rounded_140", shape: "rounded", width: 1.4, depth: 0.5, x: 4.3, y: 1, angle: 0, legs: 0, chairs: [] },
+    by: 0, byY: 2, aim: -0.024, aimY: 2, contact: true, short: true, ...row })),
   { name: "the drawers a counter on no legs rests on dragged from under it, as far as it still rests on them", modules: [], sizes: { width: 5, depth: 3 },
     island: { wall: -1, free: true, origin: { x: 1.2, y: 1.48 }, angle: 0, modules: [m("drawers", 0.6, 0)] }, item: { ...counter(1.8, 1.3), height: 0.898, legs: 0 },
     by: 1.2, byY: 0.05, magnet: 0.05, origin: [2.4, 1.5], contact: true, short: true },
@@ -730,6 +756,8 @@ for (const c of [
     if (c.stopped) assert.deepEqual(placed.blockers, c.stopped);
     if (c.held) assert.match(placed.why, /stand on nothing/);
     if (c.short) assert.ok(gap >= 0.0005 && placed.by.x * way.x + placed.by.y * way.y < norm + 0.0005, `moved ${placed.by.x}, ${placed.by.y}: at the pointer or past it`); // half a millimetre: what is shown
+    if (c.near !== undefined) assert.ok(Math.abs(gap - c.near) < 0.0005, `${gap} from the pointer`);
+    if (c.atMost !== undefined) assert.ok(gap <= c.atMost + 1e-6, `${gap} from the pointer`);
     const moved = c.island ? spec.runs[1].origin : spec.items[0];
     Object.assign(moved, { x: moved.x + placed.by.x, y: moved.y + placed.by.y });
     if (c.end !== undefined) assert.ok(Math.abs(spec.items[0].x - c.item.width / 2 - c.end) < (c.off ?? 1e-5), `its end at ${spec.items[0].x - c.item.width / 2}`);
@@ -741,6 +769,45 @@ for (const c of [
     await sent(spec);
   });
 }
+
+// A chair turns to face its table where it comes beside it: dragged along wall A past a gap between drawers as wide as it
+// facing the table (440 mm), it goes into the gap facing the table, though it came facing along the wall, 480 mm deep
+// that way. Beside a round table it fits the gap only facing it, for a few millimetres up to where it comes out of a
+// chair's depth of it and turns back: there, from the pointer past it far or near; stepped by the keys, it goes on from
+// where it turns as far as it stands clear. Dragged 40 m off, it looks for a place no further than the room, in its fine
+// cells: so few checks.
+test("a chair dragged past a gap it fits facing its table goes into it; far off, no further than the room", async () => {
+  const seat = { x: 0.5 - 2.105, y: 0.5 - 1.05, facing: 0 }; // at (500, 500) in the room, facing along x
+  const lay = await open([{ wall: 0, modules: [m("drawers", 0.6, 1.285), m("drawers", 0.6, 2.325)] }],
+    { items: [{ ...table80(2.105), y: 1.05, chairs: [seat] }] }), chair = { type: "chair", item: 0, chair: 0 };
+  const into = floorMove(lay, chair, { x: 2.2, y: 0 }, { magnet: 0.05 }), spec = structuredClone(lay.spec);
+  assert.ok(into.ok && Math.abs(into.by.x - 1.605) < 1e-6 && Math.abs(into.by.y) < 1e-9, `moved ${into.by?.x}, ${into.by?.y}: ${into.why}`);
+  assert.ok(Math.abs(into.seat.facing - 90) < 1e-6, `facing ${into.seat.facing}`);
+  spec.items[0].chairs[0] = into.seat;
+  await sent(spec);
+  const round = await open([{ wall: 0, modules: [m("drawers", 0.6, 1.25), m("drawers", 0.6, 2.45)] }],
+    { items: [{ kind: "dining", model: "round_100", width: 0.6, depth: 0.6, x: 1.983, y: 1.12, angle: 0, chairs: [{ x: 0.5 - 1.983, y: 0.35 - 1.12, facing: 45 }] }] });
+  const edge = 1.983 + Math.sqrt(0.78 ** 2 - 0.77 ** 2), facing = (Math.atan2(1.12 - 0.35, 1.983 - edge) * 180) / Math.PI; // 300 + 480 mm from its middle
+  // Dragged far past it, and with the pointer 12 mm past that place, the grid's cell short of it (at 2100 mm).
+  const beside = floorMove(round, chair, { x: 2.2, y: 0 }, { magnet: 0.05 }), placed = structuredClone(round.spec);
+  for (const there of [beside, floorMove(round, chair, { x: 1.6, y: 0 }, { aim: { x: 1.62, y: 0 }, magnet: 0.02 })]) {
+    assert.ok(there.ok && Math.abs(0.5 + there.by.x - edge) < 5e-5 && Math.abs(there.seat.facing - facing) < 1e-3, `at ${0.5 + there.by.x}, facing ${there.seat.facing}: ${there.why}`);
+  }
+  placed.items[0].chairs[0] = beside.seat;
+  await sent(placed);
+  // Stepped left by the keys from 478 mm off a table's edge, facing along it: a hair on it is out of a chair's depth
+  // and faces as it did, clear of the drawers up to 5 mm on, where its side (220 mm off its middle) meets their end.
+  const stepped = await open([{ wall: 0, modules: [m("drawers", 0.6, 0.625)] }], { items: [{ ...table80(2.35), width: 0.844, y: 0.4, chairs: [{ x: 1.45 - 2.35, y: 0, facing: 90 }] }] });
+  const left = floorMove(stepped, chair, { x: -0.05, y: 0 }, { step: true }), moved = structuredClone(stepped.spec);
+  assert.ok(left.ok && Math.abs(left.by.x + (1.45 - 0.22 - 1.225)) < 1e-5 && left.seat.facing === 90, `stepped ${left.by.x}, facing ${left.seat.facing}: ${left.why}`);
+  moved.items[0].chairs[0] = left.seat;
+  await sent(moved);
+  let checks = 0;
+  const { exactly } = lay;
+  lay.exactly = (f) => { checks++; return exactly.call(lay, f); };
+  const far = floorMove(lay, chair, { x: 40, y: 0 }, { magnet: 0.05 });
+  assert.ok(far.ok && checks < 1000, `${checks} checks, at ${far.by.x}: ${far.why}`);
+});
 
 // A unit placed freely, dragged over the floor (Layout.drag), goes as far as it stands clear, up against what is in its
 // way: held at its back corner, the point is where that corner goes, to the grid. Dragged into the table (its right
@@ -1072,14 +1139,17 @@ test("a bar counter's top, legs and stools are the server's, of every shape and 
 });
 
 // What a piece of furniture shows to finish (plan.Shows): a table its top, a bar counter its top and its end panels where it
-// stands on them. A table is so in a catalog without bar counters too, which has no kinds of leg.
-test("the surfaces a piece of furniture shows to finish, in a catalog without bar counters too", async () => {
+// stands on them. A table is so in a catalog without bar counters too, which has no kinds of leg. A unit shows its kind's
+// (plan.UnitShows), a microwave cabinet its doors only where it is high enough for one over the microwave.
+test("the surfaces a piece of furniture or a unit shows to finish, in a catalog without bar counters too", async () => {
   const counter = { kind: "bar", model: "bar_160", x: 2.5, angle: 0, legs: 2, chairs: [] };
-  const spec = { ...structuredClone(room), runs: [], items: [{ kind: "dining", model: "table_120", x: 1, y: 1, angle: 0, chairs: [] }, { ...counter, y: 1.2, leg: "panel" }, { ...counter, y: 2.2, leg: "post" }] };
+  const spec = { ...structuredClone(room), runs: [{ wall: 0, modules: [m("microwave_cabinet", 0.6, 0.6), m("microwave_cabinet", 0.6, 1.2, { height: 0.45 })] }],
+    items: [{ kind: "dining", model: "table_120", x: 1, y: 1, angle: 0, chairs: [] }, { ...counter, y: 1.2, leg: "panel" }, { ...counter, y: 2.2, leg: "post" }] };
   spec.room = { ...spec.room, openings: [] };
   const { spec: as, analysis } = await ask("/api/build", spec), layout = new Layout(as, analysis, served);
   const legacy = new Layout(as, analysis, { ...served, catalog: { ...catalog, kitchen: { ...catalog.kitchen, bar: { ...catalog.kitchen.bar, legs: null } } } });
   assert.deepEqual([...as.items.map((item) => layout.shows(item)), legacy.shows(as.items[0])], [["table"], ["worktop", "panels"], ["worktop"], ["table"]]);
+  assert.deepEqual([0, 1].map((index) => layout.surfacesOf({ type: "module", run: 0, index })), [["wall_fronts"], []]);
 });
 
 test("a bar counter dropped by a wall stands with its back to it, off a riser; its stools keep off its legs", async () => {

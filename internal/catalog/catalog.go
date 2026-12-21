@@ -386,11 +386,14 @@ type Module struct {
 	// heights), the size the unit comes in with each of its models ("" for one that holds no appliance), what sets
 	// its height when it cannot be given by hand, and how low it may hang when it may be hung at a height of its
 	// own (an open shelf: as low as the wall cabinets), else 0.
-	Limits   Limits          `yaml:"-" json:"limits"`
-	Surfaces []string        `yaml:"-" json:"surfaces"` // the finished surfaces a unit of it shows (Module.surfaces)
-	Sizes    map[string]Size `yaml:"-" json:"sizes"`
-	HeightBy string          `yaml:"-" json:"height_by,omitempty"`
-	Lowest   float64         `yaml:"-" json:"lowest,omitempty"`
+	Limits   Limits   `yaml:"-" json:"limits"`
+	Surfaces []string `yaml:"-" json:"surfaces"` // the finished surfaces a unit of it shows (Module.surfaces)
+	// DoorFrom is a wall cabinet's that holds a microwave: the least height it has a door over each model at (set on
+	// loading: MicrowaveAir, LeastDoor); Shows.
+	DoorFrom map[string]float64 `yaml:"-" json:"door_from,omitempty"`
+	Sizes    map[string]Size    `yaml:"-" json:"sizes"`
+	HeightBy string             `yaml:"-" json:"height_by,omitempty"`
+	Lowest   float64            `yaml:"-" json:"lowest,omitempty"`
 }
 
 // Size is how big a unit comes: across its wall, from its back to its front (a worktop included), from its
@@ -515,10 +518,13 @@ type Appliance struct {
 	Place        string  `yaml:"place" json:"place,omitempty"`
 	BuiltIn      bool    `yaml:"built_in" json:"built_in,omitempty"`
 	Doors        int     `yaml:"doors" json:"doors,omitempty"`
-	Freezer      bool    `yaml:"freezer" json:"freezer,omitempty"` // a built-in fridge's: a freezer under it, behind a front of its own
-	Bowls        int     `yaml:"bowls" json:"bowls,omitempty"`
-	Seats        int     `yaml:"seats" json:"seats,omitempty"`
-	Shape        string  `yaml:"shape" json:"shape,omitempty"` // a table's (TableShapes) or a bar counter's (BarShapes)
+	// A built-in fridge's: a freezer under it, behind a front of its own. FreezerSaid is what appliances.yaml says;
+	// a catalog of an earlier version said nothing, and its only built-in fridge had one (set on loading).
+	FreezerSaid *bool  `yaml:"freezer" json:"-"`
+	Freezer     bool   `yaml:"-" json:"freezer,omitempty"`
+	Bowls       int    `yaml:"bowls" json:"bowls,omitempty"`
+	Seats       int    `yaml:"seats" json:"seats,omitempty"`
+	Shape       string `yaml:"shape" json:"shape,omitempty"` // a table's (TableShapes) or a bar counter's (BarShapes)
 	// A bar counter's: an L-shaped one's other arm, from its back to the end; the legs it stands on and their kind
 	// (kitchen.yaml, bar.legs).
 	Side float64 `yaml:"side" json:"side,omitempty"`
@@ -1207,6 +1213,22 @@ func (m Module) surfaces() []string {
 	return []string{}
 }
 
+// A wall cabinet's microwave fills the cabinet's bottom, MicrowaveAir over it; a door hangs over that where LeastDoor
+// is left, the microwave fills the cabinet where less is. Fronts lower than LeastDoor are a panel, or none.
+const (
+	MicrowaveAir = 0.04
+	LeastDoor    = 0.1
+)
+
+// Shows are the finished surfaces a unit of a module shows with a model ("" for the one it comes with) at a height:
+// its Surfaces, but no fronts on a wall cabinet too low for a door over its microwave (DoorFrom).
+func (m Module) Shows(model string, height float64) []string {
+	if from, ok := m.DoorFrom[m.ModelID(model)]; ok && height < from-1e-9 {
+		return slices.DeleteFunc(slices.Clone(m.Surfaces), func(surface string) bool { return surface == "wall_fronts" })
+	}
+	return m.Surfaces
+}
+
 // limits are the sizes a unit of a module (at key in modules.yaml) may be given: its row's (kitchen.yaml sizes), a
 // filler's widths (filler), its own heights where it has them.
 func (cat *Catalog) limits(key string, module Module) (Limits, error) {
@@ -1324,8 +1346,12 @@ func (cat *Catalog) checkAppliances() error {
 			return fileError(AppliancesFile, "appliances."+kind+".options", "at least one is required")
 		}
 		ids := map[string]bool{}
-		for i, option := range appliance.Options {
-			key := fmt.Sprintf("appliances.%s.options[%d]", kind, i)
+		for i := range appliance.Options {
+			option, key := &appliance.Options[i], fmt.Sprintf("appliances.%s.options[%d]", kind, i)
+			option.Freezer = option.BuiltIn && kind == "fridge"
+			if option.FreezerSaid != nil {
+				option.Freezer = *option.FreezerSaid
+			}
 			if option.ID == "" || option.Name == "" || ids[option.ID] {
 				return fileError(AppliancesFile, key, "an id no other option has and a name are required")
 			}
@@ -1341,7 +1367,7 @@ func (cat *Catalog) checkAppliances() error {
 					return err
 				}
 			}
-			if err := cat.checkOption(kind, key, option); err != nil {
+			if err := cat.checkOption(kind, key, *option); err != nil {
 				return err
 			}
 		}
@@ -1505,6 +1531,12 @@ func (cat *Catalog) checkModels() error {
 				return fileError(ModulesFile, fmt.Sprintf("modules[%d].widths", i), "%v: a corner unit of two walls %g deep is %g wide or more, sizes.corner_front of %s past its depth", module.Widths, size.Depth, least, KitchenFile)
 			}
 			module.Sizes[id] = size
+			if module.Row == RowWall && module.Holds == "microwave" {
+				if module.DoorFrom == nil {
+					module.DoorFrom = map[string]float64{}
+				}
+				module.DoorFrom[id] = model.Height + MicrowaveAir + LeastDoor
+			}
 		}
 		cat.moduleByID[module.ID] = *module
 	}

@@ -26,16 +26,20 @@ type Check struct {
 	excess   float64    // how far the rule is broken, metres: the arrangement weighs candidates by it
 }
 
-// Ref is the other thing a check is about: a module by its run and its place in it, or an opening; -1 for not that.
+// Ref is the other thing a check is about: a module by its run and its place in it, an opening or a piece of furniture
+// (item); -1 for not that.
 type Ref struct {
 	Run     int `json:"run"`
 	Index   int `json:"index"`
 	Opening int `json:"opening"`
+	Item    int `json:"item"`
 }
 
-// refUnit is a module as the other thing a check is about, refOpening an opening by its place in the plan.
-func refUnit(p *Placed) *Ref { return &Ref{Run: p.Run, Index: p.Index, Opening: -1} }
-func refOpening(i int) *Ref  { return &Ref{Run: -1, Index: -1, Opening: i} }
+// refUnit is a module as the other thing a check is about, refOpening an opening by its place in the plan, refItem a
+// piece of furniture.
+func refUnit(p *Placed) *Ref { return &Ref{Run: p.Run, Index: p.Index, Opening: -1, Item: -1} }
+func refOpening(i int) *Ref  { return &Ref{Run: -1, Index: -1, Opening: i, Item: -1} }
+func refItem(i int) *Ref     { return &Ref{Run: -1, Index: -1, Opening: -1, Item: i} }
 
 // Severities of a Check.
 const (
@@ -82,7 +86,7 @@ type Analysis struct {
 	Checks   []Check      `json:"checks"`
 	Summary  Summary      `json:"summary"`
 	Keepouts []Keepout    `json:"keepouts"` // what the doors, arches, windows and radiators keep clear
-	Fixtures []Fixture    `json:"fixtures"` // what a bar counter keeps clear besides: the riser, the taps
+	Fixtures []Fixture    `json:"fixtures"` // what a bar counter keeps clear besides: the risers, the taps, the hobs' tops
 
 	ceiling   float64 // how high it is
 	wallGap   float64 // the farthest a unit's back stands off its wall (sizes.wall_gap): of one standing free, too (Against)
@@ -330,13 +334,15 @@ func (a *Analysis) units() []*Placed {
 	return units
 }
 
-// checkFit: every module inside the room and under its ceiling, clear of the doors, the windows and the
-// radiators, and no two in one place, on the floor or on the walls, nor one in a sink's tap.
+// checkFit: every module inside the room and under its ceiling, what stands on its worktop too (a sink's tap, a hob's
+// top: onWorktop), clear of the doors, the windows and the radiators, and no two in one place, on the floor or on the walls,
+// nor one in what stands on another's worktop.
 func (a *Analysis) checkFit(cat *catalog.Catalog, spec *Spec) {
 	units := a.units()
-	bodies, taps := make([][]body, len(units)), make([][]body, len(units))
+	bodies, tops, what := make([][]body, len(units)), make([][]body, len(units)), make([]string, len(units))
 	for i, unit := range units {
-		bodies[i], taps[i] = unit.bodies(), unit.taps(cat)
+		bodies[i] = unit.bodies()
+		what[i], tops[i] = unit.onWorktop(cat)
 		stands := "stands"
 		if !catalog.OnFloor(unit.Kind.Row) {
 			stands = "hangs"
@@ -358,6 +364,10 @@ func (a *Analysis) checkFit(cat *catalog.Catalog, spec *Spec) {
 		}
 		if over := unit.Z1 - a.ceiling; over > 1e-6 {
 			a.add(Error, "fit", over, unit, "%s is %s too high for the ceiling", unit.Name, mm(over))
+		} else if len(tops[i]) > 0 {
+			if over := tops[i][0].z1 - a.ceiling; over > 1e-6 {
+				a.add(Error, "fit", over, unit, "The %s of the %s is %s too high for the ceiling", what[i], lower(unit.Name), mm(over))
+			}
 		}
 		if keep := a.inWayOf(*unit); keep != nil {
 			check := a.of(unit, a.blocked(cat, spec, unit.Name+" "+stands, *keep))
@@ -367,11 +377,11 @@ func (a *Analysis) checkFit(cat *catalog.Catalog, spec *Spec) {
 		}
 		for j, other := range units[:i] {
 			if !collide(bodies[i], bodies[j]) {
-				if sink, in := j, i; collide(bodies[i], taps[j]) || collide(taps[i], bodies[j]) {
-					if len(taps[i]) > 0 {
-						sink, in = i, j
+				if on, in := j, i; collide(bodies[i], tops[j]) || collide(tops[i], bodies[j]) {
+					if collide(tops[i], bodies[j]) {
+						on, in = i, j
 					}
-					a.add(Error, "overlap", 0.5, units[in], "%s runs into the tap of the %s", units[in].Name, lower(units[sink].Name)).With = refUnit(units[sink])
+					a.add(Error, "overlap", 0.5, units[in], "%s runs into the %s of the %s", units[in].Name, what[on], lower(units[on].Name)).With = refUnit(units[on])
 				}
 				continue
 			}
@@ -445,14 +455,31 @@ func (a *Analysis) checkSills(cat *catalog.Catalog, spec *Spec) {
 	}
 }
 
-// find is the first module on the floor holding an appliance kind, nil when none does.
+// find is the first module on the floor holding an appliance kind, nil when none does: for whether there is one. A check
+// of such modules looks at them all (every), whatever order they come in.
 func (a *Analysis) find(holds string) *Placed {
-	for i := range a.Placed {
-		if a.Placed[i].Holds() == holds {
-			return &a.Placed[i]
-		}
+	if all := a.every(holds); len(all) > 0 {
+		return all[0]
 	}
 	return nil
+}
+
+// placedBefore orders two units a check finds as good as each other by where they stand, not by the order of the plan:
+// the least x of the middle of the front first, then the least y; false for one standing where the other does.
+func placedBefore(p, q *Placed) bool {
+	one, other := p.FrontCentre(), q.FrontCentre()
+	return one.X < other.X-1e-9 || math.Abs(one.X-other.X) <= 1e-9 && one.Y < other.Y-1e-9
+}
+
+// every is each module on the floor holding an appliance kind.
+func (a *Analysis) every(holds string) []*Placed {
+	var out []*Placed
+	for i := range a.Placed {
+		if a.Placed[i].Holds() == holds {
+			out = append(out, &a.Placed[i])
+		}
+	}
+	return out
 }
 
 // findUpper is the first wall module holding an appliance kind, nil when none does.
@@ -495,16 +522,17 @@ func (a *Analysis) checkAppliances(cat *catalog.Catalog, spec *Spec) {
 		}
 	}
 	a.checkHood(cat)
-	if sink := a.find("sink"); sink != nil {
-		for _, opening := range spec.Room.Openings {
-			if opening.Kind != "riser" {
-				continue
+	sinks := a.every("sink")
+	for _, sink := range sinks { // each to the nearest riser: from the middle of its back to the pipe's
+		d := math.Inf(1)
+		for i, opening := range spec.Room.Openings {
+			if opening.Kind == "riser" {
+				pipe, _ := Riser(cat, a.Walls[opening.Wall], opening, Recessed(cat, spec.Room, i))
+				d = math.Min(d, pipe.Dist(sink.Line.At((sink.S0+sink.S1)/2, sink.Gap)))
 			}
-			along, _ := opening.Middle()
-			riser := a.Walls[opening.Wall].At(along, 0)
-			if d := riser.Dist(sink.Line.At((sink.S0+sink.S1)/2, 0)); d > cat.Kitchen.Rules.SinkToRiser {
-				a.add(Warning, "riser", d-cat.Kitchen.Rules.SinkToRiser, sink, "The sink is %s from the water riser: more than %s makes a long drain", mm(d), mm(cat.Kitchen.Rules.SinkToRiser))
-			}
+		}
+		if limit := cat.Kitchen.Rules.SinkToRiser; d > limit+1e-6 && !math.IsInf(d, 1) {
+			a.add(Warning, "riser", d-limit, sink, "The sink is %s from the water riser: more than %s makes a long drain", mm(d), mm(limit))
 		}
 	}
 	for i := range a.Placed { // every hob, at its wall, standing free there too
@@ -520,18 +548,21 @@ func (a *Analysis) checkAppliances(cat *catalog.Catalog, spec *Spec) {
 			}
 		}
 	}
-	if dw, sink := a.find("dishwasher"), a.find("sink"); dw != nil && sink != nil {
+	for _, dw := range a.every("dishwasher") { // each to the nearest sink
 		// Between their ends along a line both stand on: their own, of a run or one a unit was placed freely off, or the
 		// wall they stand at (Against); else between the middles of their fronts.
-		gap := dw.FrontCentre().Dist(sink.FrontCentre())
-		for _, d := range append(a.Against(*dw), *dw) {
-			for _, s := range append(a.Against(*sink), *sink) {
-				if apart, ok := d.alongside(s); ok {
-					gap = math.Min(gap, apart)
+		gap := math.Inf(1)
+		for _, sink := range sinks {
+			gap = math.Min(gap, dw.FrontCentre().Dist(sink.FrontCentre()))
+			for _, d := range append(a.Against(*dw), *dw) {
+				for _, s := range append(a.Against(*sink), *sink) {
+					if apart, ok := d.alongside(s); ok {
+						gap = math.Min(gap, apart)
+					}
 				}
 			}
 		}
-		if limit := cat.Kitchen.Rules.DishwasherToSink; gap > limit+1e-6 {
+		if limit := cat.Kitchen.Rules.DishwasherToSink; gap > limit+1e-6 && !math.IsInf(gap, 1) {
 			a.add(Warning, "dishwasher", gap-limit, dw, "The dishwasher is %s from the sink: within %s keeps the drain and the dishes short", mm(gap), mm(limit))
 		}
 	}
@@ -570,14 +601,40 @@ func (a *Analysis) checkHood(cat *catalog.Catalog) {
 	}
 }
 
-// checkTriangle measures the sink–hob–fridge triangle.
+// checkTriangle measures the sink–hob–fridge triangle: of two or more of a kind, the shortest one they make, of those as
+// long the one whose sink, else hob, else fridge stands first (placedBefore).
 func (a *Analysis) checkTriangle(cat *catalog.Catalog) {
 	kinds := [3]string{"sink", "hob", "fridge"}
 	var units [3]*Placed
-	for i, kind := range kinds {
-		if units[i] = a.find(kind); units[i] == nil {
-			return
+	shortest := math.Inf(1)
+	before := func(one, other [3]*Placed) bool {
+		for i := range one {
+			if placedBefore(one[i], other[i]) || placedBefore(other[i], one[i]) {
+				return placedBefore(one[i], other[i])
+			}
 		}
+		return false
+	}
+	var of [3][]*Placed // each kind's units, found once for all the triangles they make
+	for i, kind := range kinds {
+		of[i] = a.every(kind)
+	}
+	for _, sink := range of[0] {
+		for _, hob := range of[1] {
+			for _, fridge := range of[2] {
+				one := [3]*Placed{sink, hob, fridge}
+				total := 0.0
+				for i := range one {
+					total += one[i].FrontCentre().Dist(one[(i+1)%3].FrontCentre())
+				}
+				if total < shortest-1e-9 || total < shortest+1e-9 && before(one, units) {
+					units, shortest = one, total
+				}
+			}
+		}
+	}
+	if units[0] == nil {
+		return
 	}
 	t, rules := &Triangle{Facing: units[0].Line.Normal}, cat.Kitchen.Rules
 	for i, unit := range units {
@@ -689,33 +746,53 @@ func (a *Analysis) runModules(run int) []Placed {
 	return out
 }
 
-// checkLandings: worktop beside the sink, the hob and the fridge, and room to prepare food.
+// checkLandings: worktop beside the sink, every hob and every fridge, and room to prepare food. NKBA asks it beside the
+// primary sink: of two or more, the one it is least short of (of those, the one standing first: placedBefore), others
+// being where it is not asked.
 func (a *Analysis) checkLandings(cat *catalog.Catalog) {
 	rules := cat.Kitchen.Rules
-	twoSided := func(placed *Placed, need [2]float64, what string) {
+	beside := func(placed *Placed) (long, short float64) {
 		left, right := a.landing(placed, -1), a.landing(placed, 1)
-		long, short := math.Max(left, right), math.Min(left, right)
-		if long < need[0] {
-			a.add(Warning, "landing", need[0]-long, placed, "Beside the %s: %s of worktop at most, %s wanted on one side", what, mm(long), mm(need[0]))
+		return math.Max(left, right), math.Min(left, right)
+	}
+	sides := func(need [2]float64) (more, less float64) {
+		return math.Max(need[0], need[1]), math.Min(need[0], need[1])
+	} // the longer side's, whichever it is
+	twoSided := func(placed *Placed, need [2]float64, what string) {
+		long, short := beside(placed)
+		more, less := sides(need)
+		if long < more-1e-6 { // widths added up: as much, within a micrometre
+			a.add(Warning, "landing", more-long, placed, "Beside the %s: %s of worktop at most, %s wanted on one side", what, mm(long), mm(more))
 		}
-		if short < need[1] {
-			a.add(Warning, "landing", need[1]-short, placed, "Beside the %s: %s of worktop on one side, %s wanted", what, mm(short), mm(need[1]))
+		if short < less-1e-6 {
+			a.add(Warning, "landing", less-short, placed, "Beside the %s: %s of worktop on one side, %s wanted", what, mm(short), mm(less))
 		}
 	}
-	if sink := a.find("sink"); sink != nil {
+	var sink *Placed
+	least := math.Inf(1)
+	for _, one := range a.every("sink") {
+		long, short := beside(one)
+		more, less := sides(rules.LandingSink)
+		if lacks := max(more-long, 0) + max(less-short, 0) + max(rules.Prep-long, 0); lacks < least-1e-9 || lacks < least+1e-9 && placedBefore(one, sink) {
+			sink, least = one, lacks
+		}
+	}
+	if sink != nil {
 		twoSided(sink, rules.LandingSink, "sink")
-		if prep := math.Max(a.landing(sink, -1), a.landing(sink, 1)); prep < rules.Prep {
+		if prep, _ := beside(sink); prep < rules.Prep-1e-6 {
 			a.add(Warning, "prep", rules.Prep-prep, sink, "No %s of worktop beside the sink to prepare food on (%s)", mm(rules.Prep), mm(prep))
 		}
 	}
-	if hob := a.find("hob"); hob != nil && hob.Kind.Row == catalog.RowBase {
-		twoSided(hob, rules.LandingHob, "hob")
-	} else if hob != nil {
-		twoSided(hob, rules.LandingHob, "cooker")
+	for _, hob := range a.every("hob") {
+		if hob.Kind.Row == catalog.RowBase {
+			twoSided(hob, rules.LandingHob, "hob")
+		} else {
+			twoSided(hob, rules.LandingHob, "cooker")
+		}
 	}
-	if fridge := a.find("fridge"); fridge != nil {
-		if beside := math.Max(a.landing(fridge, -1), a.landing(fridge, 1)); beside < rules.LandingFridge {
-			a.add(Warning, "landing", rules.LandingFridge-beside, fridge, "Beside the fridge: %s of worktop, %s wanted to put things down", mm(beside), mm(rules.LandingFridge))
+	for _, fridge := range a.every("fridge") {
+		if long, _ := beside(fridge); long < rules.LandingFridge-1e-6 {
+			a.add(Warning, "landing", rules.LandingFridge-long, fridge, "Beside the fridge: %s of worktop, %s wanted to put things down", mm(long), mm(rules.LandingFridge))
 		}
 	}
 }

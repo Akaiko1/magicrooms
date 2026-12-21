@@ -212,15 +212,17 @@ export class Inspector {
       const { fields: [at, gap], high, row, wall, loose, free } = node, { lay, ref } = this, { kind } = lay.placedAt(ref).unit, walled = line().wall >= 0;
       node.heading(walled ? "At the wall" : "On the floor");
       wall.hidden = !walled;
+      // Hidden, as they do not apply, fields keep nothing typed or refused in them for when they apply again.
       if (walled) {
         at.show(lay.near(line(), this.unit.at, this.unit.at + this.unit.width), kind.two_walls ? IN_CORNER : "");
         gap.show(this.unit.gap || 0, kind.two_walls ? IN_CORNER : "");
-      }
+      } else for (const field of [at, gap]) field.reset();
       loose.show(lay.placedFreely(ref.run), stays(kind));
       free.hidden = walled;
       free.textContent = lay.placedFreely(ref.run) ? PLACED : FREE;
       row.hidden = !limits().bottom;
       if (!row.hidden) high.show(ceiling() - lay.boardTop(lay.placedAt(ref).unit.z0));
+      else high.reset();
     } };
   }
 

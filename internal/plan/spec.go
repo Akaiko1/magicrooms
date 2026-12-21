@@ -129,7 +129,7 @@ type Module struct {
 	// Bottom is how high over the floor a unit that may hang at a height of its own hangs (catalog.Module.Lowest: an
 	// open shelf's board), when not as it comes.
 	Bottom float64 `json:"bottom,omitempty"`
-	// Finishes are its own, of the surfaces it shows (catalog.Module.Surfaces), over the plan's.
+	// Finishes are its own, of the surfaces it shows (UnitShows), over the plan's.
 	Finishes map[string]catalog.Finish `json:"finishes,omitempty"`
 }
 
@@ -307,6 +307,11 @@ func (s *Spec) Check(cat *catalog.Catalog) error {
 		}
 		if length := walls[opening.Wall].Length; opening.Offset < -1e-9 || !(opening.Width > 0) || opening.Offset+opening.Width > length+1e-6 {
 			return fmt.Errorf("%s: %g m wide from %g m does not fit wall %s of %.2f m", key, opening.Width, opening.Offset, WallName(opening.Wall), length)
+		}
+		// A socket or a switch has a socket or a key to each square of its height (Gangs): it has a height. Another opening
+		// of an old plan with no height opens, with its issue (catalog.OpeningKind.Wrong).
+		if kind := cat.Openings[opening.Kind]; kind.Clear == catalog.ClearPlate && !(opening.Height > 0) {
+			return fmt.Errorf("%s.height is %g: a %s is higher than that", key, opening.Height, strings.ToLower(kind.Name))
 		}
 		if opening.Sill < 0 || opening.Height < 0 || opening.Sill+opening.Height > s.Room.Height+1e-6 {
 			return fmt.Errorf("%s: sill %g and height %g go above the ceiling at %g", key, opening.Sill, opening.Height, s.Room.Height)
@@ -555,8 +560,7 @@ func Shows(cat *catalog.Catalog, item Item) []string {
 }
 
 // Owner names a unit (its run and its place there) or a piece of furniture (item; -1 for none) as the page names what
-// is selected, with the finishes of its own it shows: those of the surfaces it shows (a unit its kind's,
-// catalog.Module.Surfaces; a piece of furniture as it is now, Shows). One of another surface is kept and shows nowhere
+// is selected, with the finishes of its own it shows: those of the surfaces it shows as it is now (UnitShows, Shows). One of another surface is kept and shows nowhere
 // (checkOwn); the page offers a unit's own finish of those alone (edit.js: surfacesOf). "" and none for anything else.
 func Owner(cat *catalog.Catalog, spec *Spec, run, index, item int) (string, map[string]catalog.Finish) {
 	shown := func(own map[string]catalog.Finish, shows []string) map[string]catalog.Finish {
@@ -573,8 +577,7 @@ func Owner(cat *catalog.Catalog, spec *Spec, run, index, item int) (string, map[
 		return fmt.Sprintf("item:%d", item), shown(spec.Items[item].Finishes, Shows(cat, spec.Items[item]))
 	case run >= 0 && run < len(spec.Runs) && index >= 0 && index < len(spec.Runs[run].Modules):
 		module := spec.Runs[run].Modules[index]
-		kind, _ := cat.Module(module.Kind)
-		return fmt.Sprintf("module:%d:%d", run, index), shown(module.Finishes, kind.Surfaces)
+		return fmt.Sprintf("module:%d:%d", run, index), shown(module.Finishes, UnitShows(cat, module))
 	}
 	return "", nil
 }

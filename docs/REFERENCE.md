@@ -156,22 +156,27 @@ furniture. The sink goes near the riser.
 A *Socket* and a *Light switch* are plates on the wall, 80 mm square: a new socket hangs 1060 mm off the
 floor to its bottom (1100 mm to its middle, over the worktop), a switch 860 mm (900 mm to its middle). A
 wider plate has more sockets or keys in a row, one to each square of its height (its width over its height,
-rounded), so a socket 160 × 80 mm is a double one and one 160 × 120 mm a single one.
+rounded, 100 at most), so a socket 160 × 80 mm is a double one and one 160 × 120 mm a single one.
 Their fields are those of any opening: *From the left* and *From the floor* are to the plate's edge and its
 bottom. A plate keeps nothing clear: units stand before it, and it can go behind them. It does not share
 its stretch of the wall at its heights with another opening, but for a recess it stands in whole, at the
-recess's back. The plan warns of a switch with a unit before it, and of a socket with a unit before it, as out of
-reach, except where a plug goes behind a unit: under a base unit's worktop (for that unit or an appliance
-beside it), behind a hood (in its cover) and behind a fridge standing free. A unit is before a plate when
-it stands in front of it nearer the wall than a unit's back may stand off a wall (`sizes.wall_gap`), or in
-the recess the plate is in; a unit of the wall round a corner too, by its side. Of an open shelf only its
-board counts, of a chimney hood its canopy and chimney. A plate that no one unit before it covers whole
-(two units side by side that cover it between them do not hide it), in the open over a sink's or a hob's
+recess's back. The plan warns of a switch with a unit, a bar counter or a corner bench before it, and of a
+socket with one before it, as out of reach, except where a plug goes behind a unit: under a base unit's
+worktop (for that unit or an appliance beside it), behind a hood (in its cover) and behind a fridge standing
+free. A table, a chair or a stool is moved away and does not count. A thing is before a plate when it stands
+in front of it nearer the wall than a unit's back may stand off a wall (`sizes.wall_gap`), or in the recess
+the plate is in; a unit of the wall round a corner too, by its side. Of an open shelf only its board counts,
+of a chimney hood its canopy and chimney, of a bar counter its top and legs: a switch under a counter's top
+is at hand. The plan also warns of a switch behind a door's leaf: beside its hinges, nearer them than the
+leaf is wide, on the door's wall or on the wall it opens up against, when the door opens into the room. A
+plate that no one thing before it covers whole (two units side by side that cover it between them do not
+hide it), in the open over a sink's or a hob's
 worktop, is warned of when it is nearer the cut-out along the wall than 300 mm from a sink and 200 mm from
 a hob (`rules.socket_to_sink` and `rules.socket_to_hob` in `kitchen.yaml`). The plates
 are moved to suit the kitchen, not it to suit them: the arrangement does not go by this advice, and adding,
 moving or deleting a plate does not lay an arranged kitchen out anew. The plan
-draws a socket as a cup on the wall and a switch as a ring with its lever, over the units; the elevations
+draws a socket as a cup on the wall and a switch as a ring with its lever, over the units; plates one over
+another step into the room, the lowest at the wall, so that each shows; the elevations
 draw the plates with their sockets and keys, and size each by its middle, along the wall and up; the
 specification lists them by their middles, for the electrician.
 
@@ -286,7 +291,8 @@ overhang. It still keeps out of the walls, the other units, the furniture and a 
 *Rotate* turns it where it stands. Standing with its back along a wall, no farther off it than *Off the
 wall* allows, it still belongs to that wall in the drawings and the checks: the wall's elevation draws it
 with its sizes, the plan measures it to the wall's ends, a backsplash runs behind it, the specification
-lists it at that wall, the window's sill and a hob under a window are warned of as for the wall's units,
+lists it at that wall, a base unit may stand under a window there as the wall's units may, the window's sill
+and a hob under a window are warned of as for them,
 a hob there wants a hood, and a hood or a wall cabinet added while it is selected hangs on the wall over
 it. A copy of it (*Duplicate*) is placed freely beside it where there is room
 there, else it goes where any other copy would. Untick the box
@@ -361,7 +367,7 @@ length (half its width for a half-moon), its *Height* 700 to 1200 mm to the top:
 high, a counter-height one 900 mm, and the models come at those. Its top goes over whatever is lower
 than its underside: a radiator, base units, a window's sill. It may stand before a window as a worktop
 may, and the plan warns where it rises over the sill; its legs never stand before one. Nothing of it
-goes into a unit, a door's or an arch's way, the water riser or the tap of a sink.
+goes into a unit, a door's or an arch's way, the water riser, the tap of a sink or the top of a hob.
 
 *Legs* are a kind and a number, 0 to 6:
 
@@ -483,7 +489,8 @@ and offers it as a file.
 What is left out of a plan file is as it comes: a unit's `depth`, `height` and `gap` (how far its back is
 off the wall), an open shelf's `bottom` (how high its board hangs, metres), a table's `shape`, `width` and `depth`, a bar counter's `width`, `depth`, `height`, `side` (an L-shaped one's other arm), `legs` (how many) and `leg` (their kind, an id of `bar.legs` in `kitchen.yaml`), a door's `hinge` (`"end"`: at the end of its
 opening along the wall, else at its start) and `swing` (`"out"`: out of the room, else into it), a recess's
-`depth` (how deep it goes into the wall, metres; a recess is the opening `kind: "niche"`). A finish
+`depth` (how deep it goes into the wall, metres; a recess is the opening `kind: "niche"`). A socket's or a
+switch's `height` is more than 0. A finish
 is a `texture`, a `colour`, or both for a recoloured texture. A unit, a table, a bench or a bar counter
 with finishes of its own has them as `finishes`, by surface (`fronts`, `wall_fronts`, `worktop`, `table`,
 `panels`), over the plan's.
@@ -557,17 +564,25 @@ include the catalog's standard worktop height.
 The planner checks every plan against these rules, the same check whether it arranged the plan or you
 edited it. Their numbers are in `kitchen.yaml`, `rules`.
 
-- **Work triangle** (NKBA): each leg 1220–2740 mm, 7920 mm at most in all.
+- **Work triangle** (NKBA): each leg 1220–2740 mm, 7920 mm at most in all. With two sinks, hobs or
+  fridges, the shortest triangle they make.
 - **Work aisle** (NKBA): 1070 mm from the front of a run to the units across from it, 915 mm (a walkway)
   to a wall. For two cooks NKBA asks 1220 mm, which the planner does not check.
 - **Landings** (NKBA):
   - beside the sink, 600 mm on one side and 450 mm on the other;
-  - beside the hob, 300 mm and 380 mm;
-  - beside the fridge, 380 mm;
+  - beside every hob, 380 mm on one side and 300 mm on the other;
+  - beside every fridge, 380 mm;
   - 900 mm to prepare food next to the sink.
-- **Dishwasher** within 900 mm of the sink (NKBA). **Sink** within 3 m of the water riser, for the
-  drain's slope.
+
+  NKBA asks the sink's landings of the primary sink: of two or more, the planner takes the one whose two
+  sides and room to prepare food lack least worktop between them (of those, the one further left on the
+  plan, then further down).
+- **Dishwasher** within 900 mm of a sink (NKBA). **Every sink** within 3 m of the nearest water riser,
+  for the drain's slope.
 - **Hob** not under a window. Nothing in a door's swing or in an arch.
+- **Units**: inside the room and under its ceiling, and so is what stands on a worktop: a sink's tap,
+  305 mm high, and a hob's top, a gas hob's grates 41 mm over the worktop. No unit runs into another or
+  into these; a new wall cabinet takes a place clear of them.
 - **Corner units**: an L-shaped or a diagonal one only in a square inner corner of the room, at the end
   of a wall, each arm at least 200 mm longer than the unit is deep, its slant inside the room too; a blind
   one keeps room for its door beside what stands or hangs round the corner at its height. A window lets a
@@ -712,9 +727,9 @@ The tests cover:
   adding without dragging, starting an island, turning it, where an island and furniture fit, a door
   sliding along its wall, a chair moving on its own, a table moving, turning and changing its shape with
   its chairs, where one more chair goes, a bar counter dropped by a wall and given another height or
-  more legs, a unit moved from under one, a hood moving with its hob (dragged, pushed by a corner unit or
-  a turn, never past its wall's end, one of two staying where it has no room), what a recess keeps clear,
-  a unit sunk in a recess as the server has it (moved into it, clicked into it, deep in beside a radiator
+  more legs, a unit moved from under one, a hood moving with its hob (dragged, with an island, pushed by a
+  corner unit or a turn, never past its wall's end, one of two staying where it has no room), what a recess
+  keeps clear, a unit sunk in a recess as the server has it (moved into it, clicked into it, deep in beside a radiator
   at one end of its back, just past the riser, before a radiator 50 mm beside it, a neighbour stepping
   into it, one wholly in it stepping aside in it, turned or placed freely out of it, a hood over a cooker
   in it) and the room it leaves before it, a window moved into a recess, a recess put round a window or

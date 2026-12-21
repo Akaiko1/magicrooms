@@ -13,6 +13,12 @@ function carriedPreview(lay, ref, to, ok) {
   return { ok, moves: [{ ref, from, to }], shapes: lay.shapesOf(ref).map((shape) => ({ ...shape, corners: shape.corners.map(move) })), labels: [] };
 }
 
+// movedTo is what a view draws of a unit of the plan going to a start on a line (stepping aside, a hood going with its
+// hob), as it stands there, sunk in a recess there.
+function movedTo(lay, ref, line, s0, unit) {
+  return { ref: { type: "module", run: ref.run, index: ref.index }, from: lay.frameAt({ ...ref, type: "module" }), to: lay.frameOn(line, s0, lay.sunk(line, s0, unit).gap) };
+}
+
 // measured are the free stretches either side of something at a line, so far into the room.
 const measured = (line, labels, t) => labels.map(({ s, length }) => ({ at: at(line, s, t), out: line.normal, text: String(mm(length)) }));
 
@@ -195,11 +201,10 @@ export class Hands {
   // placedPreview is what a view draws of a placement (Layout.place and its like): the unit at its new place, what
   // steps aside for it, the free stretches either side; each as it stands where it goes, sunk in a recess there.
   placedPreview(lay, { line, at: s, unit, ok, moves, labels }, from) {
-    const moved = (ref, l, s0, u) => ({ ref: { type: "module", run: ref.run, index: ref.index }, from: lay.frameAt({ ...ref, type: "module" }), to: lay.frameOn(l, s0, lay.sunk(l, s0, u).gap) });
     return {
       ok, ghost: !from, shapes: lay.unitShapes(line, s, unit), labels: measured(line, labels, lay.sunk(line, s, unit).front),
       labelZ: unit.floor ? lay.surfaceHeight(unit) + LABEL_OVER : unit.z0 - LABEL_OVER,
-      moves: [...moves.map((m) => moved(m, m.line, m.at, m.unit)), ...(from ? [moved(from, line, s, unit)] : [])],
+      moves: [...moves.map((m) => movedTo(lay, m, m.line, m.at, m.unit)), ...(from ? [movedTo(lay, from, line, s, unit)] : [])],
     };
   }
 
@@ -240,8 +245,9 @@ export class Hands {
         if (!now || !start) return placed;
         const delta = lay.stepped(start, now, ev.altKey);
         placed = floorMove(lay, ref, delta, { aim: { x: now.x - start.x, y: now.y - start.y }, magnet: lay.magnetAt(view.metresPerPixel(now, height), ev.altKey) });
-        const { by } = placed, to = placed.seat ? lay.seatFrame(ref.item, placed.seat) : { ...own, x: own.x + by.x, y: own.y + by.y };
-        view.preview(carriedPreview(lay, ref, to, placed.ok));
+        const { by } = placed, to = placed.seat ? lay.seatFrame(ref.item, placed.seat) : { ...own, x: own.x + by.x, y: own.y + by.y }, preview = carriedPreview(lay, ref, to, placed.ok);
+        const hoods = ref.type === "run" ? (placed.moves || []).map((m) => movedTo(lay, m, m.line, m.at, m.unit)) : []; // going with an island's hobs
+        view.preview({ ...preview, moves: [...preview.moves, ...hoods] });
         return placed; // short of a cell and of what it would meet, where it was, saying what stops it
       },
       drop: () => (placed && (placed.by.x || placed.by.y) ? this.land(view, placed, () => this.app.edits.shift(ref, placed.by)) : view.clearPreview()),

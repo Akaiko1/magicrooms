@@ -84,7 +84,8 @@ openings:
   # it. A new one holds a window of the size above and a tall unit (kitchen.yaml sizes).
   niche: {name: Recess, width: 1.40, height: 2.40, sill: 0, depth: 0.30, deepest: 1.20}
   # A socket and a light switch are plates on the wall: units stand before them (kitchen.yaml's rules warn of one out of
-  # reach behind a unit, or by a sink or a hob). A wider one has more sockets or keys in a row, one to each square of its
+  # reach behind a unit, a bar counter or a corner bench, of a switch behind a door's leaf, and of one by a sink or a
+  # hob). A wider one has more sockets or keys in a row, one to each square of its
   # height. Over the worktop a socket is some 1.0-1.3 m off the floor (DIN 18015-3: 105 cm to its middle); a switch is
   # about 0.9 m up, by the door on its handle side.
   socket: {name: Socket, width: 0.08, height: 0.08, sill: 1.06, depth: 0.01}

@@ -2,6 +2,7 @@
 // from. A texture may be recoloured: it keeps its grain, joints and pattern.
 import { $, el, entry, fieldNote, seg } from "./dom.js";
 import { finishIn, ownerIn, ownerOf, ownerRef, owners, ownTarget, parseTarget } from "./edit.js";
+import { finished } from "./edits.js";
 
 // textureURL is where the image of a texture is: the catalog's own file, or it recoloured to a tint.
 export const textureURL = ({ texture, file, tint }) => (tint ? `/tinted/${tint.slice(1)}/${encodeURIComponent(texture)}` : fileURL(file));
@@ -26,9 +27,9 @@ export class Finishes {
     // scope is what a button of a thing's surface and a double click on one in the room change: "one", that thing's own
     // finish; "all", the plan's, for every one (target).
     this.scope = "one";
-    // surface → the choices made on it (how) not answered yet, in the order made (choose); trying makes what is being
-    // tried on the board's surface (preview).
-    this.asked = new Map();
+    // asked are the choices made not answered yet, each a surface and what it does to its finish (how), in the order
+    // made (choose); trying makes what is being tried on the board's surface (preview).
+    this.asked = [];
     this.trying = null;
     this.chips = new Set();
     // The keys of the board are its own: Delete in it is not for what is selected in the room. Escape closes it, and undo
@@ -36,11 +37,21 @@ export class Finishes {
     $("finishBoard").addEventListener("keydown", (e) => { if (e.key !== "Escape" && !e.metaKey && !e.ctrlKey) e.stopPropagation(); });
   }
 
-  of(surface) { return finishIn(this.session.spec, surface); }
-  // shown is a surface's finish as the room, its button and the board show it: the plan's with the choices made on it
-  // and not answered yet done to it in turn, as the plan will make them (Edits.finish, in turn); one refused is left
-  // out, as the plan leaves it. A choice sets what it sets, so one taken and not yet answered shows the same.
-  shown(surface) { return (this.asked.get(surface) || []).reduce((finish, how) => how(finish), this.of(surface)); }
+  // planned is the plan with the choices not answered yet made on it in the order made, as the plan will make them
+  // (finished): one for this thing alone, or one for all, which takes every thing's own finish of its surface away.
+  // One of a thing gone is left out, as the plan leaves it. shown is a surface's finish as the room, its button and the
+  // board show it: the planned one. A choice sets what it sets, so one taken and not yet answered shows the same.
+  planned() {
+    const { spec } = this.session;
+    if (!this.asked.length) return spec;
+    if (this.made?.spec !== spec || this.made.asked !== this.asked) {
+      const out = structuredClone(spec);
+      for (const { target, how } of this.asked) if (!parseTarget(target).owner || ownerIn(out, parseTarget(target).owner)) finished(out, target, how);
+      this.made = { spec, asked: this.asked, out };
+    }
+    return this.made.out;
+  }
+  shown(surface) { return finishIn(this.planned(), surface); }
   texture(id) { return this.catalog.textures.find((t) => t.id === id); }
   // colourOf is the colour a finish shows: its own, else its texture's (every one has one: catalog.go).
   colourOf({ texture, colour }) { return colour || this.texture(texture).colour; }
@@ -54,10 +65,10 @@ export class Finishes {
     if (this.scope !== "one" || !ownerOf(ref)) return surface;
     return lay.ownTargetOf(surface, ref) || (lay.ownable(surface) ? null : surface);
   }
-  // owned says whether a target is a thing's own finish that it has, or is about to (a choice not answered yet).
+  // owned says whether a target is a thing's own finish that it has, or is about to (planned).
   owned(target) {
     const { surface, owner } = parseTarget(target);
-    return !!owner && (!!this.asked.get(target)?.length || !!ownerIn(this.session.spec, owner)?.finishes?.[surface]);
+    return !!owner && !!ownerIn(this.planned(), owner)?.finishes?.[surface];
   }
   // title is what the board calls a target: its surface, and whose where it is one's own; label what its button does,
   // whose it shows.
@@ -122,21 +133,24 @@ export class Finishes {
       const { surface, owner } = parseTarget(target);
       return owner ? lay.ownTargetOf(surface, moved(ownerRef(owner))) : target;
     };
-    this.asked = new Map([...this.asked].flatMap(([target, how]) => (now(target) ? [[now(target), how]] : [])));
+    this.asked = this.asked.flatMap(({ target, how }) => (now(target) ? [{ target: now(target), how }] : []));
     if (this.surface && (this.project !== this.session.project || !now(this.surface))) this.close({ gone: true });
     else if (this.surface) this.surface = now(this.surface);
   }
 
-  // ahead shows the room in the plan's finishes, and in the choices made on them and not answered yet, where its
-  // model is not of them (it is asked for, or the choice is): the room does not go back meanwhile to a finish the
-  // plan no longer has, or is about to. The model, when it comes, has the plan's.
+  // ahead shows the room in the plan's finishes, and in the choices made on them and not answered yet (planned), where
+  // the room would show another (Viewer.tryOn: a thing's own surface as ahead has it, else as ahead has the surface for
+  // all, else as its model is): the room does not go back meanwhile to a finish the plan no longer has, or is about to,
+  // nor waits for a thing's first own one, nor shows one for all on a thing whose own it is not. The model, when it
+  // comes, has the plan's.
   ahead() {
     const modelled = this.modelled()?.spec;
     if (!modelled) return;
     const ahead = {}, own = (spec) => owners(spec).flatMap(([ref, thing]) => Object.keys(thing.finishes || {}).map((surface) => ownTarget(surface, ref)));
-    for (const target of new Set([...Object.keys(this.session.spec.finishes), ...own(this.session.spec), ...own(modelled)])) {
-      const shown = this.shown(target);
-      if (!alike(shown, finishIn(modelled, target))) ahead[target] = this.material(shown);
+    const targets = [...new Set([...Object.keys(this.session.spec.finishes), ...own(this.planned()), ...own(modelled)])];
+    for (const target of targets.sort((a, b) => !!parseTarget(a).owner - !!parseTarget(b).owner)) { // for all first
+      const shown = this.shown(target), { surface, owner } = parseTarget(target);
+      if (!alike(shown, owner && surface in ahead ? this.shown(surface) : finishIn(modelled, target))) ahead[target] = this.material(shown);
     }
     this.viewer.aheadFinishes(ahead);
   }
@@ -289,16 +303,11 @@ export class Finishes {
   async choose(how) {
     const { surface } = this;
     if (!surface) return null; // the board closed meanwhile (a colour picked as it closed)
-    this.asked.set(surface, [...(this.asked.get(surface) || []), how]);
+    this.asked = [...this.asked, { target: surface, how }];
     this.trying = null;
     this.show();
     const why = await this.change(surface, how);
-    for (const [target, list] of [...this.asked]) { // where it is now (follow)
-      if (!list.includes(how)) continue;
-      const left = list.filter((asked) => asked !== how);
-      if (left.length) this.asked.set(target, left);
-      else this.asked.delete(target);
-    }
+    this.asked = this.asked.filter((asked) => asked.how !== how); // wherever it is now (follow)
     this.show();
     return why;
   }

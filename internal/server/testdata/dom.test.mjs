@@ -4,17 +4,33 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 class Element extends EventTarget {
-  constructor() { super(); Object.assign(this, { children: [], attributes: {}, value: "", textContent: "", isConnected: true }); }
+  constructor(tag = "") { super(); Object.assign(this, { tagName: tag.toUpperCase(), children: [], attributes: {}, dataset: {}, value: "", textContent: "", isConnected: true }); }
   setAttribute(name, value) { this.attributes[name] = value; }
   removeAttribute(name) { delete this.attributes[name]; }
-  append(...nodes) { this.children.push(...nodes); }
+  append(...nodes) { for (const node of nodes) this.insertBefore(node, null); }
+  insertBefore(node, before) { // of an element or a text
+    if (node instanceof Element) {
+      node.parent?.children.splice(node.parent.children.indexOf(node), 1);
+      node.parent = this;
+    }
+    this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, node);
+  }
+  // Taken out, what has the keys loses them, as in Chrome.
+  remove() {
+    this.parent.children.splice(this.parent.children.indexOf(this), 1);
+    if (this.querySelectorAll("input").includes(document.activeElement)) document.activeElement.blur();
+  }
+  querySelectorAll(selector) {
+    const all = this.children.filter((node) => node instanceof Element).flatMap((node) => [node, ...node.querySelectorAll("*")]);
+    return selector === "*" ? all : all.filter((node) => (selector.startsWith(".") ? node.className === selector.slice(1) : node.tagName === selector.toUpperCase()));
+  }
   blur() { this.dispatchEvent(new Event("blur")); }
   select() {}
   contains(node) { return node === document.activeElement; } // what has the keys is in every part of the page
   replaceChildren(...nodes) { this.children = nodes; }
 }
-globalThis.document = { createElement: () => new Element(), getElementById: () => new Element() };
-const { entry, fieldNote, measure } = await import("../web/dom.js");
+globalThis.document = { createElement: (tag) => new Element(tag), getElementById: () => new Element() };
+const { entry, fieldNote, keyed, measure } = await import("../web/dom.js");
 const { MoveFeedback } = await import("../web/hands.js");
 const { Inspector } = await import("../web/inspector.js");
 const { elevationView } = await import("../web/plan.js");
@@ -207,7 +223,7 @@ test("what is typed in a size is taken or stays with the reason", async () => {
   // is taken for that on closing; with that gone (the unit, its fronts, the plan it was of), the colour goes too, not to
   // what is in its place now.
   const unit = (index) => ({ type: "module", run: 0, index }), taken = [], same = (ref) => ref, own = (index) => ownTarget("fronts", unit(index));
-  const board = Object.assign(Object.create(Finishes.prototype), { asked: new Map(), note: { left() {} }, from: { focus() {} }, preview() {}, show() {},
+  const board = Object.assign(Object.create(Finishes.prototype), { asked: [], note: { left() {} }, from: { focus() {} }, preview() {}, show() {},
     session: { layout: { ownTargetOf: (surface, ref) => ref && ref.index < 2 ? ownTarget(surface, ref) : null } } }); // unit 2 has no fronts: a washer
   board.code = entry(code, { read: (value) => ({ value }), commit: async (value) => { taken.push([board.surface, value]); } });
   for (const [target, now, project, want] of [[own(0), () => null, 1, []], [own(2), same, 1, []], ["fronts", same, 2, []],
@@ -224,4 +240,39 @@ test("what is typed in a size is taken or stays with the reason", async () => {
     board.close();
     assert.deepEqual([taken, board.surface], [want, null]);
   }
+});
+
+// A size typed and not taken yet in a field of the plan's own (the room's), as another plan comes in place of it and its
+// fields go (keyed): the field losing the keys as it goes asks nothing of the plan that came. One that stays is taken.
+test("a size typed in a field that goes with its plan asks nothing", async () => {
+  const asked = [], box = new Element(), note = fieldNote();
+  const width = (project) => ({ key: `${project}:width`, make: () => measure({ label: "Width", range: () => [1.6, 12], note, commit: async (size) => { asked.push([project, size]); } }), show: (field) => field.show(3.6) });
+  const typed = (text) => { const input = box.children[0].children[1].children[0]; input.value = text; input.dispatchEvent(new Event("input")); document.activeElement = input; return input; };
+  keyed(box, [width(1)]);
+  typed("4200");
+  keyed(box, [width(1)]); // the same plan, changed
+  document.activeElement.blur();
+  typed("4300");
+  keyed(box, [width(2)]); // another
+  await new Promise((done) => { setTimeout(done); });
+  assert.deepEqual(asked, [[1, 4.2]]);
+});
+
+// The room, the buttons and the board show the choices not answered yet at once and in the order made, as the plan will
+// make them: a thing's first finish of its own too; one for all after it takes it away, one of its own after that brings
+// one back, shown over the one for all even where the model has it so for all.
+test("finishes chosen and not answered yet show at once, in the order made", () => {
+  const own = ownTarget("fronts", { type: "module", run: 0, index: 0 }), other = ownTarget("fronts", { type: "module", run: 0, index: 1 }), layers = [];
+  const spec = { finishes: { fronts: { texture: "oak" } }, room: { openings: [] }, items: [], runs: [{ modules: [{ kind: "drawers" }, { kind: "doors", finishes: { fronts: { colour: "#000000" } } }] }] };
+  const board = Object.assign(Object.create(Finishes.prototype), { session: { spec }, modelled: () => ({ spec }), viewer: { aheadFinishes: (layer) => layers.push(layer) }, material: (finish) => finish, asked: [] });
+  const colour = (colour) => () => ({ colour }), seen = () => { board.ahead(); return [board.shown(own), board.owned(own), board.shown(other), layers.at(-1)]; };
+  board.asked = [{ target: own, how: colour("#00aa00") }];
+  assert.deepEqual(seen(), [{ colour: "#00aa00" }, true, { colour: "#000000" }, { [own]: { colour: "#00aa00" } }]);
+  board.asked = [...board.asked, { target: "fronts", how: colour("#aa0000") }];
+  assert.deepEqual(seen(), [{ colour: "#aa0000" }, false, { colour: "#aa0000" }, { fronts: { colour: "#aa0000" } }]); // the other's own gone, the one for all shows on it
+  board.asked = [...board.asked, { target: own, how: colour("#0000aa") }];
+  assert.deepEqual(seen(), [{ colour: "#0000aa" }, true, { colour: "#aa0000" }, { fronts: { colour: "#aa0000" }, [own]: { colour: "#0000aa" } }]);
+  board.asked = [...board.asked, { target: own, how: () => ({ texture: "oak" }) }]; // its own as the model has them all
+  assert.deepEqual(seen(), [{ texture: "oak" }, true, { colour: "#aa0000" }, { fronts: { colour: "#aa0000" }, [own]: { texture: "oak" } }]);
+  assert.deepEqual(spec.runs[0].modules[0], { kind: "drawers" }); // the plan itself waits for the answers
 });

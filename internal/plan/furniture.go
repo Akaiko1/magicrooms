@@ -404,8 +404,8 @@ func (a *Analysis) inWayOfPiece(cat *catalog.Catalog, p piece) *Keepout {
 }
 
 // Fixture is what stands in the kitchen that a bar counter's top could run into though a unit's body is clear of it: a
-// water riser up to the ceiling, a sink's tap over the worktop; the floor it takes, from Z0 to Z1. The page keeps a
-// counter off them as checkFurniture does (edit.js, clashes).
+// water riser up to the ceiling, what stands on a unit's worktop (onWorktop: a sink's tap, a hob's top); the floor it
+// takes, from Z0 to Z1. The page keeps a counter off them as checkFurniture does (edit.js, clashes).
 type Fixture struct {
 	Name    string      `json:"name"`
 	Ref     *Ref        `json:"ref"` // the opening or unit it belongs to
@@ -426,8 +426,9 @@ func (a *Analysis) fixtures(cat *catalog.Catalog, spec *Spec) []Fixture {
 		out = append(out, Fixture{a.theOpening(cat, spec, i), refOpening(i), geom.Circle(centre, radius, LegCorners), 0, a.ceiling})
 	}
 	for _, p := range a.Placed {
-		for _, b := range p.taps(cat) {
-			out = append(out, Fixture{"the tap of the " + lower(p.Name), refUnit(&p), b.outline, b.z0, b.z1})
+		what, bodies := p.onWorktop(cat)
+		for _, b := range bodies {
+			out = append(out, Fixture{"the " + what + " of the " + lower(p.Name), refUnit(&p), b.outline, b.z0, b.z1})
 		}
 	}
 	return out

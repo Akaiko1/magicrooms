@@ -253,6 +253,30 @@ test("a unit snapped back to its start explains the refusal on drag, drop, step 
   assert.equal(await tangled.edits.step(ref, null, () => 0.05), null);
 });
 
+// A hob placed freely at a wall takes the hood over it along with it, dragged or stepped by the keys, as one of the wall's
+// run does; taken off the wall, it leaves the hood where it is. An island's hobs at a wall do the same, each hood alone.
+test("a hob placed freely at a wall or in an island takes its hood with it along the wall, not off it", async () => {
+  const hood = (session) => session.spec.runs[0].modules[0].at, hob = unit(1, 0), near = (a, b) => Math.abs(a - b) < 1e-6;
+  const { session, edits } = await open([{ wall: 0, modules: [m("chimney_hood", 0.6, 1.5)] }, { wall: -1, free: true, origin: { x: 1.5, y: 0.02 }, angle: 0, modules: [m("cooking", 0.6, 0, { height: 0.9 })] }]);
+  assert.equal(await edits.step(hob, { x: 0.3, y: 0 }), null);
+  assert.ok(near(hood(session), 1.8), `stepped, the hood at ${hood(session)}`);
+  const layout = session.layout, drag = (x, y) => layout.drag({ module: layout.moduleAt(hob), from: hob, grab: 0.3, point: { x, y }, metresPerPixel: 0.003 });
+  assert.equal(await edits.drop(drag(2.4, 0.3), hob), null);
+  const along = session.spec.runs[1].origin.x;
+  assert.ok(Math.abs(along - 2.1) < 0.01 && near(hood(session), along), `dragged to ${along}, the hood at ${hood(session)}`);
+  assert.equal(await edits.drop(session.layout.drag({ module: session.layout.moduleAt(hob), from: hob, grab: 0.3, point: { x: 2.4, y: 1.6 }, metresPerPixel: 0.003 }), hob), null);
+  assert.ok(near(hood(session), along) && session.spec.runs[1].origin.y > 1, `off the wall, the hood stays at ${hood(session)}`);
+  // An island at the wall, a hob at each end under a hood of its own: stepped along it, each hood that can goes with its
+  // hob, one a wall cabinet stands in the way of stays.
+  const island = { wall: -1, origin: { x: 0.6, y: 0.3 }, angle: 0, modules: [m("cooking", 0.6, 0), m("drawers", 0.6, 0.6), m("cooking", 0.6, 1.2)] };
+  for (const [cabinet, after] of [[false, [0.3, 1.5]], [true, [0.3, 1.2, 1.8]]]) {
+    const walled = await open([{ wall: 0, modules: [m("chimney_hood", 0.6, 0.6), ...(cabinet ? [m("wall_cabinet", 0.6, 1.2)] : []), m("chimney_hood", 0.6, 1.8)] }, island]);
+    assert.equal(await walled.edits.step({ type: "run", run: 1 }, { x: -0.3, y: 0 }), null);
+    const ats = walled.session.spec.runs[0].modules.map((h) => h.at);
+    assert.ok(ats.length === after.length && ats.every((a, i) => near(a, after[i])), `with${cabinet ? "" : "out"} the cabinet: ${ats}`);
+  }
+});
+
 test("a counter only marks the units in the way of its brackets when none can hold it; one on nothing moves as it is", async () => {
   const counter = { kind: "bar", model: "counter_160", x: 2.9, y: 0.25, angle: 0, height: 0.918, legs: 0, chairs: [] };
   for (const count of [1, 2]) {
@@ -593,11 +617,12 @@ test("what is refused, and a server that does not answer, leave the plan as it w
   const steps = session.history.length, onFloor = await Promise.all([edits.free(unit(0, 0), true), edits.unitAt(unit(0, 0), 0.4), edits.unitOff(unit(0, 0), 0.05)]);
   assert.deepEqual([onFloor[0], ...onFloor.slice(1).map((why) => /on the floor by now/.test(why)), session.history.length], [null, true, true, steps + 1]);
   // A change is made to the plan it was asked of: the kitchen's finish asked as an undo brings the plan before back is
-  // refused there; asked after, it is made. Waiting for what was asked (settled) is no change.
+  // refused there; asked after, it is made. Waiting for what was asked (settled) says so too: what waited (a save, a
+  // click in the tray) is not to be done to the plan that came in place of the one it was asked of.
   const theirs = session.spec.finishes.fronts;
   await session.run({ plan: () => ({ path: "/api/new", body: { shape: "rectangle" } }) });
   const fronts = () => edits.finish("fronts", () => ({ colour: "#123456" }));
   const crossed = await Promise.all([session.undo(), fronts(), session.settled()]);
-  assert.deepEqual([crossed[0], /asked of the plan open before/.test(crossed[1]), crossed[2], session.spec.finishes.fronts], [null, true, null, theirs]);
-  assert.deepEqual([await fronts(), session.spec.finishes.fronts], [null, { colour: "#123456" }]);
+  assert.deepEqual([crossed[0], ...crossed.slice(1).map((why) => /asked of the plan open before/.test(why)), session.spec.finishes.fronts], [null, true, true, theirs]);
+  assert.deepEqual([await fronts(), session.spec.finishes.fronts, await session.settled()], [null, { colour: "#123456" }, null]);
 });

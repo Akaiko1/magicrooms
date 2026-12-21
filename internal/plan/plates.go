@@ -7,18 +7,31 @@ import (
 	"github.com/Akaiko1/magicrooms/internal/catalog"
 )
 
-// Gangs is how many sockets or keys a socket's or a switch's plate has in a row: one to each square of its height.
-func Gangs(o Opening) int { return max(1, int(math.Round(o.Width/o.Height+1e-9))) }
+// Gangs is how many sockets or keys a socket's or a switch's plate has in a row: one to each square of its height, so
+// many at most (mostGangs).
+func Gangs(o Opening) int {
+	n := math.Round(o.Width/o.Height + 1e-9)
+	if !(n >= 1) { // narrower than high, or no size at all
+		return 1
+	}
+	return int(math.Min(n, mostGangs))
+}
+
+// mostGangs bounds the work of drawing and listing a plate, not a rule: no plate made has so many in a row (Spec.Check
+// lets any height above nothing through).
+const mostGangs = 100
 
 // plateAdvice is the rule of sockets and switches: advice the arrangement does not go by (Score), as they are moved to
 // suit a kitchen rather than it to suit them.
 const plateAdvice = "plates"
 
-// checkPlates: a socket or a switch stays within reach: no unit stands before a switch (what of it a hand does not
-// reach past, solid, in front of it nearer the wall than a unit's back stands off one, sizes.wall_gap, or in the recess
-// it is in), nor before a socket but where a plug goes behind it (plugged). One that no unit covers whole (all its parts
-// before it together: whole), in the open over a sink's or a hob's worktop, keeps its distance along their wall from the
-// cut-out (rules.socket_to_sink, socket_to_hob). A unit of the wall round a corner stands before one by its side too.
+// checkPlates: a socket or a switch stays within reach: nothing fixed stands before a switch (what of a unit a hand does
+// not reach past, solid, or of a bar counter or a corner bench, in front of it nearer the wall than a unit's back stands
+// off one, sizes.wall_gap, or in the recess it is in), nor before a socket but a unit where a plug goes behind it
+// (plugged); nor is a switch where a door's leaf opening into the room stands before it (behindLeaf). One that nothing
+// covers whole (all the parts of one thing before it together: whole), in the open over a sink's or a hob's worktop,
+// keeps its distance along their wall from the cut-out (rules.socket_to_sink, socket_to_hob). A unit of the wall round a
+// corner stands before one by its side too.
 func (a *Analysis) checkPlates(cat *catalog.Catalog, spec *Spec) {
 	rules := cat.Kitchen.Rules
 	for i, o := range spec.Room.Openings {
@@ -28,21 +41,24 @@ func (a *Analysis) checkPlates(cat *catalog.Catalog, spec *Spec) {
 		s0, s1, z0, z1 := o.Offset, o.Offset+o.Width, o.Sill, o.Sill+o.Height
 		line, face := wallLine(a.Walls[o.Wall]), -Recessed(cat, spec.Room, i)
 		before := []body{rectBody(line.Rect(s0, s1, face, a.wallGap), z0, z1)}
-		covered, warned := false, false // covered whole by a unit; said to be out of reach
-		for _, unit := range a.units() {
-			var parts [][4]float64 // what of the unit stands before it: along its wall and up
-			for _, b := range unit.solid(cat) {
+		covered, warned := false, false // covered whole by one thing; said to be out of reach
+		for _, thing := range a.standing(cat) {
+			var parts [][4]float64 // what of it stands before the plate: along its wall and up
+			for _, b := range thing.bodies {
 				if !collide(before, []body{b}) {
 					continue
 				}
 				along, _ := line.within(b.outline, face, a.wallGap)
 				parts = append(parts, [4]float64{along.Lo, along.Hi, b.z0, b.z1})
-				if !warned && !(o.Kind == "socket" && plugged(*unit, z1)) {
-					a.about(i, o, a.note(Warning, plateAdvice, 0.3, "%s is behind the %s: out of reach", a.openingNamed(cat, spec, i), lower(unit.Name))).With = refUnit(unit)
+				if !warned && !(o.Kind == "socket" && thing.unit != nil && plugged(*thing.unit, z1)) {
+					a.about(i, o, a.note(Warning, plateAdvice, 0.3, "%s is behind the %s: out of reach", a.openingNamed(cat, spec, i), thing.name)).With = thing.ref
 					warned = true
 				}
 			}
 			covered = covered || whole(parts, s0, s1, z0, z1)
+		}
+		if door, ok := a.behindLeaf(spec, line, face, s0, s1, z0); ok && o.Kind == "switch" {
+			a.about(i, o, a.note(Warning, plateAdvice, 0.3, "%s is behind %s when it opens: put it on the handle side", a.openingNamed(cat, spec, i), a.theOpening(cat, spec, door))).With = refOpening(door)
 		}
 		if covered {
 			continue
@@ -74,6 +90,52 @@ func (a *Analysis) checkPlates(cat *catalog.Catalog, spec *Spec) {
 			}
 		}
 	}
+}
+
+// stander is a thing that may stand before a socket or a switch: what of it a hand does not reach past, what it is
+// called and how a check names it; a unit's, unit.
+type stander struct {
+	name   string
+	ref    *Ref
+	bodies []body
+	unit   *Placed
+}
+
+// standing are what may stand before a socket or a switch: the units (solid), then the bar counters and the corner
+// benches, fixed where they stand; a table, a chair or a stool is moved away.
+func (a *Analysis) standing(cat *catalog.Catalog) []stander {
+	var out []stander
+	for _, unit := range a.units() {
+		out = append(out, stander{lower(unit.Name), refUnit(unit), unit.solid(cat), unit})
+	}
+	for _, p := range a.furniture {
+		if p.name == barPiece || p.name == "bench" {
+			out = append(out, stander{p.name, refItem(p.item), p.bodies(cat), nil})
+		}
+	}
+	return out
+}
+
+// behindLeaf is the door (its place in the plan) whose leaf, opening into the room, would stand before a plate at a
+// wall's line (from s0 to s1 along it, at face off it), its bottom at z0: one beside the door's hinges, nearer them than
+// the leaf is wide, on the far side of the leaf standing open, whether on the door's wall or on one it opens up against,
+// and lower than its top.
+func (a *Analysis) behindLeaf(spec *Spec, line Line, face, s0, s1, z0 float64) (int, bool) {
+	for j, door := range spec.Room.Openings {
+		if !door.SwingsIn() || z0 >= door.Sill+door.Height-1e-9 {
+			continue
+		}
+		hinges, open, shut := door.Leaf(0)
+		wall := a.Walls[door.Wall]
+		at := wall.At(hinges.X, hinges.Y)
+		out, back := wall.At(open.X, open.Y).Sub(at), wall.At(shut.X, shut.Y).Sub(at)
+		for _, s := range []float64{s0, s1} {
+			if v := line.At(s, face).Sub(at); v.Dot(back) < 1e-9 && v.Dot(out) > -1e-9 && v.Len() < door.Width-1e-9 { // on the open leaf's line too, not at its tip
+				return j, true
+			}
+		}
+	}
+	return -1, false
 }
 
 // whole says whether parts (each from s0 to s1 along a wall, from z0 to z1 up it) together cover a stretch of the wall

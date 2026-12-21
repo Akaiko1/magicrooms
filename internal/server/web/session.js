@@ -10,7 +10,7 @@ export class Refusal extends Error {}
 
 const HISTORY = 100; // changes that can be undone
 const GONE = "It is no longer in the plan";
-const OTHER = "It was asked of the plan open before this one";
+export const OTHER = "It was asked of the plan open before this one";
 // NO_ANSWER is why a change was not made when the server did not say.
 export const NO_ANSWER = "The planner does not answer";
 
@@ -88,6 +88,7 @@ export class Session {
 
   async make(change) {
     while (this.holds.size) await this.held;
+    if (change.settle) return change.project === this.project ? null : OTHER;
     if (change.plan) {
       const asked = await change.plan();
       if (!asked) return null;
@@ -139,8 +140,9 @@ export class Session {
   // kept is what the history keeps of the plan as it is.
   kept() { return { spec: this.spec, notes: this.result.notes, project: this.project }; }
 
-  // settled answers once all that was asked before it is done: null, or NO_ANSWER.
-  settled() { return this.run({ change: () => {} }); }
+  // settled answers once all that was asked before it is done: null, NO_ANSWER, or OTHER when another plan has come in
+  // place of the one there was when it was asked: what was to be done to that one is not to be done to this.
+  settled() { return this.run({ settle: true }); }
 
   // fresh is the first error a result has and the plan did not, or has more of, "" for none: of any rule, or of the
   // room itself alone. A plan opened with one keeps it. One of two things in one place is of both, whichever it names.
