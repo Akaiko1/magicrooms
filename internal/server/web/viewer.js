@@ -5,7 +5,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { Kept, MAJOR, at, carry, dragged, keyOf, local, middle, partOf, radians, refOf, turnOf } from "./edit.js";
+import { Kept, MAJOR, at, carry, dragged, keyOf, local, middle, ownTarget, partOf, radians, refOf, turnOf } from "./edit.js";
 import { textureURL } from "./finishes.js";
 import { MOVE_GLYPH, MOVE_TITLE } from "./glyphs.js";
 
@@ -688,7 +688,9 @@ export class Viewer {
         geometry.setIndex(new THREE.BufferAttribute(decode(m.indices, Uint32Array), 1));
         const mesh = new THREE.Mesh(geometry);
         mesh.matrixAutoUpdate = false;
-        mesh.userData = { ref: refOf(o), info: { class: o.class, label: o.label, surface: o.surface, wall: o.wall }, material: m.material };
+        // A click changes the finished surface of what it is on: a bar counter's end panel its panels, not its top.
+        const surface = model.materials[m.material].surface || o.surface;
+        mesh.userData = { ref: refOf(o), info: { class: o.class, label: o.label, surface, wall: o.wall }, material: m.material };
         const glass = model.materials[m.material].opacity < 1;
         mesh.castShadow = !glass && o.class !== "ceiling" && o.wall < 0;
         mesh.receiveShadow = !glass;
@@ -717,14 +719,14 @@ export class Viewer {
   }
 
   // tryOn puts the layers on the meshes of their surfaces, the last over the first, each finish in a material of the
-  // mesh's own kind.
+  // mesh's own kind: a layer's finish of what the mesh is of (its own, ownTarget) over that of its surface.
   tryOn() {
     for (const mesh of this.meshes || []) {
-      const { surface } = this.model.materials[mesh.userData.material];
+      const { surface } = this.model.materials[mesh.userData.material], own = surface && ownTarget(surface, mesh.userData.ref);
       mesh.material = mesh.userData.own;
       for (const layer of this.layers) {
-        const fields = surface && layer?.finishes[surface];
-        if (fields) mesh.material = this.made(layer.built, mesh, fields);
+        const target = own && layer?.finishes[own] ? own : surface, fields = surface && layer?.finishes[target];
+        if (fields) mesh.material = this.made(layer.built, mesh, fields, target);
       }
       const { ref, info } = mesh.userData;
       const obstacle = ref || (info.class === "wall" ? { type: "wall", index: info.wall } : null);
@@ -732,10 +734,11 @@ export class Viewer {
     }
   }
 
-  // made is the material a mesh of the model has, made once for all meshes of its kind (its scene material and its
-  // class) in built: of its scene material, or of the finish fields of a layer in place of its own.
-  made(built, { userData: { material, info } }, fields = null) {
-    const key = `${material}|${info.class}`, source = this.model.materials[material];
+  // made is the material a mesh of the model has, made once for all meshes of its kind (its scene material, its class
+  // and the target of the finish it shows) in built: of its scene material, or of the finish fields of a layer in place
+  // of its own.
+  made(built, { userData: { material, info } }, fields = null, target = "") {
+    const key = `${material}|${info.class}|${target}`, source = this.model.materials[material];
     if (!built.has(key)) built.set(key, this.material(fields ? { ...source, file: undefined, texture: undefined, tint: undefined, ...fields } : source, info.class));
     return built.get(key);
   }

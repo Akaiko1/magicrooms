@@ -85,7 +85,6 @@ type Analysis struct {
 	Fixtures []Fixture    `json:"fixtures"` // what a bar counter keeps clear besides: the riser, the taps
 
 	ceiling   float64 // how high it is
-	clearance float64 // kept along the walls round a keepout
 	wallGap   float64 // the farthest a unit's back stands off its wall (sizes.wall_gap): of one standing free, too (Against)
 	furniture []piece // the tables, the chairs, the benches, the bar counters and the stools where they stand, by item
 }
@@ -95,7 +94,7 @@ func Analyse(cat *catalog.Catalog, spec *Spec) *Analysis {
 	walls := Walls(spec.Room)
 	// Lists stay lists when empty: the page reads them as such.
 	a := &Analysis{Outline: Outline(spec.Room), Walls: walls, Keepouts: keepouts(cat, spec, walls),
-		ceiling: spec.Room.Height, clearance: cat.Kitchen.Rules.DoorClearance, wallGap: cat.Kitchen.Sizes.WallGap,
+		ceiling: spec.Room.Height, wallGap: cat.Kitchen.Sizes.WallGap,
 		Lines: []Line{}, Placed: []Placed{}, Uppers: []Placed{}, Dining: []Dining{}, Benches: []Bench{}, Bars: []Bar{}, Checks: []Check{}}
 	niches := Niches(cat, spec.Room)
 	for r, run := range spec.Runs {
@@ -130,6 +129,7 @@ func Analyse(cat *catalog.Catalog, spec *Spec) *Analysis {
 	a.checkLandings(cat)
 	a.checkAisles(cat, spec)
 	a.checkBoilers(cat)
+	a.checkPlates(cat, spec)
 	a.checkFurniture(cat, spec)
 	for _, placed := range a.Placed {
 		switch placed.Kind.Row {
@@ -249,16 +249,17 @@ func (a *Analysis) checkRoom(cat *catalog.Catalog, spec *Spec) {
 
 // about says that a check is about an opening, and returns it.
 func (a *Analysis) about(i int, opening Opening, check *Check) *Check {
-	at := a.Walls[opening.Wall].At(opening.Offset+opening.Width/2, 0)
+	along, _ := opening.Middle()
+	at := a.Walls[opening.Wall].At(along, 0)
 	check.Opening, check.At = i, &at
 	return check
 }
 
 // checkOpenings: a stretch of a wall takes one opening through it, a window over a door being two; a door opening
 // into the room has room to, its leaf within the walls; a niche goes into no other, and what shares
-// its stretch at its heights stands in it whole, a window, a radiator or the riser, at its back; and nothing one stands
-// in the way through another, on any wall: a radiator before a door or an arch. A check of two openings is about both,
-// one check a pair.
+// its stretch at its heights stands in it whole, a window, a radiator, the riser, a socket or a switch, at its back; a
+// socket or a switch shares its stretch at its heights with nothing else; and nothing one stands in the way through
+// another, on any wall: a radiator before a door or an arch. A check of two openings is about both, one check a pair.
 func (a *Analysis) checkOpenings(cat *catalog.Catalog, spec *Spec) {
 	niches := Niches(cat, spec.Room)
 	for i, one := range spec.Room.Openings {
@@ -277,6 +278,8 @@ func (a *Analysis) checkOpenings(cat *catalog.Catalog, spec *Spec) {
 			case kind.Through() && otherKind.Through(), (recess || otherRecess) && geom.Shares(z0, z1, oz0, oz1) &&
 				(recess && otherRecess || kind.Clear == catalog.ClearPassage || otherKind.Clear == catalog.ClearPassage):
 				a.about(i, one, a.note(Error, "openings", 0.5, "%s shares a stretch of its wall with %s", a.openingNamed(cat, spec, i), a.theOpening(cat, spec, j))).With = refOpening(j)
+			case (kind.Clear == catalog.ClearPlate || otherKind.Clear == catalog.ClearPlate) && !recess && !otherRecess && geom.Shares(z0, z1, oz0, oz1):
+				a.about(i, one, a.note(Error, "openings", 0.5, "%s overlaps %s", a.openingNamed(cat, spec, i), a.theOpening(cat, spec, j))).With = refOpening(j)
 			case recess != otherRecess && geom.Shares(z0, z1, oz0, oz1) && NicheOf(cat, spec.Room, i) != j && NicheOf(cat, spec.Room, j) != i:
 				half, niche := i, j
 				if recess {
@@ -485,7 +488,7 @@ func (a *Analysis) checkAppliances(cat *catalog.Catalog, spec *Spec) {
 		}
 	}
 	for _, placed := range a.units() {
-		if least := cat.Kitchen.Sizes.Of(placed.Kind.Row).Width[0]; placed.Kind.Blind() {
+		if least := placed.Kind.Limits.Width[0]; placed.Kind.Blind() {
 			if _, door := a.Corner(cat, *placed); door.Len() < least-1e-6 {
 				a.add(Warning, "fit", least-door.Len(), placed, "The corner unit keeps %s for a door beside the run round the corner, %s or more wanted", mm(door.Len()), mm(least))
 			}
@@ -497,7 +500,8 @@ func (a *Analysis) checkAppliances(cat *catalog.Catalog, spec *Spec) {
 			if opening.Kind != "riser" {
 				continue
 			}
-			riser := a.Walls[opening.Wall].At(opening.Offset+opening.Width/2, 0)
+			along, _ := opening.Middle()
+			riser := a.Walls[opening.Wall].At(along, 0)
 			if d := riser.Dist(sink.Line.At((sink.S0+sink.S1)/2, 0)); d > cat.Kitchen.Rules.SinkToRiser {
 				a.add(Warning, "riser", d-cat.Kitchen.Rules.SinkToRiser, sink, "The sink is %s from the water riser: more than %s makes a long drain", mm(d), mm(cat.Kitchen.Rules.SinkToRiser))
 			}
@@ -849,10 +853,14 @@ func (a *Analysis) wrong() bool {
 	return slices.ContainsFunc(a.Checks, func(c Check) bool { return c.Severity == Error })
 }
 
-// Score is how badly the plan breaks the rules: what the arrangement keeps low.
+// Score is how badly the plan breaks the rules: what the arrangement keeps low. The advice on sockets and switches
+// (plateAdvice) is left out.
 func (a *Analysis) Score() float64 {
 	score := 0.0
 	for _, check := range a.Checks {
+		if check.Rule == plateAdvice {
+			continue
+		}
 		weight := 10.0
 		if check.Severity == Error {
 			weight = 1000

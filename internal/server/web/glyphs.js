@@ -28,6 +28,9 @@ export const OPENING_ICONS = {
   riser: '<circle cx="9" cy="9" r="4"/><path d="M9 2v3M9 13v3"/>',
   // A recess as seen from the room: the wall's opening, its back deeper in, its sides going in to it.
   niche: '<rect x="3" y="3" width="12" height="13"/><path d="M3 3l2.5 2.5h7L15 3M5.5 5.5V16M12.5 5.5V16"/>',
+  // A socket's plate with its round insert and two pins; a switch's with its rocker.
+  socket: '<rect x="3" y="3" width="12" height="12" rx="2.5"/><circle cx="9" cy="9" r="3.5"/><path d="M7.6 9h0M10.4 9h0"/>',
+  switch: '<rect x="3" y="3" width="12" height="12" rx="2.5"/><rect x="6.25" y="5.5" width="5.5" height="7" rx="1"/><path d="M6.25 9h5.5"/>',
 };
 // An arch's top, in a box of 24 by 24 as the door's ways are drawn: round (it rises) and flat.
 export const ARCH_TOPS = {

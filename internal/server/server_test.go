@@ -236,6 +236,9 @@ func TestOldPlans(t *testing.T) {
 				}
 			}
 		}
+		if finishes := was["finishes"].(map[string]any); finishes["panels"] == nil { // a bar's end panels, as its worktop then
+			finishes["panels"] = finishes["worktop"]
+		}
 		for what, missing := range map[string]string{"without its": lacks(opened.Spec, was, ""), "with another": lacks(was, opened.Spec, "")} {
 			if missing != "" {
 				t.Errorf("%s: opened %s %s", file, what, missing)

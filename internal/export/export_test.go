@@ -290,7 +290,12 @@ func furnished(t *testing.T) (*catalog.Catalog, *plan.Spec, *plan.Analysis, *sce
 		}
 	}
 	arch := cat.Openings["arch"]
-	spec.Room.Openings = append(spec.Room.Openings, plan.Opening{Kind: "arch", Wall: 3, Offset: 0.3, Width: arch.Width, Height: arch.Height, Rise: arch.Rise})
+	spec.Room.Openings = append(spec.Room.Openings, plan.Opening{Kind: "arch", Wall: 3, Offset: 0.3, Width: arch.Width, Height: arch.Height, Rise: arch.Rise},
+		// A double socket behind the fridge standing free, for its plug, half as wide again as high (the ratio a hair
+		// under 1.5 in floating point); a switch by the door; a single socket by the arch, a third wider than high.
+		plan.Opening{Kind: "socket", Wall: 1, Offset: 0.6, Width: 0.15, Height: 0.1, Sill: 0.3},
+		plan.Opening{Kind: "switch", Wall: 0, Offset: 1.15, Width: 0.08, Height: 0.08, Sill: 0.86},
+		plan.Opening{Kind: "socket", Wall: 3, Offset: 1.5, Width: 0.16, Height: 0.12, Sill: 0.3})
 	posts := 3
 	spec.Runs = []plan.Run{
 		{Wall: 1, Modules: []plan.Module{{Kind: "fridge", Width: 0.8, Depth: 0.73, At: 0.3, Gap: 0.1}, {Kind: "boiler", Width: 0.4, At: 1.3}}},
@@ -331,7 +336,13 @@ func TestDrawings(t *testing.T) {
 		}, []string{`<polygon class="triangle"`}},
 		// The radiator under wall C's window is under the half-moon's top: dashed over it, to pick.
 		{"furnished", furnished, []string{`data-item="2"><title>Bar counter<`, `<ellipse class="table"`, `<circle class="upper"`, `<polyline class="overhang"`, `<polygon class="way"`,
-			`<g class="opening" data-opening="2"><polygon class="overhang"`}},
+			`<g class="opening" data-opening="2"><polygon class="overhang"`, `<g class="opening socket" data-opening="5">`, `<g class="opening switch" data-opening="6">`}},
+		{"furnished, measured from the right", func(t *testing.T) (*catalog.Catalog, *plan.Spec, *plan.Analysis, *scene.Scene) {
+			cat, spec, _, _ := furnished(t)
+			spec.MeasureFrom = plan.MeasureRight
+			a := plan.Analyse(cat, spec)
+			return cat, spec, a, scene.Build(cat, spec, a)
+		}, nil},
 		{"with corner units of two walls and a blind one on the wall", func(t *testing.T) (*catalog.Catalog, *plan.Spec, *plan.Analysis, *scene.Scene) {
 			cat, spec, a, _ := kitchen(t)
 			at := a.Walls[0].Length - 0.9
@@ -451,10 +462,22 @@ func checkDrawings(t *testing.T, build func(*testing.T) (*catalog.Catalog, *plan
 		if strings.Contains(elevation, "<title>"+cat.Class("stool").Name+"<") {
 			t.Errorf("the elevation of wall %s draws a bar stool", plan.WallName(i))
 		}
-		// The page selects a door or a window clicked on an elevation by its group's id.
+		// The page selects a door or a window clicked on an elevation by its group's id. A socket or a switch is sized
+		// by its middle, along the wall from the corner the plan measures from and up from the floor.
 		for k, opening := range spec.Room.Openings {
 			if opening.Wall == i && !strings.Contains(elevation, fmt.Sprintf(`class="face-group" data-run="-1" data-index="-1" data-opening="%d"`, k)) {
 				t.Errorf("the %s %d on wall %s has no face group of its own on the elevation", opening.Kind, k, plan.WallName(i))
+			}
+			if opening.Wall != i || cat.Openings[opening.Kind].Clear != catalog.ClearPlate {
+				continue
+			}
+			size := func(metres float64) string { return fmt.Sprintf(">%d</text>", int(math.Round(metres*1000))) }
+			along := a.Walls[i].Length - opening.Offset - opening.Width/2 // from its left corner as seen from the room
+			if spec.MeasureFrom == plan.MeasureRight {
+				along = opening.Offset + opening.Width/2
+			}
+			if !strings.Contains(elevation, size(along)) || !strings.Contains(elevation, size(opening.Sill+opening.Height/2)) {
+				t.Errorf("the elevation of wall %s does not size the %s %d by its middle", plan.WallName(i), opening.Kind, k)
 			}
 		}
 	}
@@ -723,8 +746,48 @@ func TestPlacedFreelyAtAWall(t *testing.T) {
 // as far off its wall too, an appliance given sizes of its own and a table as they are now, not as their models
 // came; a name the fonts cannot write all of still makes them.
 func TestDocuments(t *testing.T) {
-	cat, spec, a, sc := furnished(t)
+	cat, spec, a, _ := furnished(t)
 	spec.Name = "Кухня 厨房"
+	// The bar counter's worktop of its own: in the model on its own, listed; its own end panels, which its posts do not
+	// show, neither.
+	spec.Items[2].Finishes = map[string]catalog.Finish{"worktop": {Colour: "#a3b096"}, "panels": {Colour: "#c9c2b6"}}
+	sc := scene.Build(cat, spec, a)
+	worktops := map[string]bool{}
+	for _, o := range sc.Objects {
+		for _, m := range o.Meshes {
+			if surface := sc.Materials[m.Material].Surface; surface == "worktop" || surface == "panels" {
+				worktops[fmt.Sprintf("%d %s", o.Item, m.Material)] = true
+			}
+		}
+	}
+	if own := sc.Materials["worktop@item:2"]; !maps.Equal(worktops, map[string]bool{"2 worktop@item:2": true}) || !own.Own || own.Colour != "#a3b096" {
+		t.Errorf("the worktops and end panels of the model %v, the bar's own %+v", worktops, own)
+	}
+	// Drawers' own fronts likewise, but not a backsplash of their own: the backsplash over them is the kitchen's. A click
+	// on a part of no finish changes the drawers' fronts, and nothing of a washing machine, which has none.
+	drawers, _ := plan.NewSpec(cat, "rectangle")
+	drawers.Room.Openings, drawers.Items = nil, nil
+	drawers.Runs = []plan.Run{{Wall: 0, Modules: []plan.Module{{Kind: "drawers", At: 0.6, Width: 0.6,
+		Finishes: map[string]catalog.Finish{"fronts": {Colour: "#a3b096"}, "backsplash": {Colour: "#c9c2b6"}}}, {Kind: "washer", At: 1.2, Width: 0.6}}}}
+	splashed := scene.Build(cat, drawers, plan.Analyse(cat, drawers))
+	used, clicked := map[string]bool{}, map[string]string{}
+	for _, o := range splashed.Objects {
+		if o.Run == 0 && (o.Class == "base_cabinet" || o.Class == "washer") {
+			clicked[o.Class] = o.Surface
+		}
+		for _, m := range o.Meshes {
+			if surface := splashed.Materials[m.Material].Surface; surface == "fronts" || surface == "backsplash" {
+				used[m.Material] = true
+			}
+		}
+	}
+	listed := ownFinishes(cat, drawers, plan.Analyse(cat, drawers))
+	if !maps.Equal(used, map[string]bool{"fronts@module:0:0": true, "backsplash": true}) || len(listed) != 1 || !strings.Contains(listed[0][0], "fronts") {
+		t.Errorf("the drawers' fronts and backsplash in the model %v, listed %v", used, listed)
+	}
+	if !maps.Equal(clicked, map[string]string{"base_cabinet": "fronts", "washer": ""}) {
+		t.Errorf("a click on a part of no finish changes %v", clicked)
+	}
 	for _, corner := range []string{plan.MeasureLeft, plan.MeasureRight} {
 		spec.MeasureFrom = corner
 		documents, err := Documents(cat, spec, a, sc, time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC))
@@ -752,11 +815,20 @@ func TestDocuments(t *testing.T) {
 		}
 		want := []string{"Scale 1:", "Кухня ??", fmt.Sprintf("Sheet %d of %d", len(a.Walls), len(a.Walls)), "From the " + corner, "Corner bench", "Island",
 			fmt.Sprintf("B %d 100 800 730", int(math.Round(fridge*1000))), "Oval table 900 × 600",
-			"Half-moon bar counter, 3 × post 1600 × 800, 400 deep 1050 3"}
+			"Half-moon bar counter, 3 × post 1600 × 800, 400 deep 1050 3", "Finishes of their own", "Furniture No. 3, worktop Sage", "Sockets and switches"}
 		for i, o := range spec.Room.Openings {
 			distance := o.Offset // from the wall's start, its right corner as seen from the room
 			if corner == plan.MeasureLeft {
 				distance = a.Walls[o.Wall].Length - o.Offset - o.Width
+			}
+			if o.Kind == "socket" || o.Kind == "switch" { // by its middle, along the wall and up
+				what := cat.Openings[o.Kind].Name
+				if o.Width == 0.15 { // the double one of the fixture
+					what += ", 2 in a row"
+				}
+				want = append(want, fmt.Sprintf("%d %s %s %d %d %d", i+1, what, plan.WallName(o.Wall), int(math.Round((distance+o.Width/2)*1000)),
+					int(math.Round((o.Sill+o.Height/2)*1000)), int(math.Round(o.Width*1000))))
+				continue
 			}
 			want = append(want, fmt.Sprintf("%d %s %s %d %d", i+1, cat.Openings[o.Kind].Name, plan.WallName(o.Wall), int(math.Round(distance*1000)), int(math.Round(o.Width*1000))))
 		}
@@ -766,6 +838,9 @@ func TestDocuments(t *testing.T) {
 			if !strings.Contains(all, s) {
 				t.Errorf("measured from the %s, the documents have no %q", corner, s)
 			}
+		}
+		if strings.Contains(all, "No. 3, bar end panels") {
+			t.Error("the specification lists end panels the bar counter does not show")
 		}
 		if strings.Contains(all, "Small table") {
 			t.Error("the specification names the oval table as its model came")

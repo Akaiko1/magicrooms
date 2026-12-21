@@ -41,12 +41,16 @@ How the planner behaves in detail, what it writes, and what you can change in it
 | SVG | Scalable Vector Graphics: the plan and the elevations |
 | UV | texture coordinates of a surface; here in metres, so a texture keeps its real size |
 | SP | Svod Pravil, a Russian code of practice: the source of one boiler distance |
+| BS | British Standard: BS 7671, the UK wiring rules, sets no distance from a socket to a sink |
+| DIN | Deutsches Institut für Normung, the German standards body: DIN 18015-3 gives the height of sockets over a worktop |
+| ECA | Electrical Contractors' Association (UK): a source of the distance from a socket to a sink |
+| UK | United Kingdom |
 | WM | washing machine, as the plan labels it |
 | XYZ | the point cloud as text, a point per line |
 | YAML | YAML Ain't Markup Language: the catalog's files |
 | Elevation | a wall drawn as seen from inside the room, with what stands and hangs on it |
 | Landing | free worktop beside the sink, the hob or the fridge |
-| Opening | a door, an arch, a window, a radiator, the water riser or a recess: what stands in a wall |
+| Opening | a door, an arch, a window, a radiator, the water riser, a recess, a socket or a light switch: what stands in a wall |
 | Recess | a niche in a wall, of its own width, height, bottom and depth: a window, a radiator or the riser in it stands at its back, a tall unit or an appliance may stand in it from the floor. Not the room shape *Niche*, a bay of the room |
 | Plan cut | the height the plan is drawn at, 1200 mm: a recess across it is drawn cut through the wall, any other dashed |
 | Run | the units along one wall, or an island |
@@ -108,11 +112,12 @@ numbers it showed then.
 Doors, arches, windows, radiators and the water riser stand in a wall, at a distance from its corner,
 each in its own sizes. *Opens* is how a door opens, drawn as the plan draws it: into the room or out of it,
 with its hinges on one side or the other. An arch has a *rise*: how high its curve goes over its
-straight sides, 0 for a flat top. A new window comes with a radiator under it, in its middle and no wider
+straight sides, 0 for a flat top; it is a hole in the wall, with no leaf and no boards round it. A window's
+*From the floor* is how high its sill is, beside *From the left* under *At the wall*. A new window comes with a radiator under it, in its middle and no wider
 than it, where there is room for one: at the wall, or at the back of a recess under the window that holds
 it whole.
 
-A *Recess* is a niche in a wall: its *Width*, its *Height*, its *Bottom* (from the floor) and its *Depth*
+A *Recess* is a niche in a wall: its *Width*, its *Height*, *From the floor* (its bottom) and its *Depth*
 into the wall, up to 1200 mm, are yours to set. A window, a radiator or the riser that stands within its
 stretch and its heights stands at its back, as deep in the wall as it is: a window in a niche, a radiator
 under it in the niche, a pipe in a chase. One that stands half in it is an error. Moved, a recess takes
@@ -134,7 +139,9 @@ from the floor to its sill, is the old cold cupboard of many flats. The plan dra
 the wall when it crosses the plan's height (1200 mm, `plan_cut` in `rooms.yaml`), else dashed; 3D shows
 it as a niche; the elevations its mouth, with what stands in it, and its heights.
 
-A door keeps its opening and its swing clear, an arch its opening. A window keeps its glass clear from
+A door keeps its opening and its swing clear, an arch its opening. The units along the walls keep 100 mm
+from a door's sides and from a radiator (`rules.door_clearance` in `kitchen.yaml`), and stand up to an
+arch's sides (`aside` of an opening in `rooms.yaml`). A window keeps its glass clear from
 the sill up: a tall unit or a wall cabinet stands beside it, up to its edge, not in front of it. A base
 run of its own wall stands under it; where its worktop rises over the sill, the plan warns
 (`rules.window_sill_over_worktop` in `catalog/kitchen.yaml` warns of one nearer the sill than that). A
@@ -145,6 +152,28 @@ may hang under a window, but not in a door's swing or before an arch, round the 
 that opens into the room needs room for its leaf to swing: by a corner cut off, a wall past it may lean
 over the door. A new door goes where its leaf clears the walls, unless that would put it before a unit or
 furniture. The sink goes near the riser.
+
+A *Socket* and a *Light switch* are plates on the wall, 80 mm square: a new socket hangs 1060 mm off the
+floor to its bottom (1100 mm to its middle, over the worktop), a switch 860 mm (900 mm to its middle). A
+wider plate has more sockets or keys in a row, one to each square of its height (its width over its height,
+rounded), so a socket 160 × 80 mm is a double one and one 160 × 120 mm a single one.
+Their fields are those of any opening: *From the left* and *From the floor* are to the plate's edge and its
+bottom. A plate keeps nothing clear: units stand before it, and it can go behind them. It does not share
+its stretch of the wall at its heights with another opening, but for a recess it stands in whole, at the
+recess's back. The plan warns of a switch with a unit before it, and of a socket with a unit before it, as out of
+reach, except where a plug goes behind a unit: under a base unit's worktop (for that unit or an appliance
+beside it), behind a hood (in its cover) and behind a fridge standing free. A unit is before a plate when
+it stands in front of it nearer the wall than a unit's back may stand off a wall (`sizes.wall_gap`), or in
+the recess the plate is in; a unit of the wall round a corner too, by its side. Of an open shelf only its
+board counts, of a chimney hood its canopy and chimney. A plate that no one unit before it covers whole
+(two units side by side that cover it between them do not hide it), in the open over a sink's or a hob's
+worktop, is warned of when it is nearer the cut-out along the wall than 300 mm from a sink and 200 mm from
+a hob (`rules.socket_to_sink` and `rules.socket_to_hob` in `kitchen.yaml`). The plates
+are moved to suit the kitchen, not it to suit them: the arrangement does not go by this advice, and adding,
+moving or deleting a plate does not lay an arranged kitchen out anew. The plan
+draws a socket as a cup on the wall and a switch as a ring with its lever, over the units; the elevations
+draw the plates with their sockets and keys, and size each by its middle, along the wall and up; the
+specification lists them by their middles, for the electrician.
 
 A size that cannot be taken stays in its field with the reason under it, until you change it or press
 `Esc`.
@@ -179,7 +208,11 @@ A size that cannot be taken stays in its field with the reason under it, until y
 them, one press each. A base unit's height includes its worktop. Changing it leaves the unit in place
 and turns on *Placed freely* for that unit alone. Move it under a counter, or line it up with an island
 and turn off *Placed freely* to join it. Corners that need two walls keep the usual worktop height.
-The planner warns if a built-in appliance needs more height. A change of worktop height ends the
+The planner warns if a built-in appliance needs more height. A built-in fridge's column takes any height
+from 500 to 3000 mm (`heights` of `fridge_column` in `modules.yaml`); its models are the niche heights
+built-in fridges come in, from 88 to 178 cm, and the fronts follow the model: a door
+as high as the fridge, a freezer's door under it on the tall ones, a door or a panel over it up to the
+column's top. A change of worktop height ends the
 continuous landing area beside a sink or appliance.
 
 As you type a size for a unit or furniture, the view shows its proposed outline. If it cannot fit,
@@ -246,7 +279,8 @@ away with its units. *Start from a layout*, *Island* arranges one by itself in a
 **Placed freely.** Tick *Placed freely* under a floor unit's place in the inspector, and it stands
 where it is, taken off its wall or out of its island: by a radiator, a window or a pipe, at any
 distance from the wall. It no longer lines up with anything: dragged or moved with the arrow keys, it
-goes where you put it, in cells of 50 mm (10 mm with `Alt`), keeps the way it faces, joins no wall or
+goes where you put it, in cells of 50 mm (10 mm with `Alt`), up to what is in its way (see *Up against
+what is in the way*), keeps the way it faces, joins no wall or
 island, and no unit dropped beside it joins it. Its worktop is no deeper than the unit, with no seating
 overhang. It still keeps out of the walls, the other units, the furniture and a door's swing, and
 *Rotate* turns it where it stands. Standing with its back along a wall, no farther off it than *Off the
@@ -285,6 +319,19 @@ angle, such as a bay's or a chamfer's, takes a blind unit only: L-shaped and dia
 corners are not made yet.
 The plan draws the unit's shape, the elevations of both walls show the arm along each, and the
 specification names both walls.
+
+**Up against what is in the way.** A table, a bench, a bar counter, a chair, an island or a unit placed
+freely, dragged or moved with the arrow keys, goes as far as it stands clear and stops up against what is
+in its way: a wall, a unit, other furniture, a door's way. It stands there flush, and the view says what
+stopped it and marks it; moved on into it, it is refused for that. Dragged, it follows the pointer: within
+10 pixels of a place where it would stand flush (`edit.magnet` in `kitchen.yaml`) it goes there; dragged
+into something, it goes as near the pointer as it stands clear, into a gap just as wide as it or a corner
+just as big too, flush with both sides (a counter's end panels round a unit as well); a bar counter with no
+legs of its own goes no further than it is held up, within its brackets' reach of a wall or on a unit. A
+unit placed freely moves in whole cells from where it stands, so that one up against a wall off the grid
+slides along it. With `Alt` there is no pull, only the 10 mm steps: dragged into something, it stops on
+their way, flush with it. A bar counter's top may reach over the units: it stops at a unit's edge first,
+and moved on, it goes over it, up to its legs.
 
 **Tables and their chairs.** A table is rectangular, oval or round (*Shape*), in any size you type. It
 moves over the floor in cells of 50 mm and turns by 90°, its chairs with it. Each chair also moves on its
@@ -350,7 +397,7 @@ and one with no room left goes to the next free place. *Delete* takes the counte
 closer than 100 mm sideways and when less than 700 mm is free in front of it. These are planning
 distances: the boiler's manual and the local gas rules decide.
 
-**Doors, arches, windows, radiators and the riser** slide along their wall, in 3D and on the plan, in
+**Doors, arches, windows, radiators, the riser, sockets and switches** slide along their wall, in 3D and on the plan, in
 cells of 50 mm (10 mm with `Alt`), lining up with the wall's ends and the other openings' edges, with the
 distance to the wall's ends beside them. Their fields are the same in the *Room* tab and in the
 inspector.
@@ -360,7 +407,13 @@ its model and its finishes. Rules the selection breaks are listed under them.
 
 **Finishes.** Double-click a surface in 3D, click a wall or the floor, use a unit's finish in the
 inspector, or the *Finishes* tab. A board of samples opens: textures for that surface, colours, and any
-other colour typed in. With a texture chosen a colour does one of two things, as the switch over them
+other colour typed in. The *Finish* of what is selected changes *This one* or *All*, as the switch beside it
+says; a double click in 3D does the same. *This one* gives that unit, table, bench or bar counter a finish
+of its own, the others staying as they are; its button says whether the one it shows is its own or the
+kitchen's, and *Use the kitchen's finishes* takes its own ones away. *All* and the *Finishes* tab give
+every one the same finish, their own ones of that surface going. A bar counter on end panels has their
+finish apart from its top's (*Bar end panels*); a plan saved before has them in its worktop's. The
+specification lists the finishes of their own. With a texture chosen a colour does one of two things, as the switch over them
 says: *Recolour the texture* keeps its grain, joints and pattern in the new colour, *Plain colour* takes
 the texture away. Hovering over a sample tries it on the 3D view; clicking it applies it. The files saved
 have the recoloured texture too.
@@ -387,9 +440,9 @@ have the recoloured texture too.
 | click a face on an elevation | select what it is of |
 | drag the ● at a selected unit's edge (plan) | its width, snapping to the widths it comes in; any in 10 mm steps with `Alt` |
 | drag the ✥ over an island | move the whole island, in 50 mm cells |
-| drag a table, a bench or a bar counter | move it over the floor, a table with its chairs and a counter with its stools, in 50 mm cells |
-| drag a chair or a stool | move it on its own, in 50 mm cells |
-| drag a door, an arch, a window, a radiator or the riser | slide it along its wall |
+| drag a table, a bench or a bar counter | move it over the floor, a table with its chairs and a counter with its stools, in 50 mm cells, up to what is in its way |
+| drag a chair or a stool | move it on its own, in 50 mm cells, up to what is in its way |
+| drag a door, an arch, a window, a radiator, the riser, a socket or a switch | slide it along its wall |
 | drag the room (3D), right-drag, scroll | turn, pan, zoom |
 | drag the paper, scroll (plan) | pan, zoom |
 | double-click a surface (3D) | its finishes |
@@ -422,7 +475,7 @@ and offers it as a file.
 |---|---|
 | `<name>.kitchen.json` | the plan as JSON: what it plans (`space`), room, layout, finishes, the runs (each unit's kind, width, `at`: where it starts along its wall from the wall's start, its right corner as seen from the room, metres, and `model`: its appliance's; `free: true` on an island's run of one unit placed freely), the tables with their models and `chairs`, the benches, the bar counters (`kind: "bar"`) with their models and `chairs`, their stools. An opening's `offset` is from the wall's start too, whatever `measure_from` says |
 | `<name>.glb` | the 3D model, glTF 2.0, y up, metres. Its nodes are named `<part> (<class>)`, and each node's extras hold the class key and id. Textures are embedded and tile at their real size |
-| `<name>_plan.pdf`, `<name>_elevations.pdf`, `<name>_specification.pdf` | the project's documents to print: the plan on an A3 sheet and each wall's elevation on one of its own, at the largest scale of the GOST 2.302 series that fits (all the walls at one), with the rows of sizes from the corner; the specification on A4: the room; each unit with what it holds (its appliance, and the one it holds besides, such as an oven under a hob), its wall (both, for a corner unit against two; for a unit placed freely, the wall it stands at; *Island* or *Placed freely* off the walls), its distance from the corner (less than nothing for one that runs past the wall's end), how far off the wall it stands and its sizes, an open shelf as high as its board; what stands in the walls; each table, bench and bar counter as it is now, its shape, sizes, legs and chairs or stools; the finishes. Each sheet has a title block: the plan's name, the sheet, its scale, the corner the sizes are from, the day it was made. The sheets and scales are `documents` in `catalog/kitchen.yaml` |
+| `<name>_plan.pdf`, `<name>_elevations.pdf`, `<name>_specification.pdf` | the project's documents to print: the plan on an A3 sheet and each wall's elevation on one of its own, at the largest scale of the GOST 2.302 series that fits (all the walls at one), with the rows of sizes from the corner; the specification on A4: the room; each unit with what it holds (its appliance, and the one it holds besides, such as an oven under a hob), its wall (both, for a corner unit against two; for a unit placed freely, the wall it stands at; *Island* or *Placed freely* off the walls), its distance from the corner (less than nothing for one that runs past the wall's end), how far off the wall it stands and its sizes, an open shelf as high as its board; what stands in the walls; the sockets and switches by their middles, along the wall and above the floor; each table, bench and bar counter as it is now, its shape, sizes, legs and chairs or stools; the finishes. Each sheet has a title block: the plan's name, the sheet, its scale, the corner the sizes are from, the day it was made. The sheets and scales are `documents` in `catalog/kitchen.yaml` |
 | `<name>_plan.svg`, `<name>_wall_<A…>.svg` | the plan and the elevations, 1 unit = 1 mm |
 | `<name>.ply` | the point cloud, binary: `x y z` (metres, z up), `nx ny nz`, the colour as RGB (`red green blue`), `class`. The header names the classes; CloudCompare shows `class` as a scalar field |
 | `<name>.xyz` | the same points as text: `x y z r g b class` |
@@ -431,7 +484,9 @@ What is left out of a plan file is as it comes: a unit's `depth`, `height` and `
 off the wall), an open shelf's `bottom` (how high its board hangs, metres), a table's `shape`, `width` and `depth`, a bar counter's `width`, `depth`, `height`, `side` (an L-shaped one's other arm), `legs` (how many) and `leg` (their kind, an id of `bar.legs` in `kitchen.yaml`), a door's `hinge` (`"end"`: at the end of its
 opening along the wall, else at its start) and `swing` (`"out"`: out of the room, else into it), a recess's
 `depth` (how deep it goes into the wall, metres; a recess is the opening `kind: "niche"`). A finish
-is a `texture`, a `colour`, or both for a recoloured texture.
+is a `texture`, a `colour`, or both for a recoloured texture. A unit, a table, a bench or a bar counter
+with finishes of its own has them as `finishes`, by surface (`fronts`, `wall_fronts`, `worktop`, `table`,
+`panels`), over the plan's.
 
 A table's `chairs` lists where each chair stands in the table's own frame, so that they move and turn
 with it: `x` along the table's width and `y` across it from its middle, metres, and `facing`, the way
@@ -474,6 +529,8 @@ microwaves are built into a wall cabinet or above the oven in a tall column.
 | 6 | riser | 15 | microwave | 24 | bench |
 | 7 | base_cabinet | 16 | hood | 25 | bar |
 | 8 | wall_cabinet | 17 | fridge | 26 | stool |
+|   |   |   |   | 27 | socket |
+|   |   |   |   | 28 | switch |
 
 ## The catalog
 
@@ -492,7 +549,7 @@ include the catalog's standard worktop height.
 | `spaces.yaml` | the kinds of room in the switcher, and which of them the planner plans |
 | `materials.yaml` | fixed materials (carcass, steel, glass…), the finished surfaces with their defaults, the plain colour palette |
 | `textures.yaml`, `textures/` | the textures: what each is for, the real size one tile covers, source (a web address), author, licence |
-| `rooms.yaml` | the room shapes with their sizes, defaults and ranges; what stands in walls, how far off the wall, how deep a recess goes, and what it keeps clear; `plan_cut`, the height the plan is drawn at |
+| `rooms.yaml` | the room shapes with their sizes, defaults and ranges; what stands in walls, how far off the wall, how deep a recess goes, and what it keeps clear; the sockets and switches; `plan_cut`, the height the plan is drawn at. Without sockets and switches the planner offers none |
 | `classes.yaml` | the point classes |
 
 ## Planning rules
@@ -517,10 +574,16 @@ edited it. Their numbers are in `kitchen.yaml`, `rules`.
   corner base unit stand before it by either arm, as it lets the base units of its own wall.
 - **Window sill**: a worktop under a window stays under its sill.
 - **Openings**: one through a stretch of a wall; no radiator in a door's swing or before an arch; a door
-  opening into the room swings clear of the walls. A window, a radiator or the riser stands in a recess
-  whole, or out of it, not half in it; two recesses, or a recess and a door or an arch, do not share a
+  opening into the room swings clear of the walls. A window, a radiator, the riser, a socket or a switch
+  stands in a recess whole, or out of it, not half in it; two recesses, or a recess and a door or an arch, do not share a
   stretch of a wall at the same heights; two recesses at an inside corner do not run into each other
-  behind it.
+  behind it. A socket or a switch shares its stretch at its heights with no other opening but the recess it
+  stands in.
+- **Sockets and switches**: none behind a unit, out of reach, except a socket under a base unit's
+  worktop, behind a hood or behind a fridge standing free; one in the open over the worktop 300 mm or
+  more along the wall from a sink's cut-out and 200 mm from a hob's. No standard fixes these distances:
+  UK guidance asks 300 mm from a sink and 100 mm from a hob (BS 7671 sets none), Russian guides
+  300–600 mm and 200–500 mm.
 - **Seating**: every chair inside the room, off the units and the doors' way. Behind one that stands so
   and faces its table, 800 mm from the table's edge to a wall or a cabinet; behind an island with seats
   the same.
@@ -542,7 +605,8 @@ edited it. Their numbers are in `kitchen.yaml`, `rules`.
 - **Heights**:
   - worktop at 858 mm (100 mm plinth, 720 mm carcass, 38 mm worktop);
   - wall cabinets 550 mm above it;
-  - a chimney hood 650 mm above an electric hob and 750 mm above a gas one.
+  - a chimney hood 650 mm above an electric hob and 750 mm above a gas one;
+  - a new socket 1100 mm to its middle, over the worktop (DIN 18015-3 gives 1050 mm), a new switch 900 mm.
 
 Sources:
 - [NKBA Kitchen Planning Guidelines](https://kb.nkba.org/uploads/2022/05/Kitchen-Planning-Guidelines.pdf)
@@ -550,6 +614,9 @@ Sources:
 - [worktop and wall cabinet heights](https://www.cian.ru/stati-gramotnaja-ergonomika-kuhni-za-8-shagov-343227/)
 - [hood heights, Bosch](https://www.bosch-home.com/za/experience-bosch/kitchen-planning-tips/appliances)
 - [a wall-hung boiler's size and the room it wants, Viessmann](https://res.cloudinary.com/wholesale-plumbing/image/upload/Documents2/Viessmann_B1KA_Specification_Sheet.pdf)
+- [how close a socket may be to a sink, ECA on Voltimum](https://www.voltimum.co.uk/news/eca/q-day-how-close-can-i-place-socket)
+- [socket and switch distances from a hob, Professional Electrician](https://professional-electrician.com/?p=31943)
+- [sockets in a kitchen, Lifehacker](https://lifehacker.ru/rozetki-na-kuxne/) (in Russian)
 - [SP 402.1325800.2018, gas in homes](https://meganorm.ru/mega_doc/norm/pravila/0/sp_402_1325800_2018_svod_pravil_zdaniya_zhilye_pravila.html) (in Russian)
 - [niche sizes of built-in appliances](https://www.mediamarkt.nl/en/content/kitchen/refrigerators/niche-sizes-built-in-appliances)
 - recesses: [niches in walls as objects of their own, Live Home 3D](https://www.livehome3d.com/support/help/mac/en/working-with-objects-niches-and-wall-panels);

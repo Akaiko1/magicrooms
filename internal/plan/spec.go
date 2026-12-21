@@ -5,6 +5,7 @@ package plan
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -128,6 +129,8 @@ type Module struct {
 	// Bottom is how high over the floor a unit that may hang at a height of its own hangs (catalog.Module.Lowest: an
 	// open shelf's board), when not as it comes.
 	Bottom float64 `json:"bottom,omitempty"`
+	// Finishes are its own, of the surfaces it shows (catalog.Module.Surfaces), over the plan's.
+	Finishes map[string]catalog.Finish `json:"finishes,omitempty"`
 }
 
 // Item is furniture standing free: a dining table with its chairs, a corner bench, or a bar counter with its bar stools.
@@ -150,6 +153,8 @@ type Item struct {
 	// Chairs of a table, or the stools of a bar counter, stand where these say, in its own frame, so that they move and
 	// turn with it; null: those its model comes with.
 	Chairs []Seat `json:"chairs"`
+	// Finishes are its own, of the surfaces it shows (catalog.ItemSurfaces), over the plan's.
+	Finishes map[string]catalog.Finish `json:"finishes,omitempty"`
 }
 
 // Seat is where a chair stands at its table: its middle from the table's middle (X along the table's
@@ -386,6 +391,20 @@ func checkItem(cat *catalog.Catalog, item Item) error {
 			return fmt.Errorf(".chairs[%d]: a chair with a position and a facing", c)
 		}
 	}
+	return checkOwn(cat, item.Finishes)
+}
+
+// checkOwn checks the finishes a unit or a piece of furniture has of its own: each of a surface, as the plan's are. One
+// of a surface it does not show (it showed it as another kind, or with other legs) is kept, and shows nowhere.
+func checkOwn(cat *catalog.Catalog, own map[string]catalog.Finish) error {
+	for _, key := range slices.Sorted(maps.Keys(own)) {
+		if !slices.Contains(catalog.SurfaceKeys, key) {
+			return fmt.Errorf(".finishes.%s is not a surface", key)
+		}
+		if err := cat.CheckFinish(key, own[key]); err != nil {
+			return fmt.Errorf(".finishes.%s: %w", key, err)
+		}
+	}
 	return nil
 }
 
@@ -421,16 +440,16 @@ func (s *Spec) checkRun(cat *catalog.Catalog, walls []Wall, i int, run Run) erro
 		if module.Model != "" && !slices.Contains(kind.Models, module.Model) {
 			return fmt.Errorf("%s.model %q: %s takes %s", mkey, module.Model, kind.ID, strings.Join(kind.Models, ", "))
 		}
+		if err := checkOwn(cat, module.Finishes); err != nil {
+			return fmt.Errorf("%s%w", mkey, err)
+		}
 	}
 	return nil
 }
 
 // checkSizes says whether a module of a kind may have the sizes it has, on a wall or on an island.
 func checkSizes(cat *catalog.Catalog, kind catalog.Module, module Module, wall int) error {
-	limits := cat.Kitchen.Sizes.Of(kind.Row)
-	if kind.Filler {
-		limits.Width = catalog.Range{cat.Kitchen.Filler.Min, cat.Kitchen.Filler.Max}
-	}
+	limits := kind.Limits
 	for _, size := range []struct {
 		name  string
 		value float64
@@ -523,6 +542,41 @@ func Furniture(cat *catalog.Catalog, item Item) catalog.Appliance {
 		piece.Side = math.Max(piece.Side, piece.Depth)
 	}
 	return piece
+}
+
+// Shows are the finished surfaces a piece of furniture shows as it is now (catalog.ItemSurfaces): a bar counter its end
+// panels where it stands on them.
+func Shows(cat *catalog.Catalog, item Item) []string {
+	piece := Furniture(cat, item)
+	leg, _ := cat.Kitchen.Bar.Leg(piece.Leg)
+	return slices.DeleteFunc(slices.Clone(catalog.ItemSurfaces[item.Kind]), func(surface string) bool {
+		return surface == "panels" && !(piece.Legs > 0 && leg.Shape == catalog.LegPanel)
+	})
+}
+
+// Owner names a unit (its run and its place there) or a piece of furniture (item; -1 for none) as the page names what
+// is selected, with the finishes of its own it shows: those of the surfaces it shows (a unit its kind's,
+// catalog.Module.Surfaces; a piece of furniture as it is now, Shows). One of another surface is kept and shows nowhere
+// (checkOwn); the page offers a unit's own finish of those alone (edit.js: surfacesOf). "" and none for anything else.
+func Owner(cat *catalog.Catalog, spec *Spec, run, index, item int) (string, map[string]catalog.Finish) {
+	shown := func(own map[string]catalog.Finish, shows []string) map[string]catalog.Finish {
+		out := map[string]catalog.Finish{}
+		for surface, finish := range own {
+			if slices.Contains(shows, surface) {
+				out[surface] = finish
+			}
+		}
+		return out
+	}
+	switch {
+	case item >= 0 && item < len(spec.Items):
+		return fmt.Sprintf("item:%d", item), shown(spec.Items[item].Finishes, Shows(cat, spec.Items[item]))
+	case run >= 0 && run < len(spec.Runs) && index >= 0 && index < len(spec.Runs[run].Modules):
+		module := spec.Runs[run].Modules[index]
+		kind, _ := cat.Module(module.Kind)
+		return fmt.Sprintf("module:%d:%d", run, index), shown(module.Finishes, kind.Surfaces)
+	}
+	return "", nil
 }
 
 // WallName is a wall's letter: A, B, C...

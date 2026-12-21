@@ -1,7 +1,7 @@
 // The inspector: what is selected, its sizes, its place, its model and finish, what can be done with it. Its parts
 // stay the same elements while the same thing is selected, whatever the plan does: what is being typed is kept.
 import { $, check, choice, el, fieldNote, keyed, measure, mm, seg, svgIcon } from "./dom.js";
-import { IN_CORNER, SHOWN, partOf, refsOf, stays } from "./edit.js";
+import { IN_CORNER, SHOWN, keyOf, ownerIn, partOf, refsOf, stays } from "./edit.js";
 import { SEATS } from "./edits.js";
 import { BAR_GLYPHS, CORNER_GLYPHS, TABLE_GLYPHS, legGlyph } from "./glyphs.js";
 import { fromCorner, openingFields } from "./openings.js";
@@ -90,9 +90,24 @@ export class Inspector {
       show: (node) => list.forEach(({ title, off }, i) => Object.assign(node.children[i], { disabled: !!off, title: off || title })) };
   }
 
+  // finish is the finishes of a thing's surfaces, each a button that opens the board: of this one, its own over the
+  // kitchen's, or of every one, the plan's (Finishes.scope, the same for every thing); and a way back to the kitchen's
+  // finishes for one that has its own.
   finish(surfaces) {
-    return surfaces.length > 0 && { name: `finish ${surfaces}`, make: () => section("Finish", el("div", { className: "finish-chips" },
-      surfaces.map((surface) => this.app.finishes.chip(surface, "finish-chip", ({ left, top }) => ({ before: left, y: top - 8 }))))) };
+    const { finishes } = this.app, { scope } = finishes;
+    return surfaces.length > 0 && { name: `finish ${surfaces} ${scope} ${keyOf(this.ref)}`, make: () => {
+      const whose = seg({ label: "Whose finish", pick: (to) => { finishes.close(); finishes.scope = to; this.show(); }, options: [
+        { value: "one", name: "This one", title: "Its own finish: the others stay as they are" },
+        { value: "all", name: "All", title: "The kitchen's finish, for every one: their own ones go" },
+      ] });
+      const chips = surfaces.map((surface) => finishes.chip(finishes.target(surface, this.ref), "finish-chip", ({ left, top }) => ({ before: left, y: top - 8 })));
+      const plain = el("div", { className: "add-row" }, el("button", { type: "button", textContent: "Use the kitchen's finishes", title: "Take its own finishes away", onclick: () => this.ask((edits, ref) => edits.plain(ref)) }));
+      return Object.assign(el("div", { className: "row", role: "group", "aria-label": "Finish" }, el("div", { className: "finish-head" }, el("span", { className: "caption", textContent: "Finish" }), whose),
+        el("div", { className: "finish-chips" }, chips), plain), { whose, plain });
+    }, show: ({ whose, plain }) => {
+      whose.show(scope);
+      plain.hidden = scope !== "one" || !ownerIn(this.spec, keyOf(this.ref))?.finishes;
+    } };
   }
 
   issues() {
@@ -122,9 +137,7 @@ export class Inspector {
   // ---- A unit --------------------------------------------------------------------------------------------------
 
   unitParts() {
-    const { lay, unit, ref } = this, kind = lay.kind(unit.kind);
-    const fronts = kind.front !== "none", surfaces = { base: [...(fronts ? ["fronts"] : []), "worktop"], wall: fronts || !kind.holds ? ["wall_fronts"] : [] }[kind.row] || (fronts ? ["fronts"] : []);
-    const island = lay.island(ref.run);
+    const { lay, unit, ref } = this, kind = lay.kind(unit.kind), island = lay.island(ref.run);
     return [
       this.actions([
         rotate(island ? "Turn the whole island a quarter" : "Turn it a quarter round its middle", stays(kind)),
@@ -135,7 +148,7 @@ export class Inspector {
       this.unitPlace(),
       kind.corner && this.unitCorner(),
       this.unitKind(),
-      this.finish(surfaces),
+      this.finish(this.lay.surfacesOf(this.ref)),
       island && this.actions([{ label: "Delete the island", title: "Delete the island with all its units", danger: true, act: (edits, { run }) => edits.remove({ type: "run", run }) }], "island"),
     ];
   }
@@ -183,7 +196,7 @@ export class Inspector {
         measure({ label: () => fromCorner(this.lay).label, name: "at", title: () => fromCorner(this.lay).title, note,
           range: () => this.lay.nearLimits(line(), this.lay.startLimits(line(), this.unit.width, this.ref), this.unit.width), commit: (value) => this.app.edits.unitAt(this.ref, value, this.app.moves.request()) }),
         measure({ label: "Off the wall", name: "gap", title: "Between its back and the wall: for a radiator, a pipe or a socket behind it", note,
-          range: () => limits().gap || [0, 0], commit: (gap) => this.app.edits.unit(this.ref, (module) => ({ ...module, gap }), this.app.moves.request()) }),
+          range: () => limits().gap || [0, 0], commit: (gap) => this.app.edits.unitOff(this.ref, gap, this.app.moves.request()) }),
       ];
       // From the ceiling to its board's top, as far as its board may hang: from its top at the ceiling to as low as it may.
       node.high = measure({ label: "From the ceiling", name: "bottom", title: "From the ceiling down to the top of its board", note,
@@ -252,7 +265,7 @@ export class Inspector {
         this.counterSize(shape),
         this.counterLegs(),
         this.itemModel(),
-        this.finish(["worktop"]),
+        this.finish(this.lay.surfacesOf(this.ref)),
       ];
     }
     return [
@@ -265,7 +278,7 @@ export class Inspector {
       !bench && this.itemShape(this.app.served.tables, SHAPE_NAMES, TABLE_GLYPHS),
       this.itemSize(bench ? "bench" : shape === "round" ? "round" : "table"),
       this.itemModel(),
-      this.finish(["table"]),
+      this.finish(this.lay.surfacesOf(this.ref)),
     ];
   }
 
@@ -355,8 +368,9 @@ export class Inspector {
   openingParts() {
     const { kind } = this.opening;
     return [this.actions([remove()]), { name: "opening", make: () => {
-      const fields = openingFields(this.app, kind, () => this.ref), { offset, ...sizes } = fields.sizes;
-      const node = el("div", {}, section("Size", el("div", { className: "three" }, Object.values(sizes)), fields.note), section("At the wall", el("div", { className: "two" }, fields.wall, offset)), fields.form && section(fields.form.label, fields.form));
+      // Where it is in its wall, along it and up from the floor, apart from how large it is.
+      const fields = openingFields(this.app, kind, () => this.ref), { offset, sill, ...sizes } = fields.sizes;
+      const node = el("div", {}, section("Size", el("div", { className: "three" }, Object.values(sizes)), fields.note), section("At the wall", el("div", { className: sill ? "three" : "two" }, fields.wall, offset, sill)), fields.form && section(fields.form.label, fields.form));
       return Object.assign(node, { fields });
     }, show: ({ fields }) => fields.show(this.opening) }];
   }

@@ -26,7 +26,13 @@ func (l Line) At(s, t float64) geom.Vec2 { return l.Origin.Add(l.Dir.Scale(s)).A
 
 // across is the stretch of the line, t in front of it, that a convex outline lies on; false for none.
 func (l Line) across(outline []geom.Vec2, t float64) (geom.Interval, bool) {
-	on := geom.Clip(geom.Clip(outline, l.At(0, t), l.Normal), l.At(0, t), l.Normal.Scale(-1))
+	return l.within(outline, t, t)
+}
+
+// within is the stretch of the line that the part of a convex outline between two distances in front of it lies
+// along; false for none.
+func (l Line) within(outline []geom.Vec2, near, far float64) (geom.Interval, bool) {
+	on := geom.Clip(geom.Clip(outline, l.At(0, near), l.Normal), l.At(0, far), l.Normal.Scale(-1))
 	if len(on) == 0 {
 		return geom.Interval{}, false
 	}
@@ -518,6 +524,9 @@ func (o Opening) Leaf(thick float64) (hinges, open, shut geom.Vec2) {
 	return hinges, hinges.Add(geom.Vec2{Y: o.Width}), shut
 }
 
+// Middle is where an opening's middle is: so far along its wall, and so high. A socket or a switch is marked by it.
+func (o Opening) Middle() (along, up float64) { return o.Offset + o.Width/2, o.Sill + o.Height/2 }
+
 // SwingsOut says whether a door's leaf opens out of the room (a swing is a door's alone: Spec.Check), SwingsIn
 // whether an opening is a door whose leaf opens into it.
 func (o Opening) SwingsOut() bool { return o.Swing == SwingOut }
@@ -662,10 +671,11 @@ type Keepout struct {
 	From float64   `json:"from"`
 	To   float64   `json:"to"`
 	What string    `json:"what"`
-	// Clear is what its opening keeps clear (catalog.ClearPassage, ClearLight or ClearBody), Opening the opening's
-	// place in the plan.
-	Clear   string `json:"clear"`
-	Opening int    `json:"opening"`
+	// Clear is what its opening keeps clear (catalog.ClearPassage, ClearLight or ClearBody), Clearance how far the
+	// units along the walls keep from it (catalog.OpeningKind.Clearance), Opening the opening's place in the plan.
+	Clear     string  `json:"clear"`
+	Clearance float64 `json:"clearance"`
+	Opening   int     `json:"opening"`
 }
 
 // body is the room a keepout takes.
@@ -682,7 +692,7 @@ func keepouts(cat *catalog.Catalog, spec *Spec, walls []Wall) []Keepout {
 		before := func(back, front float64) geom.Rect {
 			return line.Rect(opening.Offset, opening.Offset+opening.Width, back, front)
 		}
-		keep, back := Keepout{Wall: opening.Wall, What: kind.Name, From: opening.Sill, To: opening.Sill + opening.Height, Clear: kind.Clear, Opening: i}, Recessed(cat, spec.Room, i)
+		keep, back := Keepout{Wall: opening.Wall, What: kind.Name, From: opening.Sill, To: opening.Sill + opening.Height, Clear: kind.Clear, Clearance: kind.Clearance, Opening: i}, Recessed(cat, spec.Room, i)
 		switch kind.Clear {
 		case catalog.ClearPassage:
 			deep := opening.Width
@@ -709,7 +719,7 @@ func keepouts(cat *catalog.Catalog, spec *Spec, walls []Wall) []Keepout {
 	return out
 }
 
-// Proud is how far a window's sill and the boards round a door or an arch stand out from the wall: the tap of a
+// Proud is how far a window's sill and the boards round a door stand out from the wall: the tap of a
 // sink under a window stands before its sill.
 const Proud = 0.015
 
@@ -726,7 +736,8 @@ func Stands(cat *catalog.Catalog, opening Opening) (from, to float64) {
 // Riser is the middle of a water riser on the floor and its radius, back behind its wall (Recessed) in a niche.
 func Riser(cat *catalog.Catalog, wall Wall, opening Opening, back float64) (geom.Vec2, float64) {
 	from, to := Stands(cat, opening)
-	return wall.At(opening.Offset+opening.Width/2, (from+to)/2-back), opening.Width / 2
+	along, _ := opening.Middle()
+	return wall.At(along, (from+to)/2-back), opening.Width / 2
 }
 
 // Radiator is the floor a radiator takes before its wall, back behind it (Recessed) in a niche.
@@ -735,12 +746,12 @@ func Radiator(cat *catalog.Catalog, wall Wall, opening Opening, back float64) ge
 	return wallLine(wall).Rect(opening.Offset, opening.Offset+opening.Width, from-back, to-back)
 }
 
-// lets says whether a keepout lets a module stand in it, and the clearance the module keeps round it if not (aside): a
+// lets says whether a keepout lets a module stand in it, and the clearance the module keeps round it if not: a
 // window lets a base unit standing at its wall (walls: a corner unit of two walls by either arm) stand before its glass
 // and its sill, its worktop warned of instead (checkSills); a niche's mouth lets what stands on the floor stand before
 // it or in it, not what hangs (no wall behind it).
 func (a *Analysis) lets(k Keepout, p Placed) (bool, float64) {
-	clearance := aside(k.Clear, a.clearance)
+	clearance := k.Clearance
 	switch k.Clear {
 	case catalog.ClearRecess:
 		return catalog.OnFloor(p.Kind.Row), clearance
@@ -748,15 +759,6 @@ func (a *Analysis) lets(k Keepout, p Placed) (bool, float64) {
 		return p.Kind.Row == catalog.RowBase && slices.Contains(p.walls(), k.Wall), clearance
 	}
 	return false, clearance
-}
-
-// aside is the clearance a module keeps round what an opening keeps clear (clear), of the rules' (clearance,
-// rules.door_clearance): none round a window's glass and sill or a niche's mouth, which ask none but their own.
-func aside(clear string, clearance float64) float64 {
-	if clear == catalog.ClearLight || clear == catalog.ClearRecess {
-		return 0
-	}
-	return clearance
 }
 
 // takes is the stretch of a wall a keepout takes from a module as high and as deep as this one, with the

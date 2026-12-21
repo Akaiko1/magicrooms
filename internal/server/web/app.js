@@ -66,6 +66,7 @@ function accepted({ moved, picked, change, anew, replaced }) {
   else highlight([]);
   for (const part of document.querySelectorAll("[inert]")) part.inert = false;
   app.panel.follow(moved, session.spec);
+  app.finishes.follow(moved);
   app.viewer.setRoom(session.layout, edit.grid);
   app.viewer.follow(moved, frameAt, anew);
   app.plan.follow(moved, frameAt);
@@ -526,7 +527,7 @@ async function start() {
       select(over.ref);
       if (!over.ref && over.surface) app.finishes.open(over.surface, beside(over));
     },
-    onFinish: (over) => { if (over.surface) app.finishes.open(over.surface, beside(over)); },
+    onFinish: (over) => { const target = over.surface && app.finishes.target(over.surface, over.ref); if (target) app.finishes.open(target, beside(over)); },
     onHover: tip,
     still: () => !!still(app.viewer),
   }, app.view);

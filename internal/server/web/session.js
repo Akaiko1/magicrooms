@@ -10,6 +10,7 @@ export class Refusal extends Error {}
 
 const HISTORY = 100; // changes that can be undone
 const GONE = "It is no longer in the plan";
+const OTHER = "It was asked of the plan open before this one";
 // NO_ANSWER is why a change was not made when the server did not say.
 export const NO_ANSWER = "The planner does not answer";
 
@@ -48,11 +49,14 @@ export class Session {
   //   near      what it goes by besides, each null when it is gone
   //   strict    refused when it brings an error of the planning rules; any other when it brings one of the room itself
   //   edited    made to the units or the furniture by hand: the room's changes then keep them
-  //   arrange   of the room: lays an arranged kitchen out anew; force: an edited one too
+  //   arrange   of the room: lays an arranged kitchen out anew, but where only its sockets and switches change
+  //             (Layout.arranged); force: an edited one too, and for no change
   // or, for another plan in place of this one, plan(): {path, body} to ask for it, or a promise of it, null for none.
+  // A change is made to the plan it was asked of: one asked before another plan came in its place (an undo or a redo
+  // to another, one opened or started) is refused when its turn comes, unless it would change nothing.
   run(change) {
     return new Promise((resolve) => {
-      this.waiting.push({ refs: [], near: [], ...change, asked: this.asking(), resolve });
+      this.waiting.push({ refs: [], near: [], ...change, asked: this.asking(), project: this.project, resolve });
       this.work();
     });
   }
@@ -98,8 +102,9 @@ export class Session {
     const made = change.change(spec, layout, ...change.refs, ...change.near);
     const as = JSON.stringify(this.spec);
     if (JSON.stringify(spec) === as && !change.force) return null;
+    if (change.project !== this.project) return OTHER; // another plan came in place of the one it was asked of
     if (change.edited) spec.edited = true;
-    const arrange = change.force || change.arrange && !spec.edited;
+    const arrange = change.force || change.arrange && !spec.edited && layout.arranged(spec) !== layout.arranged(this.spec);
     const result = await this.post(arrange ? "/api/arrange" : "/api/build", spec);
     if (JSON.stringify({ ...result.spec, edited: change.edited ? this.spec.edited : result.spec.edited }) === as) return null; // it is just as it was
     const followed = layout.follow();

@@ -98,7 +98,8 @@ edit:
   fine: 0.01                # the cell with Alt held; a new door goes on it where neither the grid nor an
                             # end of its stretch gives a start from which its leaf opens clear of the walls
   magnet: 10                # pixels: a module dragged this close to a neighbour's edge, a wall's end or an
-                            # opening's edge lines up with it
+                            # opening's edge lines up with it; a table, a bench, a bar counter, a chair or an
+                            # island dragged this close to what stops it goes up against it
   island: 0.9               # metres: a floor unit dropped at least this far from every wall's units, from where
                             # it would stand at a wall itself and from every island stands free there
 
@@ -164,12 +165,18 @@ rules:
   prep: 0.90                   # NKBA: a continuous worktop for preparing food, next to the sink (36")
   dishwasher_to_sink: 0.90     # NKBA: the dishwasher's edge within 36" of the sink's edge
   sink_to_riser: 3.0           # the sink within this of the water riser, for the drain's slope
-  door_clearance: 0.10         # nothing of the kitchen this close to a door's opening
+  door_clearance: 0.10         # nothing of the kitchen this close to a door's opening or a radiator
+                               # (rooms.yaml openings: aside, for one of its own)
   seating: 0.80                # NKBA: from a table's edge to a wall or a counter behind the chairs (32")
   window_sill_over_worktop: 0  # a worktop under a window's sill closer to it than this is warned of; 0: only one that runs into the window
   # A gas boiler. These are planning distances: the boiler's manual and the local gas rules decide.
   boiler_to_hob: 0.10          # sideways from a hob or a cooker (SP 402.1325800.2018 gives 10 cm from a gas cooker)
   boiler_front: 0.70           # free in front of it to service it (Viessmann's sheets ask for about this)
+  # A socket or a light switch (rooms.yaml), its plate over the worktop: how far along its wall from the side of a
+  # sink's or a hob's cut-out. No standard fixes these: UK guidance asks 300 mm from a sink and 100 mm from a hob (BS 7671
+  # sets none), Russian guides 300-600 mm and 200-500 mm.
+  socket_to_sink: 0.30
+  socket_to_hob: 0.20
   # A bar counter. Its legs, the brackets that hold it at a wall and a unit it rests on hold it.
   bar_overhang: 0.30           # an end reaching this far or more past what holds it wants a leg (worktop-express: 300 mm)
   bar_span: 1.60               # the most between two of what holds it: a planning assumption, no maker gives one;

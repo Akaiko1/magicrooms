@@ -19,6 +19,8 @@
 #            its own has none: it comes as big as its model. A plan can give a unit any other width, depth
 #            and height within kitchen.yaml's sizes (except heights of two-wall base corners, shelves and chimney hoods);
 #            one too small for its appliance is a warning
+#   heights  [least, most], metres: the heights a unit of it may be given, where not its row's (kitchen.yaml
+#            sizes): a built-in fridge's goes as low as the one it holds
 #   below, above   wall units: the room it takes under its body and over it (a boiler's pipes and flue), metres
 #   corner   a corner unit, of row base or wall: blind (it stands at one wall, the run round the corner
 #            starts in front of its end; true says the same), l or diagonal (it takes a square inner corner of
@@ -58,7 +60,8 @@ modules:
   - {id: oven_microwave_column, name: Oven and microwave, class: tall_cabinet, row: tall, front: doors,
      holds: oven, models: [column], also: {microwave: column}, widths: [0.6], upper: none}
   - {id: fridge_column, name: Built-in fridge, class: fridge, row: tall, front: doors, holds: fridge,
-     models: [built_in], widths: [0.6], upper: none}
+     models: [built_in, built_in_158, built_in_140, built_in_122, built_in_102, built_in_88],
+     widths: [0.6], heights: [0.50, 3.00], upper: none}
   - {id: fridge, name: Fridge, class: fridge, row: free, front: none, holds: fridge,
      models: [free_60, free_70, side_by_side], upper: none}
   - {id: cooker, name: Cooker, class: oven, row: free, front: none, holds: hob, models: [cooker_60], upper: none}

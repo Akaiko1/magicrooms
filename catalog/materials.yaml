@@ -20,6 +20,7 @@ materials:
 
 # Surfaces the form finishes, each with a texture of textures.yaml whose use is the surface's, a plain colour,
 # or both, the texture recoloured. default: what a new plan starts with ({texture: id}, {colour: "#rrggbb"}).
+# A unit or a piece of furniture may have a finish of its own on a surface it shows, over the plan's.
 finishes:
   walls: {name: Walls, use: wallpaper, default: {colour: "#e8e2d6"}}
   floor: {name: Floor, use: floor, default: {texture: floor_oak_planks}}
@@ -28,6 +29,7 @@ finishes:
   worktop: {name: Worktop, use: worktop, default: {texture: worktop_terrazzo_white}}
   backsplash: {name: Backsplash, use: backsplash, default: {texture: backsplash_subway_white}}
   table: {name: Table and bench, use: front, default: {texture: front_oak_light}}
+  panels: {name: Bar end panels, use: worktop, default: {texture: worktop_terrazzo_white}}  # a plan file without it: its worktop's
 
 # Plain colours every picker offers; any other can be typed in.
 colours:

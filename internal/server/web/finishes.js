@@ -1,6 +1,7 @@
 // The finishes: what one is called and looks like, the buttons that show a surface's, and the board to pick one
 // from. A texture may be recoloured: it keeps its grain, joints and pattern.
 import { $, el, entry, fieldNote, seg } from "./dom.js";
+import { finishIn, ownerIn, ownerOf, ownerRef, owners, ownTarget, parseTarget } from "./edit.js";
 
 // textureURL is where the image of a texture is: the catalog's own file, or it recoloured to a tint.
 export const textureURL = ({ texture, file, tint }) => (tint ? `/tinted/${tint.slice(1)}/${encodeURIComponent(texture)}` : fileURL(file));
@@ -13,6 +14,8 @@ const ORIGINAL = "The texture's own colour"; // the tile that takes a texture's 
 const same = (a, b) => (a || "").toLowerCase() === (b || "").toLowerCase();
 const alike = (a, b) => (a?.texture || "") === (b?.texture || "") && same(a?.colour, b?.colour); // two finishes
 
+// The board, the buttons and the room work on a target: the plan's finish of a surface, or one a unit or a piece of
+// furniture has of its own (edit.js, ownTarget); "surface" below is that target.
 export class Finishes {
   // change(surface, how) gives a surface another finish, how(finish) of the one it has by then (Edits.finish), and
   // answers with a promise of null, or of why it did not; modelled() is the result the 3D view's model is of, null
@@ -20,6 +23,9 @@ export class Finishes {
   constructor({ catalog, session, viewer, toast, change, modelled }) {
     Object.assign(this, { catalog, session, viewer, toast, change, modelled });
     this.surface = null;
+    // scope is what a button of a thing's surface and a double click on one in the room change: "one", that thing's own
+    // finish; "all", the plan's, for every one (target).
+    this.scope = "one";
     // surface → the choices made on it (how) not answered yet, in the order made (choose); trying makes what is being
     // tried on the board's surface (preview).
     this.asked = new Map();
@@ -30,7 +36,7 @@ export class Finishes {
     $("finishBoard").addEventListener("keydown", (e) => { if (e.key !== "Escape" && !e.metaKey && !e.ctrlKey) e.stopPropagation(); });
   }
 
-  of(surface) { return this.session.spec.finishes[surface]; }
+  of(surface) { return finishIn(this.session.spec, surface); }
   // shown is a surface's finish as the room, its button and the board show it: the plan's with the choices made on it
   // and not answered yet done to it in turn, as the plan will make them (Edits.finish, in turn); one refused is left
   // out, as the plan leaves it. A choice sets what it sets, so one taken and not yet answered shows the same.
@@ -38,7 +44,25 @@ export class Finishes {
   texture(id) { return this.catalog.textures.find((t) => t.id === id); }
   // colourOf is the colour a finish shows: its own, else its texture's (every one has one: catalog.go).
   colourOf({ texture, colour }) { return colour || this.texture(texture).colour; }
-  surfaceName(surface) { return this.catalog.finishes.find((f) => f.key === surface).value.name; }
+  surfaceName(target) { const { surface } = parseTarget(target); return this.catalog.finishes.find((f) => f.key === surface).value.name; }
+  // target is what a surface of a thing of the plan (ref; none: the room's) changes, as scope says: that thing's own
+  // finish where it shows the surface (Layout.ownTargetOf), or the plan's. For this one alone, none where the thing has
+  // no such surface though others may (Layout.ownable): the plan's would undo theirs. The backsplash and the room's
+  // surfaces are the plan's alone.
+  target(surface, ref) {
+    const lay = this.session.layout;
+    if (this.scope !== "one" || !ownerOf(ref)) return surface;
+    return lay.ownTargetOf(surface, ref) || (lay.ownable(surface) ? null : surface);
+  }
+  // owned says whether a target is a thing's own finish that it has, or is about to (a choice not answered yet).
+  owned(target) {
+    const { surface, owner } = parseTarget(target);
+    return !!owner && (!!this.asked.get(target)?.length || !!ownerIn(this.session.spec, owner)?.finishes?.[surface]);
+  }
+  // title is what the board calls a target: its surface, and whose where it is one's own; label what its button does,
+  // whose it shows.
+  title(target) { return parseTarget(target).owner ? `${this.surfaceName(target)} · this one` : this.surfaceName(target); }
+  label(target) { return parseTarget(target).owner ? `${this.surfaceName(target)} · ${this.owned(target) ? "its own" : "the kitchen's"}` : this.surfaceName(target); }
 
   name({ texture, colour }) {
     const shade = colour && (this.catalog.colours.find((c) => same(c.colour, colour))?.name || colour.toUpperCase());
@@ -64,10 +88,11 @@ export class Finishes {
   }
 
   showChip(button) {
-    const { surface } = button.dataset, finish = this.shown(surface), name = this.name(finish);
+    const { surface } = button.dataset, finish = this.shown(surface), name = this.name(finish), label = this.label(surface);
     button.querySelector(".chip").style.cssText = this.look(finish);
+    button.querySelector(".surface").textContent = label;
     button.querySelector(".name").textContent = name;
-    button.title = `${this.surfaceName(surface)}: ${name}`;
+    button.title = `${label}: ${name}`;
     button.setAttribute("aria-expanded", String(this.surface === surface));
   }
 
@@ -80,21 +105,38 @@ export class Finishes {
       else this.chips.delete(button);
     }
     if (!this.surface) return;
+    const { owner } = parseTarget(this.surface);
+    if (owner && !ownerIn(this.session.spec, owner)) return this.close({ gone: true }); // what it was of is gone
     this.showBoard();
     this.showTrial();
     if (!this.trying) this.said();
+  }
+
+  // follow keeps the board and the choices not answered yet on the thing they are of, where it is in the plan now (moved:
+  // where a thing is now, null for one gone): the board of one gone, or of a surface it no longer shows (a bar counter
+  // back on posts has no end panels), or of the plan before another came in its place, closes, and a colour typed in it
+  // goes with it (close).
+  follow(moved) {
+    const lay = this.session.layout;
+    const now = (target) => {
+      const { surface, owner } = parseTarget(target);
+      return owner ? lay.ownTargetOf(surface, moved(ownerRef(owner))) : target;
+    };
+    this.asked = new Map([...this.asked].flatMap(([target, how]) => (now(target) ? [[now(target), how]] : [])));
+    if (this.surface && (this.project !== this.session.project || !now(this.surface))) this.close({ gone: true });
+    else if (this.surface) this.surface = now(this.surface);
   }
 
   // ahead shows the room in the plan's finishes, and in the choices made on them and not answered yet, where its
   // model is not of them (it is asked for, or the choice is): the room does not go back meanwhile to a finish the
   // plan no longer has, or is about to. The model, when it comes, has the plan's.
   ahead() {
-    const modelled = this.modelled()?.spec.finishes;
+    const modelled = this.modelled()?.spec;
     if (!modelled) return;
-    const ahead = {};
-    for (const surface of Object.keys(this.session.spec.finishes)) {
-      const shown = this.shown(surface);
-      if (!alike(shown, modelled[surface])) ahead[surface] = this.material(shown);
+    const ahead = {}, own = (spec) => owners(spec).flatMap(([ref, thing]) => Object.keys(thing.finishes || {}).map((surface) => ownTarget(surface, ref)));
+    for (const target of new Set([...Object.keys(this.session.spec.finishes), ...own(this.session.spec), ...own(modelled)])) {
+      const shown = this.shown(target);
+      if (!alike(shown, finishIn(modelled, target))) ahead[target] = this.material(shown);
     }
     this.viewer.aheadFinishes(ahead);
   }
@@ -105,8 +147,9 @@ export class Finishes {
   open(surface, anchor) {
     this.leave();
     this.surface = surface;
+    this.project = this.session.project;
     this.trying = this.textured = null;
-    const node = $("finishBoard"), { use } = this.catalog.finishes.find((f) => f.key === surface).value;
+    const node = $("finishBoard"), { use } = this.catalog.finishes.find((f) => f.key === parseTarget(surface).surface).value;
     const textures = this.catalog.textures.filter((t) => t.use === use);
     this.name_ = el("span");
     this.hover = el("div", { className: "board-hover" });
@@ -153,9 +196,9 @@ export class Finishes {
       box.addEventListener("focusout", (e) => { if (!box.contains(e.relatedTarget)) this.rest(); });
       return box;
     };
-    node.setAttribute("aria-label", `Finish: ${this.surfaceName(surface)}`);
+    node.setAttribute("aria-label", `Finish: ${this.title(surface)}`);
     node.replaceChildren(...[
-      el("header", {}, el("b", { textContent: this.surfaceName(surface) }), this.name_),
+      el("header", {}, el("b", { textContent: this.title(surface) }), this.name_),
       textures.length && label("Textures"),
       textures.length && group("tiles", own),
       label("Colour"),
@@ -245,13 +288,17 @@ export class Finishes {
   // other choices have it; what is typed stays in its field, with why (entry).
   async choose(how) {
     const { surface } = this;
+    if (!surface) return null; // the board closed meanwhile (a colour picked as it closed)
     this.asked.set(surface, [...(this.asked.get(surface) || []), how]);
     this.trying = null;
     this.show();
     const why = await this.change(surface, how);
-    const left = (this.asked.get(surface) || []).filter((asked) => asked !== how);
-    if (left.length) this.asked.set(surface, left);
-    else this.asked.delete(surface);
+    for (const [target, list] of [...this.asked]) { // where it is now (follow)
+      if (!list.includes(how)) continue;
+      const left = list.filter((asked) => asked !== how);
+      if (left.length) this.asked.set(target, left);
+      else this.asked.delete(target);
+    }
     this.show();
     return why;
   }
@@ -263,10 +310,12 @@ export class Finishes {
     this.note.left();
   }
 
-  // close closes the board; the keys go back to where they were when it has them.
-  close() {
+  // close closes the board; the keys go back to where they were when it has them. A colour typed in it is taken, as when
+  // its field is left, unless what the board was of is gone (gone): then it goes too, not to what stands in its place now.
+  close({ gone = false } = {}) {
     if (!this.surface) return;
     const node = $("finishBoard"), within = node.contains(document.activeElement);
+    if (gone) this.code.reset();
     this.leave();
     node.replaceChildren();
     this.preview(null);

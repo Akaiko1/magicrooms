@@ -19,7 +19,9 @@
 # and per kind:
 #   hob          fuel: electric | gas; zones: 2 to 5; freestanding: true for a cooker (hob and oven in one)
 #   oven         place: under_hob (in the hob's base cabinet) | column (in a tall oven column)
-#   fridge       built_in: true for one inside a tall cabinet; doors: 1 (fridge over freezer) or 2 (side by side)
+#   fridge       built_in: true for one inside a tall cabinet; doors: 1 (fridge over freezer) or 2 (side by side);
+#                freezer: true for a built-in one with a freezer under it, behind a front of its own. A built-in
+#                one's height is that of its niche, as makers give it, less a few millimetres
 #   sink         bowls: 1 or 2
 #   microwave    place: column (above the oven in a tall column) | wall (in a wall cabinet)
 #   dining       shape: rectangle | oval | round, one table of each at least; seats: the chairs it comes with, 0 to 8,
@@ -43,7 +45,12 @@ appliances:
       - {id: free_60, name: "Freestanding, 60 cm", width: 0.60, depth: 0.65, height: 1.85, doors: 1}
       - {id: free_70, name: "Freestanding, 70 cm", width: 0.70, depth: 0.68, height: 2.00, doors: 1}
       - {id: side_by_side, name: "Side by side, 91 cm", width: 0.91, depth: 0.72, height: 1.78, doors: 2}
-      - {id: built_in, name: "Built-in, in a tall unit", width: 0.56, depth: 0.55, height: 1.78, module: 0.60, built_in: true, doors: 1}
+      - {id: built_in, name: "Built-in, 178 cm", width: 0.56, depth: 0.55, height: 1.772, module: 0.60, built_in: true, doors: 1, freezer: true}
+      - {id: built_in_158, name: "Built-in, 158 cm", width: 0.56, depth: 0.55, height: 1.578, module: 0.60, built_in: true, doors: 1, freezer: true}
+      - {id: built_in_140, name: "Built-in, 140 cm", width: 0.56, depth: 0.55, height: 1.396, module: 0.60, built_in: true, doors: 1}
+      - {id: built_in_122, name: "Built-in, 122 cm", width: 0.56, depth: 0.55, height: 1.221, module: 0.60, built_in: true, doors: 1}
+      - {id: built_in_102, name: "Built-in, 102 cm", width: 0.56, depth: 0.55, height: 1.021, module: 0.60, built_in: true, doors: 1}
+      - {id: built_in_88, name: "Built-in, 88 cm", width: 0.56, depth: 0.55, height: 0.874, module: 0.60, built_in: true, doors: 1}
   hob:
     zone: cooking
     options:

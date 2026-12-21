@@ -344,25 +344,42 @@ func specification(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, day 
 		{from, 15, true, false}, {"Off the wall", 13, true, false}, {"Width", 12, true, false}, {"Depth", 12, true, false},
 		{"Height", 12, true, false}, {"Above floor", 13, true, false}}, unitRows(cat, spec, a))
 
-	if len(spec.Room.Openings) > 0 {
-		l.heading("In the walls")
-		var rows [][]string
-		for i, o := range spec.Room.Openings {
-			what, height, sill, depth := cat.Openings[o.Kind].Name, "", "", ""
-			if o.Height > 0 {
-				height, sill = mm(o.Height), mm(o.Sill)
-			}
-			if cat.Openings[o.Kind].Clear == catalog.ClearRecess {
-				depth = mm(plan.NicheDepth(cat, o))
-			}
-			if n := plan.NicheOf(cat, spec.Room, i); n >= 0 {
-				what += fmt.Sprintf(", in No. %d at its back", n+1)
-			}
-			rows = append(rows, []string{strconv.Itoa(i + 1), what, plan.WallName(o.Wall),
-				mm(spec.Near(a.Walls[o.Wall].Length, o.Offset, o.Offset+o.Width)), mm(o.Width), height, sill, depth})
+	// What stands in the walls, then the sockets and switches, each by its middle as an electrician marks it; each numbered
+	// by its place in the plan's openings, as the plan names a niche one stands in.
+	var walled, plates [][]string
+	for i, o := range spec.Room.Openings {
+		kind := cat.Openings[o.Kind]
+		what, height, sill, depth := kind.Name, "", "", ""
+		if o.Height > 0 {
+			height, sill = mm(o.Height), mm(o.Sill)
 		}
+		if kind.Clear == catalog.ClearRecess {
+			depth = mm(plan.NicheDepth(cat, o))
+		}
+		if n := plan.Gangs(o); kind.Clear == catalog.ClearPlate && n > 1 {
+			what += fmt.Sprintf(", %d in a row", n)
+		}
+		if n := plan.NicheOf(cat, spec.Room, i); n >= 0 {
+			what += fmt.Sprintf(", in No. %d at its back", n+1)
+		}
+		if kind.Clear == catalog.ClearPlate {
+			mid, up := o.Middle()
+			plates = append(plates, []string{strconv.Itoa(i + 1), what, plan.WallName(o.Wall), mm(spec.Near(a.Walls[o.Wall].Length, mid, mid)),
+				mm(up), mm(o.Width), height})
+			continue
+		}
+		walled = append(walled, []string{strconv.Itoa(i + 1), what, plan.WallName(o.Wall),
+			mm(spec.Near(a.Walls[o.Wall].Length, o.Offset, o.Offset+o.Width)), mm(o.Width), height, sill, depth})
+	}
+	if len(walled) > 0 {
+		l.heading("In the walls")
 		l.table([]column{{"No.", 7, true, false}, {"What", 40, false, false}, {"Wall", 12, false, false}, {from, 15, true, false},
-			{"Width", 12, true, false}, {"Height", 12, true, false}, {"Sill", 12, true, false}, {"Depth", 12, true, false}}, rows)
+			{"Width", 12, true, false}, {"Height", 12, true, false}, {"Sill", 12, true, false}, {"Depth", 12, true, false}}, walled)
+	}
+	if len(plates) > 0 {
+		l.heading("Sockets and switches")
+		l.table([]column{{"No.", 7, true, false}, {"What", 40, false, false}, {"Wall", 12, false, false}, {from + " to its middle", 22, true, false},
+			{"Middle above floor", 20, true, false}, {"Width", 12, true, false}, {"Height", 12, true, false}}, plates)
 	}
 
 	if len(spec.Items) > 0 {
@@ -408,6 +425,10 @@ func specification(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, day 
 		finishes = append(finishes, [2]string{cat.Finishes.Values[key].Name, cat.FinishName(spec.Finishes[key])})
 	}
 	l.pairs(finishes)
+	if own := ownFinishes(cat, spec, a); len(own) > 0 {
+		l.heading("Finishes of their own")
+		l.pairs(own)
+	}
 
 	for i, page := range l.pages {
 		titleBlock(page, d, d.ListSheet, spec, "Specification", []string{sizesNote(spec)}, day, i+1, len(l.pages))
@@ -415,30 +436,44 @@ func specification(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, day 
 	return doc
 }
 
-// unitRows are the specification's rows of the units: wall by wall (a unit placed freely by the wall it stands at), the
-// floor's and then the wall's, each in the order of its distance from the corner the plan measures from; then the
-// islands', run by run.
-func unitRows(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis) [][]string {
+// ownFinishes are the finishes units and furniture have of their own, of the surfaces they show: each by its number in
+// the specification's units or furniture, in its order there.
+func ownFinishes(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis) [][2]string {
+	var out [][2]string
+	add := func(what string, finishes map[string]catalog.Finish) {
+		for _, key := range cat.Finishes.Keys {
+			if finish, ok := finishes[key]; ok {
+				out = append(out, [2]string{what + ", " + strings.ToLower(cat.Finishes.Values[key].Name), cat.FinishName(finish)})
+			}
+		}
+	}
+	for i, p := range listed(spec, a) {
+		_, finishes := plan.Owner(cat, spec, p.Run, p.Index, -1)
+		add(fmt.Sprintf("Unit No. %d", i+1), finishes)
+	}
+	for i := range spec.Items {
+		_, finishes := plan.Owner(cat, spec, -1, -1, i)
+		add(fmt.Sprintf("Furniture No. %d", i+1), finishes)
+	}
+	return out
+}
+
+// listed are the units as the specification lists them: wall by wall (a unit placed freely by the wall it stands at,
+// listedAt), the floor's and then the wall's, each in the order of its distance from the corner the plan measures from;
+// then the islands', run by run.
+func listed(spec *plan.Spec, a *plan.Analysis) []plan.Placed {
 	units := slices.Concat(a.Placed, a.Uppers)
-	// A unit is listed at the wall it stands at, as it stands there (plan.Analysis.Against): a corner unit of two walls at
-	// its own; one standing free at the wall its back is along.
-	against := func(p plan.Placed) (plan.Placed, bool) {
-		if arms := a.Against(p); len(arms) > 0 {
-			return arms[0], true
-		}
-		return p, false
-	}
-	at := func(p plan.Placed) float64 {
-		if arm, ok := against(p); ok {
-			return spec.Near(a.Walls[arm.Line.Wall].Length, arm.S0, arm.S1)
-		}
-		return p.S0
-	}
 	wall := func(p plan.Placed) int {
-		if arm, ok := against(p); ok {
+		if arm, ok := listedAt(a, p); ok {
 			return arm.Line.Wall
 		}
 		return len(a.Walls) + p.Run
+	}
+	at := func(p plan.Placed) float64 {
+		if arm, ok := listedAt(a, p); ok {
+			return spec.Near(a.Walls[arm.Line.Wall].Length, arm.S0, arm.S1)
+		}
+		return p.S0
 	}
 	slices.SortStableFunc(units, func(p, q plan.Placed) int {
 		if w := wall(p) - wall(q); w != 0 {
@@ -452,8 +487,23 @@ func unitRows(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis) [][]strin
 		}
 		return cmp.Compare(at(p), at(q))
 	})
+	return units
+}
+
+// listedAt is a unit as the specification lists it at the wall it stands at, as it stands there
+// (plan.Analysis.Against): a corner unit of two walls at its own, one standing free at the wall its back is along;
+// false for one at no wall.
+func listedAt(a *plan.Analysis, p plan.Placed) (plan.Placed, bool) {
+	if arms := a.Against(p); len(arms) > 0 {
+		return arms[0], true
+	}
+	return p, false
+}
+
+// unitRows are the specification's rows of the units, as listed has them.
+func unitRows(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis) [][]string {
 	var rows [][]string
-	for i, p := range units {
+	for i, p := range listed(spec, a) {
 		var models []string // what it holds: its own model (plan.Model), then what it holds besides (plan.Also)
 		if own := plan.Model(cat, p.Module); own.Name != "" {
 			// An appliance on its own given sizes other than its model's is that model no more as it came.
@@ -472,8 +522,8 @@ func unitRows(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis) [][]strin
 		if spec.Runs[p.Run].Free {
 			where = "Placed freely" // by hand, where it was put, lined up with nothing
 		}
-		if arm, ok := against(p); ok {
-			where, from, off = plan.WallName(arm.Line.Wall), mm(at(p)), mm(arm.Gap)
+		if arm, ok := listedAt(a, p); ok {
+			where, from, off = plan.WallName(arm.Line.Wall), mm(spec.Near(a.Walls[arm.Line.Wall].Length, arm.S0, arm.S1)), mm(arm.Gap)
 		}
 		if bend := p.Bend(); bend != nil {
 			where += ", " + plan.WallName(bend.Round.Wall) // round its corner, as wide along both

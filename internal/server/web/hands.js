@@ -226,24 +226,25 @@ export class Hands {
   // ---- What stands on the floor on its own, and what stands in the walls -----------------------------------------
 
   // piece follows a press on a table (its chairs go with it), a bench, a chair or an island's handle, by the point it
-  // was taken at, in cells of the room's grid (Alt: the fine one). A chair beside its table turns to face it.
+  // was taken at, in cells of the room's grid (Alt: the fine one), up against what is in its way there and what it
+  // meets within the magnet of the pointer (not with Alt: floorMove). A chair beside its table turns to face it.
   piece(e, view, ref, point) {
     const { lay } = this, height = point.z ?? 0, start = view.planPoint(e.clientX, e.clientY, height), own = lay.frameAt(ref);
     const pick = () => { if (ref.type !== "run") this.app.select(ref); };
-    let delta = null, placed = null;
+    let placed = null;
     this.follow(e, {
       click: pick,
       start: pick,
       move: (ev) => {
         const now = view.planPoint(ev.clientX, ev.clientY, height);
         if (!now || !start) return placed;
-        delta = lay.stepped(start, now, ev.altKey);
-        placed = delta.x || delta.y ? floorMove(lay, ref, delta) : null;
-        const to = placed?.seat ? lay.seatFrame(ref.item, placed.seat) : { ...own, x: own.x + delta.x, y: own.y + delta.y };
-        view.preview(carriedPreview(lay, ref, to, placed?.ok ?? true));
-        return placed;
+        const delta = lay.stepped(start, now, ev.altKey);
+        placed = floorMove(lay, ref, delta, { aim: { x: now.x - start.x, y: now.y - start.y }, magnet: lay.magnetAt(view.metresPerPixel(now, height), ev.altKey) });
+        const { by } = placed, to = placed.seat ? lay.seatFrame(ref.item, placed.seat) : { ...own, x: own.x + by.x, y: own.y + by.y };
+        view.preview(carriedPreview(lay, ref, to, placed.ok));
+        return placed; // short of a cell and of what it would meet, where it was, saying what stops it
       },
-      drop: () => placed ? this.land(view, placed, () => this.app.edits.shift(ref, delta)) : view.clearPreview(),
+      drop: () => (placed && (placed.by.x || placed.by.y) ? this.land(view, placed, () => this.app.edits.shift(ref, placed.by)) : view.clearPreview()),
       clear: () => view.clearPreview(),
     });
   }

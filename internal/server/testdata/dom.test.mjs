@@ -10,12 +10,16 @@ class Element extends EventTarget {
   append(...nodes) { this.children.push(...nodes); }
   blur() { this.dispatchEvent(new Event("blur")); }
   select() {}
+  contains(node) { return node === document.activeElement; } // what has the keys is in every part of the page
+  replaceChildren(...nodes) { this.children = nodes; }
 }
 globalThis.document = { createElement: () => new Element(), getElementById: () => new Element() };
 const { entry, fieldNote, measure } = await import("../web/dom.js");
 const { MoveFeedback } = await import("../web/hands.js");
 const { Inspector } = await import("../web/inspector.js");
 const { elevationView } = await import("../web/plan.js");
+const { Finishes } = await import("../web/finishes.js");
+const { ownTarget } = await import("../web/edit.js");
 
 test("an elevation shifts the neighbours in the proposed layout and clears the shift", () => {
   const face = new Element(), classes = new Set();
@@ -198,4 +202,26 @@ test("what is typed in a size is taken or stays with the reason", async () => {
   entry(code, { read: (value) => ({ value }), commit: async (value) => { colours.push(value); } }).show("#AABBCC");
   for (const name of ["input", "change"]) code.dispatchEvent(new Event(name));
   assert.deepEqual(colours, ["#AABBCC"]);
+
+  // A colour typed on a board and not taken yet, as the plan comes: the board goes with what it is of, and the colour
+  // is taken for that on closing; with that gone (the unit, its fronts, the plan it was of), the colour goes too, not to
+  // what is in its place now.
+  const unit = (index) => ({ type: "module", run: 0, index }), taken = [], same = (ref) => ref, own = (index) => ownTarget("fronts", unit(index));
+  const board = Object.assign(Object.create(Finishes.prototype), { asked: new Map(), note: { left() {} }, from: { focus() {} }, preview() {}, show() {},
+    session: { layout: { ownTargetOf: (surface, ref) => ref && ref.index < 2 ? ownTarget(surface, ref) : null } } }); // unit 2 has no fronts: a washer
+  board.code = entry(code, { read: (value) => ({ value }), commit: async (value) => { taken.push([board.surface, value]); } });
+  for (const [target, now, project, want] of [[own(0), () => null, 1, []], [own(2), same, 1, []], ["fronts", same, 2, []],
+    [own(1), () => unit(0), 1, [[own(0), "#112233"]]], ["fronts", same, 1, [["fronts", "#112233"]]]]) {
+    taken.length = 0;
+    board.surface = target;
+    board.project = 1;
+    board.session.project = project;
+    board.code.show("#AABBCC");
+    code.value = "#112233";
+    code.dispatchEvent(new Event("input"));
+    document.activeElement = code;
+    board.follow(now);
+    board.close();
+    assert.deepEqual([taken, board.surface], [want, null]);
+  }
 });

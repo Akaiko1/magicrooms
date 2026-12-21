@@ -156,11 +156,11 @@ export class Panel {
 
   openingRow({ kind }, own) {
     const { app } = this, ref = () => ({ type: "opening", index: this.openings.indexOf(own) }), name = app.catalog.openings[kind].name.toLowerCase();
-    const fields = openingFields(app, kind, ref), { offset, width, height, ...last } = fields.sizes;
+    const fields = openingFields(app, kind, ref), { offset, sill, width, height, ...last } = fields.sizes; // where it is, then how large
     const pick = el("button", { type: "button", className: "kind", title: `Show the ${name} in the room`, onclick: () => app.select(ref()) });
     const row = el("div", { className: "opening-row" }, openingIcon(kind), pick,
       el("button", { type: "button", className: "remove icon", title: `Delete the ${name}`, "aria-label": `Delete the ${name}`, textContent: "×", onclick: () => this.ask((edits) => edits.remove(ref())) }),
-      el("div", { className: "fields three" }, fields.wall, offset, width, height, Object.values(last),
+      el("div", { className: "fields three" }, fields.wall, offset, sill, width, height, Object.values(last),
         fields.form && el("div", { className: "field form" }, el("span", { textContent: fields.form.label }), fields.form)), fields.note);
     return Object.assign(row, { fields, pick });
   }

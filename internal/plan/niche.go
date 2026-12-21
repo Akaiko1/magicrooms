@@ -27,7 +27,8 @@ type Niche struct {
 }
 
 // back is the stretch along its wall a thing at the back of a niche keeps what stands in the niche off: its own, with
-// the clearance round it of one that keeps its body clear (a radiator: aside; the riser keeps nothing); its heights,
+// the clearance round it of one that keeps its body clear (a radiator: catalog.OpeningKind.Clearance; the riser keeps
+// nothing); its heights,
 // and how far out from that back it comes.
 type back struct{ s0, s1, z0, z1, out float64 }
 
@@ -57,7 +58,7 @@ func Niches(cat *catalog.Catalog, room Room) []Niche {
 			z0, z1 := heights(cat, o, room.Height)
 			side := 0.0
 			if clear == catalog.ClearBody {
-				side = aside(clear, cat.Kitchen.Rules.DoorClearance)
+				side = cat.Openings[o.Kind].Clearance
 			}
 			out[at].backs = append(out[at].backs, back{o.Offset - side, o.Offset + o.Width + side, z0, z1, to})
 		}

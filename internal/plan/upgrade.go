@@ -73,6 +73,16 @@ func upgrade(cat *catalog.Catalog, file map[string]any) {
 	if !given(file, "space") {
 		file["space"] = defaultSpace
 	}
+	// A bar counter's end panels were in its worktop's finish before they had their own: theirs is that, where it suits
+	// them (a catalog may give them textures of another use), else a new plan's (fillFinishes).
+	if finishes, ok := file["finishes"].(map[string]any); ok && !given(finishes, "panels") && given(finishes, "worktop") {
+		top, _ := finishes["worktop"].(map[string]any)
+		texture, _ := top["texture"].(string)
+		colour, _ := top["colour"].(string)
+		if cat.CheckFinish("panels", catalog.Finish{Texture: texture, Colour: colour}) == nil {
+			finishes["panels"] = finishes["worktop"]
+		}
+	}
 	for _, run := range objects(file["runs"]) {
 		next := take[float64](run, "from")
 		take[float64](run, "to")

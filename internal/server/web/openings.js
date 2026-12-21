@@ -1,5 +1,5 @@
-// The fields of a door, an arch, a window, a radiator, the water riser or a recess (a niche), one set for the Room tab and
-// for the inspector.
+// The fields of a door, an arch, a window, a radiator, the water riser, a recess (a niche), a socket or a switch, one set
+// for the Room tab and for the inspector.
 import { choice, el, fieldNote, measure, seg, svgIcon } from "./dom.js";
 import { angleOf } from "./edit.js";
 import { ARCH_TOPS, OPENING_ICONS } from "./glyphs.js";
@@ -18,7 +18,7 @@ const SIZES = [
     write: (opening, value, lay) => { opening.offset = lay.startAt(lay.walls[opening.wall], value, opening.width); } },
   { key: "width", label: "Width", of: () => true },
   { key: "height", label: "Height", of: (kind, { height }) => height > 0 },
-  { key: "sill", label: (lay, { clear }) => (clear === "recess" ? "Bottom" : "Sill"), title: "Its bottom, above the floor", of: (kind, { height }) => height > 0, off: ({ sill }, { clear }) => (clear !== "passage" || sill > 0 ? "" : "It stands on the floor") }, // one that does not can be put there
+  { key: "sill", label: "From the floor", title: "Its bottom, above the floor", of: (kind, { height }) => height > 0, off: ({ sill }, { clear }) => (clear !== "passage" || sill > 0 ? "" : "It stands on the floor") }, // one that does not can be put there
   { key: "depth", label: "Depth", title: "How deep it goes into the wall", of: (kind, { clear }) => clear === "recess", read: (opening, lay) => lay.nicheDepth(opening) },
   { key: "rise", label: "Rise", title: "How high its curve rises over its straight sides: half its width for a half circle", of: (kind) => kind === "arch", off: ({ rise }) => (rise > 0 ? "" : "Its top is flat") },
 ];

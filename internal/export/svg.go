@@ -151,7 +151,7 @@ func Plan(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, page bool) st
 		order = append(order, n.Opening)
 	}
 	for i, opening := range spec.Room.Openings {
-		if cat.Openings[opening.Kind].Clear != catalog.ClearRecess {
+		if clear := cat.Openings[opening.Kind].Clear; clear != catalog.ClearRecess && clear != catalog.ClearPlate { // a plate over all
 			order = append(order, i)
 		}
 	}
@@ -294,6 +294,7 @@ func Plan(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, page bool) st
 		}
 		s.add(`</g>`)
 	}
+	plates(s, sh, cat, spec, walls)
 	if t := a.Triangle; t != nil {
 		s.add(`<polygon class="triangle" stroke-width="%.0f" points="%s"/>`, legWidth*1000, sh.poly(t.Legs[0].From, t.Legs[1].From, t.Legs[2].From))
 		for _, size := range legSizes(t) {
@@ -309,6 +310,40 @@ func Plan(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, page bool) st
 			check.Severity, i, sh.x(*check.At), sh.y(*check.At), html.EscapeString(check.Message))
 	}
 	return s.done(150)
+}
+
+// plates draws each socket and switch over all at its wall (at the back of a niche it stands in), as the symbols of
+// electrical plans have them: a socket a cup on the wall with the bar of its earth, a switch a ring off the wall with
+// its lever.
+func plates(s *svg, sh sheet, cat *catalog.Catalog, spec *plan.Spec, walls []plan.Wall) {
+	const cup, ring, lever = 0.08, 0.03, 0.08
+	for i, opening := range spec.Room.Openings {
+		kind := cat.Openings[opening.Kind]
+		if kind.Clear != catalog.ClearPlate {
+			continue
+		}
+		wall, back := walls[opening.Wall], plan.Recessed(cat, spec.Room, i)
+		mid, _ := opening.Middle()
+		at := func(s, t float64) geom.Vec2 { return wall.At(mid+s, t-back) } // from its middle, into the room
+		round := func(c geom.Vec2, r, from, to float64) []geom.Vec2 {
+			var out []geom.Vec2
+			for k := range 13 {
+				a := from + (to-from)*float64(k)/12
+				out = append(out, at(c.X+r*math.Cos(a), c.Y+r*math.Sin(a)))
+			}
+			return out
+		}
+		s.add(`<g class="opening %s" data-opening="%d"><title>%s, wall %s</title>`, opening.Kind, i, html.EscapeString(kind.Name), plan.WallName(opening.Wall))
+		if opening.Kind == "socket" {
+			s.add(`<polyline class="symbol" points="%s"/><polyline class="symbol" points="%s"/>`, sh.poly(round(geom.Vec2{}, cup, 0, math.Pi)...), sh.poly(at(-cup, cup), at(cup, cup)))
+		} else {
+			c, way := geom.Vec2{Y: 2 * ring}, geom.Vec2{X: math.Sqrt2 / 2, Y: math.Sqrt2 / 2}
+			from, to := c.Add(way.Scale(ring)), c.Add(way.Scale(ring+lever))
+			s.add(`<polyline class="symbol" points="%s"/><polyline class="symbol" points="%s"/>`, sh.poly(round(c, ring, 0, 2*math.Pi)...),
+				sh.poly(at(from.X, from.Y), at(to.X, to.Y), at(to.X+way.Y*ring, to.Y-way.X*ring)))
+		}
+		s.add(`</g>`)
+	}
 }
 
 // legSize is the length of a leg of the work triangle, and the middle of where it is written.
@@ -693,17 +728,12 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 			}
 		}
 		if o.Opening >= 0 && spec.Room.Openings[o.Opening].Kind == "arch" {
-			// The boards round it whole, and the way through, which is the arch as well as its boards are.
-			inner, outer := scene.ArchEdges(spec.Room.Openings[o.Opening], w, height)
-			way, boards := face{object: o}, face{fill: sc.Materials["frame"].Colour, object: o}
-			for k := range inner {
-				way.points = append(way.points, on(inner[k][0], inner[k][1]))
+			// The way through, a hole in the wall with no boards round it.
+			way := face{object: o}
+			for _, p := range scene.ArchEdge(spec.Room.Openings[o.Opening]) {
+				way.points = append(way.points, on(p[0], p[1]))
 			}
-			slices.Reverse(inner)
-			for _, p := range append(outer, inner...) {
-				boards.points = append(boards.points, on(p[0], p[1]))
-			}
-			faces = append(faces, way, boards)
+			faces = append(faces, way)
 		}
 	}
 	sort.SliceStable(faces, func(i, j int) bool { return faces[i].depth < faces[j].depth })
@@ -765,7 +795,14 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 	// Under the widths, how far each edge along the wall is from the corner the plan measures from.
 	edges := slices.Concat(widths, upper, barEnds)
 	for _, opening := range spec.Room.Openings {
-		if opening.Wall == wall {
+		switch {
+		case opening.Wall != wall:
+		case cat.Openings[opening.Kind].Clear == catalog.ClearPlate:
+			// A socket or a switch by its middle, as an electrician marks it: along the wall, and up at the side.
+			along, up := opening.Middle()
+			edges = append(edges, (w.Length-along)*1000)
+			heights = append(heights, up*1000)
+		default:
 			edges = append(edges, (w.Length-opening.Offset)*1000, (w.Length-opening.Offset-opening.Width)*1000)
 		}
 	}

@@ -23,7 +23,7 @@ type Object struct {
 	Opening int     `json:"opening"`
 	Item    int     `json:"item"`
 	Chair   int     `json:"chair"`
-	Surface string  `json:"surface,omitempty"` // the finished surface a click on it changes
+	Surface string  `json:"surface,omitempty"` // the finished surface a click on it changes, where the part clicked is of none (Material.Surface)
 	Wall    int     `json:"wall"`              // the wall it is part of (the cutaway hides it), -1 for none
 	Sample  bool    `json:"-"`                 // the point cloud samples it: false for the walls' outside
 	Meshes  []*Mesh `json:"-"`
@@ -107,6 +107,7 @@ type Material struct {
 	Roughness float64    `json:"roughness"`
 	Opacity   float64    `json:"opacity"`
 	Surface   string     `json:"surface,omitempty"` // the finished surface it is
+	Own       bool       `json:"own,omitempty"`     // one unit's or piece of furniture's own finish of it (Owner)
 }
 
 // Scene is the kitchen in 3D.
@@ -136,30 +137,77 @@ func Build(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis) *Scene {
 	b.dining()
 	b.benches()
 	b.bars()
+	b.own()
 	return b.scene
 }
 
-// Materials are the catalog's fixed materials and the plan's finishes.
+// own gives what a unit or a piece of furniture shows of a surface it has a finish of its own for that finish's
+// material (Materials): the meshes of its objects, its worktop's too.
+func (b *builder) own() {
+	for _, o := range b.scene.Objects {
+		owner, finishes := plan.Owner(b.cat, b.spec, o.Run, o.Index, o.Item)
+		for _, m := range o.Meshes {
+			if _, ok := finishes[m.Material]; ok {
+				m.Material = ownMaterial(m.Material, owner)
+			}
+		}
+	}
+}
+
+// its is the surface a click changes on a part of a unit that is of none (Object.Surface): its fronts, where it shows
+// them (catalog.Module.Surfaces); none for one that does not, as a washing machine's glass is of no front.
+func its(p plan.Placed, surface string) string {
+	if slices.Contains(p.Kind.Surfaces, surface) {
+		return surface
+	}
+	return ""
+}
+
+// ownMaterial is the material of the finish of a surface its owner has of its own.
+func ownMaterial(surface, owner string) string { return surface + "@" + owner }
+
+// Materials are the catalog's fixed materials, the plan's finishes, and those units and furniture have of their own.
 func Materials(cat *catalog.Catalog, spec *plan.Spec) map[string]*Material {
 	out := map[string]*Material{}
 	for id, m := range cat.Materials {
 		out[id] = &Material{ID: id, Name: m.Name, Colour: m.Colour, Metallic: m.Metallic, Roughness: m.Roughness, Opacity: m.Alpha()}
 	}
 	for _, surface := range catalog.SurfaceKeys {
-		finish := spec.Finishes[surface]
-		m := &Material{ID: surface, Name: cat.Finishes.Values[surface].Name, Colour: finish.Colour, Roughness: 0.6, Opacity: 1, Surface: surface}
-		if texture, ok := cat.Texture(finish.Texture); ok {
-			m.Texture, m.File, m.Size, m.Tint = texture.ID, texture.File, texture.SizeM, finish.Colour
-			if m.Tint == "" {
-				m.Colour = texture.Colour
+		out[surface] = finishMaterial(cat, surface, surface, spec.Finishes[surface])
+	}
+	own := func(owner string, finishes map[string]catalog.Finish) {
+		for surface, finish := range finishes {
+			if slices.Contains(catalog.SurfaceKeys, surface) {
+				m := finishMaterial(cat, ownMaterial(surface, owner), surface, finish)
+				m.Own = true
+				out[m.ID] = m
 			}
 		}
-		if surface == "worktop" || surface == "backsplash" {
-			m.Roughness = 0.35
+	}
+	for r, run := range spec.Runs {
+		for i := range run.Modules {
+			own(plan.Owner(cat, spec, r, i, -1))
 		}
-		out[surface] = m
+	}
+	for i := range spec.Items {
+		own(plan.Owner(cat, spec, -1, -1, i))
 	}
 	return out
+}
+
+// finishMaterial is the material id of a finish of a surface.
+func finishMaterial(cat *catalog.Catalog, id, surface string, finish catalog.Finish) *Material {
+	m := &Material{ID: id, Name: cat.Finishes.Values[surface].Name, Colour: finish.Colour, Roughness: 0.6, Opacity: 1, Surface: surface}
+	if texture, ok := cat.Texture(finish.Texture); ok {
+		m.Texture, m.File, m.Size, m.Tint = texture.ID, texture.File, texture.SizeM, finish.Colour
+		if m.Tint == "" {
+			m.Colour = texture.Colour
+		}
+	}
+	if surface == "worktop" || surface == "backsplash" || surface == "panels" {
+		m.Roughness = 0.35
+	}
+	return m
 }
 
 func (b *builder) object(id, class, label string, run, index int, surface string) *Object {
@@ -288,7 +336,7 @@ func (b *builder) spandrels(face, out *Mesh, f Frame, arch plan.Opening) {
 	}
 }
 
-// casing is the width of the boards round a door or an arch.
+// casing is the width of the boards round a door.
 const casing = 0.07
 
 // onWall keeps a point of the boards round an opening on its wall: along it and up.
@@ -296,54 +344,35 @@ func onWall(wall plan.Wall, ceiling, s, z float64) [2]float64 {
 	return [2]float64{math.Max(0, math.Min(wall.Length, s)), math.Min(ceiling, z)}
 }
 
-// ArchEdges are the edges of an arch's opening and of the boards round it, along the wall and up, each from
-// the floor at the opening's start to the floor at its end.
-func ArchEdges(arch plan.Opening, wall plan.Wall, ceiling float64) (inner, outer [][2]float64) {
-	closed := func(o plan.Opening) [][2]float64 {
-		out := append([][2]float64{{o.Offset, arch.Sill}}, plan.ArchProfile(o)...)
-		return append(out, [2]float64{o.Offset + o.Width, arch.Sill})
-	}
-	wider := arch
-	wider.Offset, wider.Width, wider.Height = arch.Offset-casing, arch.Width+2*casing, arch.Height+casing
-	if arch.Rise > 0 {
-		wider.Rise = arch.Rise + casing
-	}
-	inner, outer = closed(arch), closed(wider)
-	for i, p := range outer {
-		outer[i] = onWall(wall, ceiling, p[0], p[1])
-	}
-	return inner, outer
+// ArchEdge is the edge of an arch's opening, along the wall and up, from the floor at its start to the floor at its
+// end.
+func ArchEdge(arch plan.Opening) [][2]float64 {
+	out := append([][2]float64{{arch.Offset, arch.Sill}}, plan.ArchProfile(arch)...)
+	return append(out, [2]float64{arch.Offset + arch.Width, arch.Sill})
 }
 
-// arch: the lining of an arch through the wall and the boards round it, up its sides and along its curve,
-// with the floor going on under it.
-func (b *builder) arch(o *Object, f Frame, arch plan.Opening, wall plan.Wall) {
+// arch: the lining of an arch through the wall, up its sides and along its curve, with the floor going on under it.
+// It is a hole in the wall, with no boards round it: units stand up to its sides (rooms.yaml, aside).
+func (b *builder) arch(o *Object, f Frame, arch plan.Opening) {
 	thick, frame := b.cat.WallThickness, o.mesh("frame")
-	frame.Quads = false // an elevation draws the boards whole, not by their pieces
 	s0, s1 := arch.Offset, arch.Offset+arch.Width
-	inner, outer := ArchEdges(arch, wall, b.spec.Room.Height)
+	edge := ArchEdge(arch)
 	along := 0.0
-	for i := range inner[1:] {
-		p, q, r, s := inner[i], inner[i+1], outer[i+1], outer[i]
-		frame.face([4]Vec3{f.At(q[0], plan.Proud, q[1]), f.At(p[0], plan.Proud, p[1]), f.At(s[0], plan.Proud, s[1]), f.At(r[0], plan.Proud, r[1])}, f.v(),
-			[4][2]float64{{-q[0], q[1]}, {-p[0], p[1]}, {-s[0], s[1]}, {-r[0], r[1]}})
+	for i := range edge[1:] {
+		p, q := edge[i], edge[i+1]
 		length := math.Hypot(q[0]-p[0], q[1]-p[1])
 		if length < 1e-9 {
 			continue
 		}
 		// inward is across the edge into the opening.
 		inward := f.u().Scale((q[1] - p[1]) / length).Add(Vec3{Z: -(q[0] - p[0]) / length})
-		frame.quad(f.At(p[0], -thick, p[1]), f.At(p[0], plan.Proud, p[1]), f.At(q[0], plan.Proud, q[1]), f.At(q[0], -thick, q[1]), inward, 0, along)
-		if edge := math.Hypot(r[0]-s[0], r[1]-s[1]); edge > 1e-9 { // the boards' outer edge, cut where the wall ends
-			outward := f.u().Scale((s[1] - r[1]) / edge).Add(Vec3{Z: (r[0] - s[0]) / edge})
-			frame.quad(f.At(r[0], 0, r[1]), f.At(r[0], plan.Proud, r[1]), f.At(s[0], plan.Proud, s[1]), f.At(s[0], 0, s[1]), outward, 0, along)
-		}
+		frame.quad(f.At(p[0], -thick, p[1]), f.At(p[0], 0, p[1]), f.At(q[0], 0, q[1]), f.At(q[0], -thick, q[1]), inward, 0, along)
 		along += length
 	}
 	o.mesh("floor").quad(f.At(s0, -thick, 0), f.At(s1, -thick, 0), f.At(s1, 0, 0), f.At(s0, 0, 0), Vec3{Z: 1}, s0, -thick)
 }
 
-// openings: doors, arches, windows, radiators and the water riser (a niche is of its wall: room).
+// openings: doors, arches, windows, radiators, the water riser, sockets and switches (a niche is of its wall: room).
 func (b *builder) openings() {
 	thick := b.cat.WallThickness
 	for i, opening := range b.spec.Room.Openings {
@@ -367,7 +396,7 @@ func (b *builder) openings() {
 			frame.Box(f, s0, s0+bar, t0, t0+deep, z0+bar, z1-bar, 0)
 			frame.Box(f, s1-bar, s1, t0, t0+deep, z0+bar, z1-bar, 0)
 			if opening.Width > 1.0 {
-				mid := (s0 + s1) / 2
+				mid, _ := opening.Middle()
 				frame.Box(f, mid-bar/2, mid+bar/2, t0, t0+deep, z0+bar, z1-bar, 0)
 			}
 			glass.Box(f, s0+bar, s1-bar, t0+deep/2-0.004, t0+deep/2+0.004, z0+bar, z1-bar, FaceLeft|FaceRight|FaceTop|FaceBottom)
@@ -392,7 +421,7 @@ func (b *builder) openings() {
 			grip := z0 + 1.0
 			steel.Box(f, handle, handle+0.1, t+0.04, t+0.1, grip, math.Min(grip+0.025, z1), 0)
 		case "arch":
-			b.arch(o, f, opening, wall)
+			b.arch(o, f, opening)
 		case "radiator":
 			metal, at := o.mesh("radiator"), plan.Radiator(b.cat, wall, opening, back)
 			rf := Frame{Origin: at.Origin, U: at.Dir}
@@ -404,7 +433,28 @@ func (b *builder) openings() {
 		case "riser":
 			centre, r := plan.Riser(b.cat, wall, opening, back)
 			o.mesh("pipe").Cylinder(centre, r, 0, b.spec.Room.Height, 24, FaceTop|FaceBottom)
+		case "socket", "switch":
+			plate(o, f, opening, b.cat.Openings[opening.Kind].Depth)
 		}
+	}
+}
+
+// plate draws a socket or a switch: its plate on the wall, as proud of it as its kind says, and on it, for each of its
+// gangs (plan.Gangs), a socket's insert, dark, or a switch's key.
+func plate(o *Object, f Frame, opening plan.Opening, proud float64) {
+	const raised = 0.003
+	s0, z0, z1 := opening.Offset, opening.Sill, opening.Sill+opening.Height
+	o.mesh("frame").Box(f, s0, s0+opening.Width, 0, proud, z0, z1, FaceBack)
+	n := plan.Gangs(opening)
+	_, mid := opening.Middle()
+	pitch := opening.Width / float64(n)
+	part, size := o.mesh("frame"), 0.7*min(pitch, opening.Height)/2 // a key, raised off its plate
+	if opening.Kind == "socket" {
+		part, size = o.mesh("plinth"), 0.55*min(pitch, opening.Height)/2
+	}
+	for k := range n {
+		centre := s0 + pitch*(float64(k)+0.5)
+		part.Box(f, centre-size, centre+size, proud, proud+raised, mid-size, mid+size, FaceBack)
 	}
 }
 
@@ -570,7 +620,7 @@ func (b *builder) base(f Frame, p plan.Placed, id string) {
 	plinth, carcassTop, worktopTop := k.Base.Plinth, p.Slab().Z0, p.Slab().Z1
 	back, depth := p.Gap, plan.CarcassFront(b.cat, p)
 	hidden := b.hidden(b.a.Placed, p)
-	o := b.object(id, p.Kind.Class, p.Name, p.Run, p.Index, "fronts")
+	o := b.object(id, p.Kind.Class, p.Name, p.Run, p.Index, its(p, "fronts"))
 	s0, s1 := p.S0, p.S1
 	o.box("plinth", f, s0, s1, back, depth+k.Base.Front-k.Base.PlinthSetback, 0, plinth, FaceBottom|FaceTop, hidden)
 	switch {
@@ -631,7 +681,7 @@ func (b *builder) cornerBase(p plan.Placed, id string) {
 	k := b.k
 	plinth, carcassTop, slab := k.Base.Plinth, p.Slab().Z0, p.Slab().Z1
 	front := plan.CarcassFront(b.cat, p)
-	o := b.object(id, p.Kind.Class, p.Name, p.Run, p.Index, "fronts")
+	o := b.object(id, p.Kind.Class, p.Name, p.Run, p.Index, its(p, "fronts"))
 	b.cornerBody(o, "plinth", p, 0, front+k.Base.Front-k.Base.PlinthSetback, 0, plinth, FaceBottom|FaceTop)
 	b.cornerBody(o, "carcass", p, 0, front, plinth, carcassTop, FaceBottom|FaceTop)
 	b.cornerDoors(o, "fronts", p, front, plinth, carcassTop, false)
@@ -874,21 +924,21 @@ func (b *builder) tall(f Frame, p plan.Placed, id string) {
 	top, plinth := p.Z1, k.Base.Plinth
 	depth := plan.CarcassFront(b.cat, p)
 	hidden := b.hidden(b.a.Placed, p)
-	o := b.object(id, p.Kind.Class, p.Name, p.Run, p.Index, "fronts")
+	o := b.object(id, p.Kind.Class, p.Name, p.Run, p.Index, its(p, "fronts"))
 	o.box("plinth", f, p.S0, p.S1, p.Gap, depth+k.Base.Front-k.Base.PlinthSetback, 0, plinth, FaceBottom|FaceTop, hidden)
 	o.box("carcass", f, p.S0, p.S1, p.Gap, depth, plinth, top, FaceFront|FaceBottom, hidden)
+	// close puts fronts of a kind over what is left of the unit, or a panel where it is too low for them.
+	close := func(z0, z1 float64, kind frontKind) {
+		switch {
+		case z1-z0 > 0.1:
+			b.fronts(o, "fronts", f, p, p.S0, p.S1, depth, z0, z1, kind, true)
+		case z1-z0 > 2*k.Base.Gap:
+			b.fronts(o, "fronts", f, p, p.S0, p.S1, depth, z0, z1, frontPanel, false)
+		}
+	}
 	switch p.Holds() {
 	case "oven":
 		oven := plan.Model(b.cat, p.Module)
-		// close puts fronts of a kind over what is left of the unit, or a panel where it is too low for them.
-		close := func(z0, z1 float64, kind frontKind) {
-			switch {
-			case z1-z0 > 0.1:
-				b.fronts(o, "fronts", f, p, p.S0, p.S1, depth, z0, z1, kind, true)
-			case z1-z0 > 2*k.Base.Gap:
-				b.fronts(o, "fronts", f, p, p.S0, p.S1, depth, z0, z1, frontPanel, false)
-			}
-		}
 		z := plan.OvenAt(b.cat, p)
 		close(plinth, z, frontDrawers)
 		// In a unit too low for them they end at its top.
@@ -902,9 +952,18 @@ func (b *builder) tall(f Frame, p plan.Placed, id string) {
 		}
 		close(z, top, frontTallDoors)
 	case "fridge":
-		split := plinth + math.Min(0.72, (top-plinth)/2)
-		b.fronts(o, "fronts", f, p, p.S0, p.S1, depth, plinth, split, frontTallDoors, false)
-		b.fronts(o, "fronts", f, p, p.S0, p.S1, depth, split, top, frontTallDoors, true)
+		// The fridge's front as high as it is, a freezer's of its own under it; over it a door, or a panel.
+		end := math.Min(plinth+plan.Model(b.cat, p.Module).Height, top)
+		if top-end <= 2*k.Base.Gap {
+			end = top
+		}
+		from := plinth
+		if plan.Model(b.cat, p.Module).Freezer {
+			from += math.Min(0.72, (end-plinth)/2)
+			b.fronts(o, "fronts", f, p, p.S0, p.S1, depth, plinth, from, frontTallDoors, false)
+		}
+		b.fronts(o, "fronts", f, p, p.S0, p.S1, depth, from, end, frontTallDoors, true)
+		close(end, top, frontTallDoors)
 	default:
 		split := plinth + (top-plinth)*0.62
 		b.fronts(o, "fronts", f, p, p.S0, p.S1, depth, plinth, split, frontTallDoors, false)
@@ -989,12 +1048,12 @@ func (b *builder) uppers() {
 		switch {
 		case unit.Bend() != nil:
 			// A corner cabinet of two walls in its corner: its carcass round the corner, its doors low on it.
-			o := b.object(id, unit.Kind.Class, unit.Name, unit.Run, unit.Index, "wall_fronts")
+			o := b.object(id, unit.Kind.Class, unit.Name, unit.Run, unit.Index, its(unit, "wall_fronts"))
 			b.cornerBody(o, "carcass", unit, unit.Gap, depth, bottom, top, 0)
 			b.cornerDoors(o, "wall_fronts", unit, depth, bottom, top, true)
 			continue
 		case unit.Kind.Shelf():
-			o := b.object(id, unit.Kind.Class, unit.Name, unit.Run, unit.Index, "wall_fronts")
+			o := b.object(id, unit.Kind.Class, unit.Name, unit.Run, unit.Index, its(unit, "wall_fronts"))
 			o.box("wall_fronts", f, unit.S0, unit.S1, unit.Gap, unit.Depth, bottom, k.BoardTop(bottom), 0, hidden&FaceBack|b.ends(unit))
 			continue
 		case unit.Kind.Chimney():
@@ -1004,7 +1063,7 @@ func (b *builder) uppers() {
 			b.boiler(f, unit, id)
 			continue
 		}
-		o := b.object(id, unit.Kind.Class, unit.Name, unit.Run, unit.Index, "wall_fronts")
+		o := b.object(id, unit.Kind.Class, unit.Name, unit.Run, unit.Index, its(unit, "wall_fronts"))
 		o.box("carcass", f, unit.S0, unit.S1, unit.Gap, depth, bottom, top, FaceFront, hidden)
 		low := bottom
 		switch unit.Holds() {
@@ -1031,16 +1090,14 @@ func (b *builder) uppers() {
 	}
 }
 
-// chimneyHood: the canopy over the hob and its chimney up to the ceiling.
+// chimneyHood: the canopy over the hob and its chimney up to the ceiling (plan.HoodSections).
 func (b *builder) chimneyHood(f Frame, unit plan.Placed, id string) {
-	k := b.k
 	o := b.object(id, unit.Kind.Class, unit.Name, unit.Run, unit.Index, "")
-	centre, width := (unit.S0+unit.S1)/2, unit.S1-unit.S0
-	z, back, deep, hidden := unit.Z0, unit.Gap, unit.Depth-unit.Gap, b.hidden(b.a.Uppers, unit)&FaceBack
-	neck, chimney := math.Max(width/2-0.03, width*0.3), math.Min(0.14, width*0.3)
-	o.box("steel", f, unit.S0, unit.S1, back, unit.Depth, z, z+0.05, 0, hidden)
-	o.box("steel", f, centre-neck, centre+neck, back, back+deep*0.8, z+0.05, z+k.Hood.Height*0.4, FaceBottom, hidden)
-	o.box("steel", f, centre-chimney, centre+chimney, back, back+deep*0.5, z+k.Hood.Height*0.4, unit.Z1, FaceBottom|FaceTop, hidden)
+	hidden := b.hidden(b.a.Uppers, unit) & FaceBack
+	for i, part := range plan.HoodSections(b.cat, unit) {
+		skip := []int{0, FaceBottom, FaceBottom | FaceTop}[i] // each but the rim stands on the one under it
+		o.box("steel", f, part.S0, part.S1, part.Back, part.Front, part.Z0, part.Z1, skip, hidden)
+	}
 }
 
 // backsplash: the wall between the worktop and the wall cabinets of the wall runs, along each wall a base unit stands at
@@ -1138,7 +1195,8 @@ func (b *builder) benches() {
 	}
 }
 
-// bars: each bar counter's top in the worktop's finish, its legs, the brackets that hold it at a wall, and its stools:
+// bars: each bar counter's top in the worktop's finish, its legs (end panels in their own), the brackets that hold it
+// at a wall, and its stools:
 // a round seat on a pipe with a ring to rest the feet on and a foot.
 func (b *builder) bars() {
 	never := func(geom.Vec2, geom.Vec2) bool { return false }
@@ -1171,7 +1229,7 @@ func (b *builder) bars() {
 				case catalog.LegRound:
 					o.mesh("steel").Cylinder(geom.Mean(l.Outline), leg.Size/2, z[0], z[1], 20, FaceTop|FaceBottom)
 				case catalog.LegPanel:
-					o.prism("worktop", l.Outline, z[0], z[1], never, false, false)
+					o.prism("panels", l.Outline, z[0], z[1], never, false, false)
 				default:
 					o.prism("steel", l.Outline, z[0], z[1], never, false, false)
 				}

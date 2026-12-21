@@ -448,7 +448,10 @@ select.input { padding: 0 4px; font-size: 12.5px; }
 .inspector .issues { display: grid; gap: 4px; margin-top: 16px; }
 .inspector .issue { margin: 0; padding: 8px; border-radius: var(--r-sm); font-size: 12px; background: rgba(211, 154, 44, 0.12); color: var(--saffron-ink); }
 .inspector .issue.error { background: rgba(196, 69, 58, 0.1); color: var(--chili-ink); }
+.finish-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.finish-head .caption { margin: 0; }
 .finish-chips { display: grid; }
+.finish-chips + .add-row { margin-top: 8px; }
 .finish-chip { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 8px; align-items: center; min-height: 40px; padding: 4px; margin: 0 -4px; text-align: left; border-radius: var(--r-md); }
 .finish-chip .chip { width: 32px; height: 32px; }
 

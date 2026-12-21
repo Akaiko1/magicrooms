@@ -85,6 +85,10 @@ func TestCatalogErrors(t *testing.T) {
 		{"a default colour that is not one", MaterialsFile, `default: {colour: "#e8e2d6"}`, `default: {colour: "brown"}`, `finishes.walls.default: "brown" is not a colour`},
 		{"a default texture of another use", MaterialsFile, `default: {texture: floor_oak_planks}`, `default: {texture: front_walnut}`, `finishes.floor.default: the texture "front_walnut" is for front`},
 		{"no bar counter of a shape", AppliancesFile, "shape: arc,", "shape: straight,", "appliances.yaml: appliances.bar.options: a bar counter of shape arc is missing"},
+		{"an aside of a socket", RoomsFile, "socket: {name: Socket,", "socket: {name: Socket, aside: 0.1,", "rooms.yaml: openings.socket.aside: 0.1: 0 or more, and only of what keeps room clear"},
+		{"a switch with no class", ClassesFile, "  - {id: 28, key: switch", "  - {id: 28, key: light_switch", `classes.yaml: classes: the class "switch" is missing`},
+		{"sockets kept no distance from a sink", KitchenFile, "  socket_to_sink: 0.30", "  socket_to_sink: 0", "kitchen.yaml: rules.socket_to_sink: is 0: a number above 0"},
+		{"an aside of the riser", RoomsFile, "riser: {name: Water riser,", "riser: {name: Water riser, aside: 0.1,", "rooms.yaml: openings.riser.aside: 0.1: 0 or more, and only of what keeps room clear"},
 		{"a bar counter on legs of no kind", AppliancesFile, "seats: 2, legs: 2, leg: pipe}", "seats: 2, legs: 2, leg: rod}", `appliances.yaml: appliances.bar.options[0].leg: "rod" is not one of bar.legs of kitchen.yaml`},
 		{"a stool's seat in the counter's top", KitchenFile, "below: 0.28 ", "below: 0.03 ", "kitchen.yaml: bar.stool.below: 0.03: more than bar.top, 0.04"},
 		{"knee room for heights going down", KitchenFile, "{height: 1.07, depth: 0.30}", "{height: 0.80, depth: 0.30}", "kitchen.yaml: rules.bar_knees[2]: height 0.8, depth 0.3: both above 0, the heights going up"},
@@ -132,7 +136,8 @@ func TestBaseHeightRange(t *testing.T) {
 
 // A catalog made before there were bar counters and recesses loads, and offers neither: appliances.yaml without the
 // kind, kitchen.yaml without their sizes, their section and their rules, classes.yaml without the bar counter and the
-// stool, rooms.yaml without the recess and the plan's cut.
+// stool, rooms.yaml without the recess and the plan's cut, materials.yaml without the bar's end panels, which then come
+// in the worktop's finish.
 func TestCatalogOfAnEarlierVersion(t *testing.T) {
 	dir := edited(t, func(name, text string) string {
 		// cut takes out the text from one that starts it up to one that follows it, which stays ("": to the end).
@@ -154,12 +159,17 @@ func TestCatalogOfAnEarlierVersion(t *testing.T) {
 			cut(", height: [0.50, 2.40]", "}")
 			cut("  bar: {width:", "  wall_gap:")
 			cut("# A bar counter (appliances.yaml", "# The rules")
+			cut("  # A socket or a light switch", "  # A bar counter. Its legs")
 			cut("  # A bar counter. Its legs", "\n\n")
 		case ClassesFile:
-			cut("  - {id: 25, key: bar", "")
+			cut("  - {id: 25, key: bar", "  - {id: 27, key: socket")
+			cut("  - {id: 27, key: socket", "")
 		case RoomsFile:
 			cut("plan_cut:", "\n#")
-			cut("  # A niche, named Recess", "")
+			cut("  # A niche, named Recess", "  # A socket and a light switch")
+			cut("  # A socket and a light switch", "")
+		case MaterialsFile:
+			cut("  panels: {", "\n")
 		}
 		return text
 	})
@@ -167,8 +177,11 @@ func TestCatalogOfAnEarlierVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a catalog of an earlier version: %v", err)
 	}
-	if cat.Bars() || cat.Openings["niche"].Name != "" {
-		t.Errorf("a catalog of an earlier version, with bar counters %v, a recess %q", cat.Bars(), cat.Openings["niche"].Name)
+	if cat.Bars() || cat.Openings["niche"].Name != "" || len(cat.Plates()) > 0 {
+		t.Errorf("a catalog of an earlier version, with bar counters %v, a recess %q, plates %v", cat.Bars(), cat.Openings["niche"].Name, cat.Plates())
+	}
+	if panels, top := cat.Finishes.Values["panels"], cat.Finishes.Values["worktop"]; panels.Default != top.Default || panels.Use != top.Use {
+		t.Errorf("end panels of an earlier catalog %+v, want the worktop's finish %+v", panels, top)
 	}
 	if got := *cat.Kitchen.Sizes.Base.Height; got != *cat.Kitchen.Sizes.Free.Height {
 		t.Errorf("legacy base height range %v, want the freestanding range", got)
