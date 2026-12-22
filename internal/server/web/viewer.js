@@ -24,10 +24,13 @@ function decode(b64, Type) {
   return new Type(bytes.buffer);
 }
 
+const ALONG = 0.2; // the least a look goes across a wall's plane to read a height on it (its sine: some 12°)
+const REVEAL = Math.PI / 3; // how far off square to a wall the camera turns to show it (View.reveal)
+
 // carried is the move of one frame of the plan to another (edit.js, carry) as a matrix.
 function carried(from, to) {
   const move = carry(from, to), origin = move({ x: 0, y: 0 });
-  return new THREE.Matrix4().makeRotationZ(radians(turnOf(from, to))).setPosition(origin.x, origin.y, 0);
+  return new THREE.Matrix4().makeRotationZ(radians(turnOf(from, to))).setPosition(origin.x, origin.y, (to.z ?? 0) - (from.z ?? 0));
 }
 
 // unbuild lets the materials made go (Viewer.made: the model's own, or a layer's), for none none.
@@ -362,12 +365,39 @@ export class Viewer {
     return normal.lengthSq() > 1e-12 ? this.onPlane(clientX, clientY, new THREE.Plane().setFromNormalAndCoplanarPoint(normal.normalize(), on)) : null;
   }
 
-  // onPlane is the point of the floor plan under the pointer on a plane; null when the pointer points away from it
-  // or so far past the room that it means nothing there.
-  onPlane(clientX, clientY, plane) {
+  // wallPoint is the point of the room under the pointer, its height (z) too, on the upright plane along a line held t in
+  // front of it: for what slides along a wall and up and down it. Null seen so nearly along that plane (from above, or
+  // along the wall: ALONG) that a little of the pointer would be a lot of it.
+  wallPoint(clientX, clientY, line, t) {
+    const on = at(line, 0, t), normal = new THREE.Vector3(line.normal.x, line.normal.y, 0);
+    if (Math.abs(this.ray(clientX, clientY).direction.dot(normal)) < ALONG) return null;
+    return this.met(clientX, clientY, new THREE.Plane().setFromNormalAndCoplanarPoint(normal, new THREE.Vector3(on.x, on.y, 0)));
+  }
+
+  // wallUnder is the wall of a layout under the pointer and the point of it there ({line, point}): of those that face the
+  // camera the nearest, whatever stands before it. Null where there is none.
+  wallUnder(clientX, clientY, { walls, spec }) {
+    const eye = this.camera.position;
+    let best = null;
+    for (const line of walls) {
+      const point = local(line, eye).t > 0 ? this.wallPoint(clientX, clientY, line, 0) : null, s = point && local(line, point).s;
+      if (!point || s < 0 || s > line.length || point.z < 0 || point.z > spec.room.height) continue;
+      const far = eye.distanceTo(new THREE.Vector3(point.x, point.y, point.z));
+      if (!best || far < best.far) best = { line, point, far };
+    }
+    return best;
+  }
+
+  // met is the point of the room under the pointer on a plane, onPlane that point on the floor plan; null when the
+  // pointer points away from it or so far past the room that it means nothing there.
+  met(clientX, clientY, plane) {
     const point = this.ray(clientX, clientY).intersectPlane(plane, new THREE.Vector3());
     if (!point || this.box && point.distanceTo(this.box.getCenter(new THREE.Vector3())) > 4 * this.box.getSize(new THREE.Vector3()).length()) return null;
-    return { x: point.x, y: point.y };
+    return { x: point.x, y: point.y, z: point.z };
+  }
+  onPlane(clientX, clientY, plane) {
+    const point = this.met(clientX, clientY, plane);
+    return point && { x: point.x, y: point.y };
   }
 
   // metresPerPixel is how much of the plan a pixel covers at a point at height z.
@@ -413,7 +443,7 @@ export class Viewer {
   // preview shows something being moved or put down: the things it moves where they would stand (moves: {ref,
   // from, to}, the frames as Layout.frameAt has them), the outlines of what is moved itself (shapes), copper, or
   // chili and filled when it does not fit, filled too when it is new (ghost), the floor grid and the measures
-  // (labels: {at, out, text}, over the floor at labelZ). p is null to show nothing. Something shown moved holds the
+  // (labels: {at, out, text}, over the floor at labelZ, or at a height of its own, z). p is null to show nothing. Something shown moved holds the
   // camera until the preview ends (hold).
   preview(p) {
     this.hold("shown", !!p);
@@ -421,7 +451,7 @@ export class Viewer {
     this.place(p);
     this.showShapes(p);
     this.showGrid(!!p);
-    this.setLabels((p?.labels || []).map(({ at, out, text }) => ({ at: new THREE.Vector3(at.x + out.x * 0.02, at.y + out.y * 0.02, p.labelZ), text })));
+    this.setLabels((p?.labels || []).map(({ at, out, text, z = p.labelZ }) => ({ at: new THREE.Vector3(at.x + out.x * 0.02, at.y + out.y * 0.02, z), text })));
     this.mark();
   }
 
@@ -824,6 +854,17 @@ export class Viewer {
     this.tryOn();
     unbuild(old?.built);
     this.forget();
+    this.invalidate();
+  }
+
+  // reveal turns the camera round the room, coasting as a turn of the orbit does, to where a wall cut away is seen from
+  // within (REVEAL off square to it, on the side it comes from); nothing for a wall in sight.
+  reveal(line) {
+    if (!this.hiddenWalls()[line.wall]) return;
+    const { target } = this.controls, { x, y } = this.camera.position, off = local({ origin: target, dir: line.normal, normal: { x: -line.normal.y, y: line.normal.x } }, { x, y });
+    const from = Math.atan2(off.t, off.s);
+    this.stopCoasting();
+    this.controls._sphericalDelta.theta = Math.sign(from || 1) * REVEAL - from;
     this.invalidate();
   }
 

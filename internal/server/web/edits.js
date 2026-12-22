@@ -1,7 +1,7 @@
 // What a person does to a plan by hand, each as a change the session makes in its turn (session.js, run): worked
 // out on the plan as it is by then, by the placing rules (edit.js), or refused with the reason. Every one answers
 // with a promise of null, or of why it was not made.
-import { IN_CORNER, SEATS, SHOWN, apply, clamp, finishIn, islandMoved, keyOf, ownerIn, ownerRef, owners, parseTarget, stays, tidy, together } from "./edit.js";
+import { IN_CORNER, SEATS, SHOWN, apply, become, clamp, finishIn, islandMoved, keyOf, ownerIn, ownerRef, owners, parseTarget, stays, tidy, together } from "./edit.js";
 import { mm } from "./dom.js";
 import { Refusal } from "./session.js";
 
@@ -64,9 +64,16 @@ export function floorMove(lay, ref, delta, { aim = delta, magnet = 0, step = fal
 }
 
 // furnish is where new furniture stands, each piece of it as Layout.newItem has it: for a point of the floor
-// (fine: on the fine grid), with none where there is room; null when there is nowhere. A bench may bring a table.
-export function furnish(lay, { kind, model, table }, point = null, fine = false) {
-  const set = (placed) => [placed, ...(table ? [lay.atBench(placed.item, table)] : [])];
+// (fine: on the fine grid), with none where there is room; null when there is nowhere. A bench may bring a table. A small
+// appliance ({kind, model} and sizes of its own) goes on what there is at the point (Layout.smallTo), or where there is
+// room for it, on the thing selected (near) first (Layout.smallSpot).
+export function furnish(lay, { name, table, ...what }, point = null, fine = false, near = null) {
+  const { kind, model } = what;
+  if (kind === "small") {
+    const placed = point ? lay.smallTo(what, point) : lay.smallSpot(what, near);
+    return placed && [placed];
+  }
+  const set = (placed, there) => [placed, ...(table ? [there.atBench(placed.item, table)] : [])];
   return point ? lay.itemAt(kind, model, point, fine, set) : lay.itemSpot(kind, model, set);
 }
 
@@ -163,6 +170,16 @@ export class Edits {
     });
   }
 
+  // raise hangs a unit that may hang at a height of its own a step higher or lower (Layout.raised), and a socket or a
+  // switch; nothing for any other.
+  raise(ref, step, blocked) {
+    if (ref.type === "opening") return this.opening(ref, (opening, spec, at, lay) => { if (lay.plate(opening)) opening.sill = clamp(opening.sill + step, [0, spec.room.height - opening.height]); });
+    return this.run([ref], (spec, lay, from) => {
+      if (!lay.placedAt(from).unit.kind.lowest) return null;
+      return put(spec, lay.raised(from, step), from, { blocked });
+    });
+  }
+
   // drop puts a unit where a drag left it (from: the unit dragged, none for a new one), the plan having changed
   // since it may be.
   drop(placed, from) {
@@ -173,7 +190,14 @@ export class Edits {
   // add puts a new unit where there is room: where Layout.spot says, for the unit selected.
   add(module, near) { return this.run([], (spec, lay, beside) => put(spec, lay.spot(module, beside), null, { none: "There is no free wall long enough for it" }), { near: [near] }); }
 
-  duplicate(ref) { return this.run([ref], (spec, lay, from) => put(spec, lay.spot(lay.moduleAt(from), from), null, { none: "There is no free wall for another" })); }
+  // duplicate puts another unit like one beside it, another small appliance like one on what that stands on.
+  duplicate(ref) {
+    return this.run([ref], (spec, lay, from) => {
+      if (from.type !== "item") return put(spec, lay.spot(lay.moduleAt(from), from), null, { none: "There is no free wall for another" });
+      const { x, y, angle, level, ...what } = spec.items[from.item];
+      return this.furnished(spec, lay, what, { near: from });
+    });
+  }
 
   // free places a unit freely where it stands (on: Layout.detach), or lines it up again (Layout.attach); refused for one
   // that stays where it is (stays: a wall unit, a corner unit of two walls).
@@ -189,7 +213,7 @@ export class Edits {
   // ---- Anything ------------------------------------------------------------------------------------------------
 
   // turn turns what stands on the floor a quarter round its middle: a unit (with the whole island it is of), a
-  // table with its chairs, a bench, a chair.
+  // table with its chairs, a bench, a chair; a small appliance on what it stands on.
   turn(ref, blocked) {
     return this.run([ref], (spec, lay, from) => {
       if (from.type === "module") {
@@ -202,15 +226,19 @@ export class Edits {
       }
       const placed = from.type === "item" ? lay.quarterItem(from.item) : lay.quarterChair(from.item, from.chair);
       check(placed, blocked);
-      if (from.type === "item") Object.assign(spec.items[from.item], placed.item);
+      if (from.type === "item") become(spec.items[from.item], placed.item);
       else this.seat(spec, lay, from, placed.seat);
     });
   }
 
   // shift moves what stands on the floor by delta, as far as it goes (floorMove): a table with its chairs, a bench, a
-  // chair, an island.
+  // chair, an island; a small appliance over what there is to stand on.
   shift(ref, delta) { return this.run([ref], (spec, lay, from) => this.moved(spec, lay, from, delta)); }
   moved(spec, lay, from, delta, blocked, step = false) {
+    if (lay.small(from)) {
+      const { x, y, level } = spec.items[from.item];
+      return this.stood(spec, lay, from, { x: x + delta.x, y: y + delta.y, level }, blocked);
+    }
     const placed = floorMove(lay, from, delta, { step }), { by } = placed;
     check(placed, blocked);
     if (from.type === "run") {
@@ -219,6 +247,14 @@ export class Edits {
     }
     else if (from.type === "chair") this.seat(spec, lay, from, placed.seat);
     else { const item = spec.items[from.item]; item.x += by.x; item.y += by.y; }
+  }
+
+  // stand puts a small appliance somewhere else ({x, y, level}, what is not said as it is: Layout.smallTo).
+  stand(ref, to, blocked) { return this.run([ref], (spec, lay, from) => this.stood(spec, lay, from, to, blocked)); }
+  stood(spec, lay, { item: index }, to, blocked) {
+    const item = spec.items[index], placed = lay.smallTo(item, { x: item.x, y: item.y, ...to }, index);
+    check(placed, blocked);
+    become(item, placed.item);
   }
 
   // remove takes a thing away, whatever that leaves: a hood whose hob is gone may hang lower, in front of a window.
@@ -235,15 +271,16 @@ export class Edits {
 
   // ---- Furniture -----------------------------------------------------------------------------------------------
 
-  // addItems puts new furniture in the plan: what is as furnish has it, point and fine where it was dropped.
-  addItems(what, point, fine) {
-    return this.run([], (spec, lay) => {
-      const all = furnish(lay, what, point, fine);
-      if (!all) throw new Refusal("There is no room for it on the floor");
-      check(together(all));
-      spec.items.push(...all.map((placed) => placed.item));
-      return all[0].item;
-    });
+  // addItems puts new furniture in the plan: what and near are as furnish has them, point and fine where it was dropped.
+  addItems(what, point, fine, near = null) {
+    return this.run([], (spec, lay, beside) => this.furnished(spec, lay, what, { point, fine, near: beside }), { near: [near] });
+  }
+  furnished(spec, lay, what, { point, fine, near }) {
+    const all = furnish(lay, what, point, fine, near);
+    if (!all) throw new Refusal(what.kind === "small" ? "There is no room for it on a worktop, a table or a shelf" : "There is no room for it on the floor");
+    check(together(all));
+    spec.items.push(...all.map((placed) => placed.item));
+    return all[0].item;
   }
 
   // tableTo gives a bench a table of a model in its corner, or says what is in its way there.
@@ -318,10 +355,11 @@ export class Edits {
 
   // addOpening puts a new opening of a kind where a wall has room for it (Layout.openingSpot); a window comes with a
   // radiator under it, in the middle and no wider, where it fits as it would stand there (Layout.fitsAt): at the wall, or
-  // at the back of a recess under the window that holds it whole.
-  addOpening(kind) {
+  // at the back of a recess under the window that holds it whole. A socket or a switch, alone or a block of them (gangs:
+  // Layout.framed), goes where it was dropped (dropped: {wall, offset, sill}), else where one is of use (Layout.plateSpot).
+  addOpening(kind, dropped = null, gangs = null) {
     return this.session.run({ arrange: true, change: (spec, lay) => {
-      const opening = this.openingOf(kind), at = lay.openingSpot(opening);
+      const opening = this.openingOf(kind, gangs, lay), at = dropped || (lay.plate(opening) ? lay.plateSpot(opening) : lay.openingSpot(opening));
       if (!at) throw new Refusal(`No wall has a free stretch of ${mm(opening.width)} mm`);
       spec.room.openings.push(Object.assign(opening, at));
       if (this.catalog.openings[kind].clear === "light") {
@@ -333,8 +371,21 @@ export class Edits {
     } });
   }
 
-  // openingOf is a new opening of a kind for the room as it is.
-  openingOf(kind) { return { ...this.session.result.openings.find((o) => o.kind === kind) }; }
+  // openingOf is a new opening of a kind for the room as it is, a block of sockets and switches with these in it (gangs).
+  openingOf(kind, gangs = null, lay = this.session.layout) {
+    const opening = { ...this.session.result.openings.find((o) => o.kind === kind) };
+    return gangs ? lay.framed(opening, gangs) : opening;
+  }
+
+  // reframe puts others in the frame of a socket or a switch, how({gangs, upright}) of what is in it by then, or turns it
+  // between a row and a column (Layout.reframed).
+  reframe(ref, how) {
+    return this.opening(ref, (opening, spec, { index }, lay) => {
+      const { gangs, upright = false } = opening, to = { gangs, upright, ...how({ gangs, upright }) }, made = lay.reframed(index, to.gangs, to.upright && to.gangs.length > 1);
+      if (!made) throw new Refusal("The wall has no room there for a longer frame");
+      Object.assign(opening, made);
+    });
+  }
 
   // finish gives a surface another finish, how(finish) of the one it has by then: the plan's (target: the surface), every
   // unit's and piece of furniture's own of it going, one finish for all; or one's own (target: surface@owner, ownTarget),

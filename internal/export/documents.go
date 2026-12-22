@@ -349,15 +349,15 @@ func specification(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, day 
 	var walled, plates [][]string
 	for i, o := range spec.Room.Openings {
 		kind := cat.Openings[o.Kind]
-		what, height, sill, depth := kind.Name, "", "", ""
+		what, height, sill, depth := a.Names[i], "", "", ""
 		if o.Height > 0 {
 			height, sill = mm(o.Height), mm(o.Sill)
 		}
 		if kind.Clear == catalog.ClearRecess {
 			depth = mm(plan.NicheDepth(cat, o))
 		}
-		if n := plan.Gangs(o); kind.Clear == catalog.ClearPlate && n > 1 {
-			what += fmt.Sprintf(", %d in a row", n)
+		if kind.Clear == catalog.ClearPlate {
+			what += inFrame(cat, o)
 		}
 		if n := plan.NicheOf(cat, spec.Room, i); n >= 0 {
 			what += fmt.Sprintf(", in No. %d at its back", n+1)
@@ -382,7 +382,7 @@ func specification(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, day 
 			{"Middle above floor", 20, true, false}, {"Width", 12, true, false}, {"Height", 12, true, false}}, plates)
 	}
 
-	if len(spec.Items) > 0 {
+	if len(spec.Items) > len(a.Smalls) {
 		l.heading("Furniture")
 		var rows [][]string
 		// Each as it is now, its shape, sizes and legs its own (plan.Furniture), its chairs or stools those at it: not as its
@@ -391,6 +391,8 @@ func specification(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, day 
 			piece, seats := plan.Furniture(cat, item), ""
 			what, size := catalog.TableNames[piece.Shape], mm(piece.Width)+" × "+mm(piece.Depth)
 			switch {
+			case item.Kind == plan.ItemSmall:
+				continue // in a list of their own
 			case item.Kind == plan.ItemBench:
 				what = cat.Class("bench").Name
 			case item.Kind == plan.ItemBar:
@@ -419,6 +421,23 @@ func specification(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, day 
 		l.table([]column{{"No.", 7, true, false}, {"What", 50, false, false}, {"Size", 24, true, false}, {"Height", 12, true, false}, {"Seats", 12, true, false}}, rows)
 	}
 
+	// The small appliances, numbered with the furniture, as the plan's items are.
+	if len(a.Smalls) > 0 {
+		l.heading("Small appliances")
+		var rows [][]string
+		for _, small := range a.Smalls {
+			on := "nothing"
+			if ref := small.On; ref != nil && ref.Item >= 0 {
+				on = cat.Class(tableClass(spec.Items[ref.Item].Kind)).Name
+			} else if p := a.UnitAt(ref); p != nil {
+				on = p.Name + ", " + plan.Where(p)
+			}
+			rows = append(rows, []string{strconv.Itoa(small.Item + 1), plan.Furniture(cat, spec.Items[small.Item]).Name,
+				mm(small.Box.Length) + " × " + mm(small.Box.Depth), mm(small.Z1 - small.Z0), on, mm(small.Z0)})
+		}
+		l.table([]column{{"No.", 7, true, false}, {"What", 40, false, false}, {"Size", 24, true, false}, {"Height", 12, true, false}, {"Stands on", 50, false, false}, {"Above floor", 13, true, false}}, rows)
+	}
+
 	l.heading("Finishes")
 	var finishes [][2]string
 	for _, key := range cat.Finishes.Keys {
@@ -434,6 +453,14 @@ func specification(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, day 
 		titleBlock(page, d, d.ListSheet, spec, "Specification", []string{sizesNote(spec)}, day, i+1, len(l.pages))
 	}
 	return doc
+}
+
+// tableClass is the point class of the furniture a small appliance may stand on, by its kind.
+func tableClass(kind string) string {
+	if kind == plan.ItemDining {
+		return "table"
+	}
+	return kind
 }
 
 // ownFinishes are the finishes units and furniture have of their own, of the surfaces they show: each by its number in
@@ -498,6 +525,35 @@ func listedAt(a *plan.Analysis, p plan.Placed) (plan.Placed, bool) {
 		return arms[0], true
 	}
 	return p, false
+}
+
+// inFrame says what is in the frame of a socket or a switch with several: how many and which way they go, and of a mixed
+// one, as an electrician puts them in, each from the left or from the top; nothing for a single one.
+func inFrame(cat *catalog.Catalog, o plan.Opening) string {
+	gangs := plan.Gangs(o)
+	if len(gangs) == 1 {
+		return ""
+	}
+	way, from := "row", "left"
+	if o.Upright {
+		way, from = "column", "top"
+	}
+	var parts []string
+	for i := 0; i < len(gangs); {
+		n := i + 1
+		for n < len(gangs) && gangs[n] == gangs[i] {
+			n++
+		}
+		part := strings.ToLower(cat.Openings[gangs[i]].Name)
+		if n-i > 1 {
+			part = fmt.Sprintf("%d × %s", n-i, part)
+		}
+		parts, i = append(parts, part), n
+	}
+	if len(parts) == 1 {
+		return fmt.Sprintf(", %d in a %s", len(gangs), way)
+	}
+	return fmt.Sprintf(", from the %s: %s", from, strings.Join(parts, ", "))
 }
 
 // unitRows are the specification's rows of the units, as listed has them.

@@ -173,11 +173,57 @@ test("sizes given to a unit where it stands", async () => {
   // A shelf hung by its board's height hangs there on the page as on the server, the room over its board ending at the
   // ceiling; made a wall cabinet, it hangs where that comes.
   const shelves = await open([{ wall: 0, modules: [m("wall_shelf", 0.6, 0.3)] }], { height: 2.7 }), [shelf] = shelves.spec.runs[0].modules;
-  const hung = await put(shelves, shelves.change(from, { ...shelf, bottom: 2.4 }), from), { analysis } = await ask("/api/build", hung.spec);
+  const hung = await put(shelves, shelves.change(from, { ...shelf, bottom: 2.55 }), from), { analysis } = await ask("/api/build", hung.spec);
   const { z0, z1 } = hung.layout.placedAt({ type: "module", ...from }).unit;
-  assert.deepEqual([hung.unit.bottom, z0, z1], [2.4, analysis.uppers[0].z0, analysis.uppers[0].z1]);
+  assert.deepEqual([hung.unit.bottom, z0, z1], [2.55, analysis.uppers[0].z0, analysis.uppers[0].z1]);
   assert.ok(near(z1, 2.7), `the room over its board ends at the ceiling: ${z1}`);
-  assert.equal(shelves.ofKind({ ...shelf, bottom: 2.4 }, "wall_cabinet").bottom, undefined);
+  assert.equal(shelves.ofKind({ ...shelf, bottom: 2.55 }, "wall_cabinet").bottom, undefined);
+});
+
+// Shelves and rails hang one over another. The shelf there hangs from the height it comes at (own); the others' heights
+// are said from it. do is what is done to the last one; at is where it then starts and hangs from, null for refused; the
+// others stay as they are unless pushed says where the first goes.
+test("shelves and rails hang one over another, where nothing makes room sideways for a height", async () => {
+  const kind = (id) => catalog.modules.find((k) => k.id === id).sizes[""], own = kind("wall_shelf").bottom, { shelf_step: step, shelf_room: gap, shelf } = catalog.kitchen.wall_cabinet, board = shelf + gap;
+  const boiler = catalog.modules.find((k) => k.id === "boiler"), { bottom: hangs, height: tall } = boiler.sizes[boiler.model], flued = hangs + tall + boiler.above; // over the flue
+  const s = (at, up = 0, width = 0.6) => m("wall_shelf", width, at, up ? { bottom: own + up } : {}), rail = kind("rail");
+  const drag = (point, more = {}) => (lay, from) => lay.drag({ module: lay.moduleAt(from), from, grab: 0.3, point: at(lay.walls[0], point + 0.3, 0.1), metresPerPixel: 0.005, line: lay.walls[0], ...more });
+  const raise = (by) => (lay, from) => lay.raised(from, by), typed = (bottom) => (lay, from) => lay.change(from, { ...lay.moduleAt(from), bottom });
+  for (const { name, height = 2.7, openings, hung, how, to, pushed, why } of [
+    { name: "dropped on another: a step over it", hung: [s(1), s(2)], how: drag(1), to: [1, step] },
+    { name: "on two: under them, the nearer", hung: [s(1, step), s(1), s(2)], how: drag(1), to: [1, -step] },
+    { name: "on three: past them", hung: [s(1), s(1, step), s(1, -step), s(2)], how: drag(1), to: [1, 2 * step] },
+    { name: "with no step free under a low ceiling: as close as it goes", height: 2.3, hung: [s(1), s(1, 0.25), s(1, -0.25), s(2)], how: drag(1), to: [1, 0.25 + board] },
+    { name: "beside another: that steps aside", hung: [s(1), s(2)], how: drag(1.4), to: [1.4, 0], pushed: 0.8 },
+    { name: "held higher in 3D: there, on the grid from the ceiling, in line with the one under it", hung: [s(1), s(2)], how: drag(1.02, { low: 2.7 - shelf - 0.51 }), to: [1, 2.7 - shelf - 0.5 - own] },
+    { name: "held a little off the height of the other: in line with it", hung: [s(1, 0.13), s(2)], how: drag(2.4, { low: own + 0.11 }), to: [2.4, 0.13] },
+    { name: "raised past the one over it", hung: [s(1, 0.25), s(1)], how: raise(0.05), to: [1, 0.25 + board] },
+    { name: "raised past a window", openings: [{ kind: "window", wall: 0, offset: 1, width: 1, sill: 1.65, height: 0.45 }], hung: [s(1, 1.41 - own)], how: raise(0.05), to: [1, 2.1 - own] },
+    { name: "a rail raised past the flue over a boiler", hung: [m("boiler", 0.4, 1), m("rail", 0.4, 1, { bottom: 1.16 })], how: raise(0.05), to: [1, flued - own] },
+    { name: "dropped on a shelf beside a boiler: past both", hung: [s(1, 0, 0.4), m("boiler", 0.4, 1.4), s(2, 0, 0.8)], how: drag(1), to: [1, flued - own] },
+    { name: "lowered", hung: [s(1), s(2)], how: raise(-0.05), to: [2, -0.05] },
+    { name: "typed into another: refused for it", hung: [s(1, 0.4), s(1)], how: typed(own + 0.35), to: null, why: /Open shelf would overlap the open shelf/ },
+    { name: "typed between two", hung: [s(1), s(1, 0.5), s(1, -0.25)], how: typed(own + 0.25), to: [1, 0.25] },
+    { name: "a rail under a wall cabinet, over the worktop", hung: [m("wall_cabinet", 0.6, 1), m("rail", 0.6, 2)], how: drag(1), to: [1, rail.bottom - own] },
+    { name: "a rail on another: a step over it", hung: [m("rail", 0.6, 1), m("rail", 0.6, 2)], how: drag(1), to: [1, rail.bottom - own + step] },
+  ]) {
+    const layout = await open([{ wall: 0, modules: hung }], { height, openings }), from = { run: 0, index: hung.length - 1 }, placed = how(layout, from);
+    if (!to) { assert.ok(!placed.ok && why.test(placed.why), `${name}: ${placed.why}`); continue; }
+    const now = await put(layout, placed, from), { s0, unit } = now.layout.placedAt(now.at), others = (lay, not) => lay.units.filter((o) => o.index !== not).map((o) => [o.s0, o.unit.z0]);
+    assert.ok(near(s0, to[0]) && near(unit.z0, own + to[1]), `${name}: from ${s0}, ${unit.z0 - own} over the first`);
+    if (pushed) assert.ok(near(now.layout.units[0].s0, pushed), `${name}: the other from ${now.layout.units[0].s0}`);
+    else assert.deepEqual(others(now.layout, from.index), others(layout, from.index), name);
+  }
+  // Added or duplicated with a shelf selected, it goes over that one; made wider, a shelf pushes the one beside it still.
+  const layout = await open([{ wall: 0, modules: [s(1), s(1.6)] }], { height: 2.7 }), from = { run: 0, index: 0 }, over = await put(layout, layout.spot(s(0), { type: "module", ...from }), null);
+  assert.deepEqual([over.unit.at, near(over.unit.bottom, own + step)], [1, true]);
+  // Of two, over the one selected, or under it where the other is over it: a new one as a copy of it.
+  const two = await open([{ wall: 0, modules: [s(1), s(1, step)] }], { height: 2.7 });
+  for (const [index, up] of [[0, -step], [1, 2 * step]]) {
+    const near_ = { type: "module", run: 0, index };
+    assert.deepEqual([s(0), two.moduleAt(near_)].map((module) => Math.round((two.spot(module, near_).unit.z0 - own) * 1000)), [up, up].map((v) => Math.round(v * 1000)), `by the shelf ${index}`);
+  }
+  assert.ok(near((await put(layout, layout.change(from, { ...layout.moduleAt(from), width: 1.2 }), from)).spec.runs[0].modules[1].at, 2.2));
 });
 
 test("a window leaves a hood over an electric cooker no room: one lower than the hood says, one higher", async () => {
@@ -212,8 +258,9 @@ test("a new unit: above the base unit selected or beside it, a hood over the hob
   await put(low, hood, null);
   // Over a unit where some wall over it is free, nothing moving: a wall cabinet over the drawers selected, a hood over
   // the hob (the one selected).
-  const window_ = { kind: "window", wall: 0, offset: 0, width: 1.2, height: 1.2, sill: 1 };
+  const window_ = { kind: "window", wall: 0, offset: 0, width: 1.2, height: 1.2, sill: 1 }, arch = { kind: "arch", wall: 0, offset: 0.2, width: 0.9, height: 2.1, sill: 0, rise: 0.45 };
   for (const [name, modules, openings, kind, index, want] of [
+    ["drawers past an arch, not before it", [m("drawers", 0.6, 2.4)], [arch], "drawers", null, 1100],
     ["a wall cabinet where a window leaves room over the drawers", [m("drawers", 0.9, 1), m("wall_cabinet", 0.6, 1.9)], [window_], "wall_cabinet", 0, 1200],
     ["a wall cabinet between two over the drawers", [m("drawers", 0.9, 1), m("wall_cabinet", 0.3, 1), m("wall_cabinet", 0.6, 1.9)], [], "wall_cabinet", 0, 1300],
     ["a hood beside a cabinet over the hob", [m("cooking", 0.6, 1), m("wall_cabinet", 0.6, 0.5)], [], "chimney_hood", 0, 1100],
@@ -529,6 +576,7 @@ test("a door slides along its wall on the grid, lines up with a window, stays on
     ["a window up to a tall unit", window_, [{ wall: 0, modules: [m("pantry", 0.65, 0)] }], [], [], rect(2), [0], 0, 0.7],
     ["a radiator behind units off the wall", radiator, [{ wall: 0, modules: [m("drawers", 0.9, 0, { gap: 0.2 }), m("drawers", 0.6, 1.4)] }], [], [], rect(2), [0], 0, 0.25],
     ["a radiator before a door round the corner", radiator, [], [], [{ ...door, wall: 1, offset: 0.05 }], rect(2), [0], 0, 0.2],
+    ["an arch where nothing hangs over it, units along all the wall", { kind: "arch", width: 0.9, height: 2.1, sill: 0, rise: 0.45 }, [{ wall: 0, modules: [...[0, 1, 2, 3].map((at) => m("drawers", 1, at)), m("wall_cabinet", 1, 1.5)] }], [], [], rect(4), [0], 0, 0.3],
     ["a door beside units round the corner", door, [{ wall: 1, modules: [m("drawers", 0.6, 0)] }], [], [], rect(2), [0], 0, 0.25],
     ["a door beside a bench", door, [], [{ kind: "bench", model: "nook_150", x: 0.75, y: 0.55 }], [], rect(2.6), [0], 0, 1.65],
     ["a door beside a radiator round the corner", door, [], [], [{ ...window_, wall: 0, offset: 0.26 }, { ...radiator, wall: 1, offset: 0.2 }], rect(2.4), [0], 0, 1.46],
@@ -551,6 +599,67 @@ test("a door slides along its wall on the grid, lines up with a window, stays on
     const plan = await open(runs, { items, openings, ...shape }), index = typeof opening === "number" ? opening : -1, spot = plan.openingSpot(openings[index] || opening, walls, index);
     assert.deepEqual([spot.wall, Math.round(spot.offset * 1000)], [wall, Math.round(offset * 1000)], name);
     await sent({ ...plan.spec, room: { ...plan.spec.room, openings: index < 0 ? [...openings, { ...opening, ...spot }] : openings.map((o, i) => (i === index ? { ...o, ...spot } : o)) } });
+  }
+});
+
+// A new socket is of use where it goes: over a worktop, clear of the sink, the hob, a tall unit and what is at its height;
+// a new switch by the door on its handle side, else by the other, or as any opening. The server then says nothing of it. at
+// is its start along wall, in mm. One dragged goes on the wall and at the height asked for.
+test("a socket and a switch go where they are of use, or where they are put", async () => {
+  const { socket_to_sink: sink, switch_to_door: gap } = catalog.kitchen.rules, kind = (id) => ({ kind: id, ...Object.fromEntries(["width", "height", "sill"].map((key) => [key, catalog.openings[id][key]])) });
+  const row = [{ wall: 2, modules: [m("pantry", 0.6, 0), m("sink", 0.6, 0.6), m("drawers", 1, 1.2), m("cooking", 0.6, 2.2)] }], socket = kind("socket"), switch_ = kind("switch"), size = { sizes: { width: 3.6, depth: 2.8 } };
+  const [door, other] = ["", "end"].map((hinge) => ({ kind: "door", wall: 1, offset: 1, width: 0.8, height: 2, sill: 0, hinge }));
+  const arch = { kind: "arch", wall: 0, offset: 1, width: 0.9, height: 2.1, sill: 0, rise: 0.45 };
+  for (const [name, plate, runs, openings, wall, least, most] of [
+    ["a socket between the sink and the hob", socket, row, [], 2, 1200 + sink * 1000 - 60, 2200 - 200], // off the sink's cut-out, in its unit
+    ["another beside it", socket, row, [{ ...socket, wall: 2, offset: 1.7 }], 2, 1200, 2200],
+    ["over drawers placed freely at the wall", socket, [{ wall: -1, free: true, origin: { x: 2.2, y: 2.8 }, angle: 180, modules: [m("drawers", 0.8, 0)] }], [], 2, 1400, 2200 - 80],
+    ["a socket with no worktop anywhere: as any opening", socket, [], [door], 0, 0, 3600],
+    ["a switch by the door, its hinges at its start", switch_, row, [door], 1, 1800 + gap * 1000, 1800 + gap * 1000],
+    ["its hinges at its end", switch_, row, [other], 1, 1000 - gap * 1000 - 80, 1000 - gap * 1000 - 80],
+    ["an arch: by it", switch_, row, [arch], 0, 1900 + gap * 1000, 1900 + gap * 1000],
+    ["an arch and a door: by the door", switch_, row, [arch, door], 1, 1800 + gap * 1000, 1800 + gap * 1000],
+    ["a tall unit there: at the other side", switch_, [{ wall: 1, modules: [m("pantry", 0.6, 2)] }], [door], 1, 1000 - gap * 1000 - 80, 1000 - gap * 1000 - 80],
+  ]) {
+    const plan = await open(runs, { ...size, openings }), spot = plan.plateSpot(plate), at = Math.round(spot.offset * 1000);
+    assert.ok(spot.wall === wall && least - 1 <= at && at <= most + 1, `${name}: ${at} on wall ${spot.wall}`);
+    const { analysis } = await ask("/api/build", { ...plan.spec, room: { ...plan.spec.room, openings: [...openings, { ...plate, ...spot }] } });
+    assert.deepEqual(analysis.checks.filter((c) => ["plates", "openings"].includes(c.rule) && !/behind .* when it opens/.test(c.message)).map((c) => c.message), [], name);
+  }
+  const plan = await open(row, { ...size, openings: [{ ...socket, wall: 0, offset: 1 }] }), put = (s, z, wall = 1, fine = false) => { const { opening: o } = plan.plateAt(plan.spec.room.openings[0], 0, plan.walls[wall], { s, z }, 0.002, fine); return [o.wall, ...[o.offset, o.sill].map((v) => Math.round(v * 1000))]; };
+  assert.deepEqual([put(1.04, 0.34), put(1.04, 1.11), put(1.04), put(1.043, 0.343, 2, true), put(9, 9), put(-1, -1)],
+    [[1, 1000, 300], [1, 1000, 1060], [1, 1000, 1060], [2, 1000, 300], [1, 2720, 2620], [1, 0, 0]]); // 1060: in line with the height one comes at
+});
+
+// What is in the frame of a socket changed: the frame is as long as such frames are made, its left end as seen from the
+// room and its bottom where they were, or at the nearest place the wall has; one of another size keeps it while as many
+// are in it. want is its kind, how far its left end is from the wall's, its bottom and its size, in mm.
+test("a frame grows from its left end, and moves only as far as it has to", async () => {
+  const at = (left, width, more = {}) => ({ kind: "socket", wall: 0, offset: 3.6 - left - width, width, height: 0.08, sill: 1.06, gangs: ["socket"], ...more });
+  const window = (left, width) => ({ kind: "window", wall: 0, offset: 3.6 - left - width, width, sill: 0.9, height: 1.4 });
+  const [one, two, both] = [["socket"], ["socket", "socket"], ["socket", "switch"]], arch = (left, width) => ({ ...window(left, width), kind: "arch", sill: 0, height: 2.65 });
+  for (const [name, plate, others, gangs, upright, want] of [
+    ["one more", at(1, 0.08), [], both, false, ["socket", 1000, 1060, 151, 80]],
+    ["one less", at(1, 0.151, { gangs: two }), [], one, false, ["socket", 1000, 1060, 80, 80]],
+    ["the socket alone made a switch", at(1, 0.08), [], ["switch"], false, ["switch", 1000, 1060, 80, 80]],
+    ["one of a double of an earlier version made a switch", at(1, 0.16, { gangs: two }), [], both, false, ["socket", 1000, 1060, 160, 80]],
+    ["a window 30 mm beside it", at(1, 0.08), [window(1.11, 1)], two, false, ["socket", 959, 1060, 151, 80]],
+    ["the wall's end", at(3.5, 0.08), [], two, false, ["socket", 3449, 1060, 151, 80]],
+    ["in a column", at(1, 0.151, { gangs: two }), [], two, true, ["socket", 1000, 1060, 80, 151]],
+    ["in a column under the ceiling", at(1, 0.151, { gangs: two, sill: 2.6 }), [], two, true, ["socket", 1000, 2549, 80, 151]],
+    ["at the back of a recess, at its end", at(1.9, 0.08), [{ kind: "niche", wall: 0, offset: 1.6, width: 1, height: 2.4, sill: 0, depth: 0.3 }], two, false, ["socket", 1849, 1060, 151, 80]],
+    ["in a column at the back of a recess, under its top", at(1.5, 0.151, { gangs: two }), [{ kind: "niche", wall: 0, offset: 1.6, width: 1, height: 0.3, sill: 0.9, depth: 0.3 }], two, true, ["socket", 1500, 1049, 80, 151]],
+    ["one less of seven of an earlier version", at(1, 0.56, { gangs: Array(7).fill("socket") }), [], Array(6).fill("socket"), false, ["socket", 1000, 1060, 435, 80]],
+    ["in a column in a narrow recess, another over it: under that", at(0.904, 0.151, { gangs: two, sill: 0.96 }), [{ kind: "niche", wall: 0, offset: 2.54, width: 0.16, height: 0.3, sill: 0.9, depth: 0.1 }, at(0.94, 0.08)], two, true, ["socket", 904, 909, 80, 151]],
+    ["windows all along the wall: under them", at(1, 0.08), [window(0, 1), window(1.08, 2.52)], two, false, ["socket", 1000, 820, 151, 80]],
+    ["arches all along the wall", at(1, 0.08), [arch(0, 1), arch(1.08, 2.52)], two, false, null],
+  ]) {
+    const plan = await open([], { sizes: { width: 3.6, depth: 2.8 }, openings: [plate, ...others] }), made = plan.reframed(0, gangs, upright);
+    const mm = (v) => Math.round(v * 1000);
+    assert.deepEqual(made && [made.kind, mm(3.6 - made.offset - made.width), ...[made.sill, made.width, made.height].map(mm)], want, name);
+    if (!made) continue;
+    const { analysis } = await ask("/api/build", { ...plan.spec, room: { ...plan.spec.room, openings: [made, ...others] } });
+    assert.deepEqual(analysis.checks.filter((c) => c.rule === "openings").map((c) => c.message), [], name);
   }
 });
 
@@ -889,6 +998,17 @@ test("a table clicked in goes to the free place nearest the room's middle, on th
   assert.ok(placed.ok && placed.full && near(placed.item.x, 1.25) && near(placed.item.y, 1.4), JSON.stringify(placed.item));
 });
 
+// With its table: in the first corner whose way through an arch it leaves clear; where none does, before the arch.
+test("a bench clicked in goes before an arch only where there is no other place", async () => {
+  for (const [name, sizes, clear] of [["room in another corner", { width: 3.6, depth: 2.8 }, true], ["none", { width: 2, depth: 1.8 }, false]]) {
+    const layout = await open([], { sizes, openings: [{ kind: "arch", wall: 0, offset: 0.5, width: 0.9, height: 2.1, sill: 0, rise: 0.45 }] });
+    const all = furnish(layout, { kind: "bench", model: "nook_150", table: catalog.kitchen.bench.table });
+    assert.equal(all?.length, 2, name);
+    const { analysis } = await ask("/api/build", { ...layout.spec, items: all.map(({ item }) => item) });
+    assert.equal(!analysis.checks.some((c) => c.rule === "ways"), clear, name);
+  }
+});
+
 test("a bench clicked in goes where its seats fit, its middle off the floor in an L-shaped room", async () => {
   const { spec: l } = await ask("/api/new", { shape: "l_shape" }), run = (wall, widths) => ({ wall, modules: widths.map((w, i) => m("drawers", w, i * w, { depth: 0.8 })) });
   const layout = await sent({ ...l, runs: [run(0, [1.2, 1.2, 1.2]), run(5, [1, 1])], items: [], room: { ...l.room, openings: [], sizes: { width: 3.6, depth: 2.8, cut_width: 2.1, cut_depth: 1.5 } } });
@@ -980,6 +1100,36 @@ test("a table given other sizes keeps its listed chairs at its edge", async () =
   wide.spec.items[0].chairs[0].y = -0.1;
   assert.equal(wide.resizePlacement(0, { depth: 0.8 }).why, "");
   await sent(wide.spec); // one under the top goes to a place at it
+});
+
+// Made larger between two things, an item takes all the room there is between them, whichever side of it that is on: two
+// tables 900 mm apart, or a table and a wall, it 50 mm from the one.
+test("an item made larger grows to the side with room for it", async () => {
+  const table = (x, y, more) => ({ kind: "dining", model: "table_120", width: 1, depth: 1, x, y, angle: 0, chairs: [], ...more }), sizes = { width: 4, depth: 4 };
+  const pair = [table(0.7, 2), table(2.6, 2)], bar = { kind: "bar", model: "bar_160", width: 0.6, depth: 0.4, height: 0.75, y: 2, angle: 0, chairs: [] }; // its top at the tables'
+  const small = table(0, 2, { width: 0.6, depth: 0.6 }), chairs = [{ x: 0.372, y: 0, facing: 180 }]; // at its right end
+  for (const [name, items, own, change, ends, , within = 1e-4] of [
+    ["a table nearer the left one", pair, { ...small, x: 1.55 }, { width: 0.9 }, [1.2, 2.1]],
+    ["a table nearer the right one", pair, { ...small, x: 1.75 }, { width: 0.9 }, [1.2, 2.1]],
+    ["a counter nearer the left one", pair, { ...bar, x: 1.55 }, { width: 0.9 }, [1.2, 2.1]],
+    ["one with room to spare: no further over than it has to", pair, { ...small, x: 1.55 }, { width: 0.7 }, [1.2, 1.9]],
+    ["one with a chair at its end, which goes with it", [table(0.7, 2), table(3.3, 2)], { ...small, x: 1.55, chairs }, { width: 1.2 }, [1.2, 2.4]],
+    ["one between a round table and a square one: its corner at the round edge", [table(1, 1.48, { shape: "round" }), table(2.75, 2, { width: 0.8, depth: 0.8 })], { ...small, x: 1.75 }, { width: 0.9 }, [1.449, 2.349], "x", 2e-3],
+    ["one turned a quarter, by a wall", [], { ...small, x: 1, y: 0.35, angle: 90 }, { width: 1 }, [0, 1], "y"],
+    ["a counter deeper, its front at a table: back from it", [table(1.7, 2.8)], { ...bar, x: 1.7, y: 2.05 }, { depth: 0.6 }, [1.7, 2.3], "y"],
+  ]) {
+    const layout = await open([], { sizes, items: [...items, own] }), index = items.length;
+    assert.equal(layout.resizePlacement(index, change).why, "", name);
+    const after = await sent(layout.spec), at = after.pieces.filter((p) => p.item === index && p.name !== "chair").flatMap((p) => p.corners.map((c) => c[own.angle || change.depth ? "y" : "x"]));
+    for (const [is, want] of [[Math.min(...at), ends[0]], [Math.max(...at), ends[1]]]) assert.ok(Math.abs(is - want) < within, `${name}: from ${Math.min(...at)} to ${Math.max(...at)}, want ${ends}`);
+  }
+  // Another model, deeper, before another counter: back from that one.
+  const counters = await open([], { sizes, items: [2.55, 2.05].map((y, i) => ({ kind: "bar", model: i ? "bar_160" : "counter_160", height: 0.9, x: 1.7, y, angle: 0, chairs: [] })) });
+  assert.equal(counters.remodel(1, "counter_160").why, "");
+  assert.ok(Math.abs((await sent(counters.spec)).spec.items[1].y - 2.05) < 1e-4, JSON.stringify(counters.spec.items[1]));
+  // With more than there is it is refused, and left as it was about its middle.
+  const full = await open([], { sizes, items: [...pair, { ...small, x: 1.55 }] });
+  assert.match(full.resizePlacement(2, { width: 0.95 }).why, /table/);
 });
 
 test("a table's chairs stay where they are when it stays as it is, and where they have no other place", async () => {

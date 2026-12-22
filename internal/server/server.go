@@ -138,12 +138,12 @@ func (s *Server) catalog(w http.ResponseWriter, _ *http.Request) {
 	for _, shape := range catalog.CornerShapes {
 		corners = append(corners, corner{shape, catalog.CornerNames[shape]})
 	}
-	s.reply(w, map[string]any{"catalog": s.cat, "name": plan.DefaultName, "layouts": plan.Layouts, "openings": s.cat.OpeningKinds(), "tables": tables, "bars": bars, "corners": corners, "doors": export.DoorWays(), "seats": seats,
+	s.reply(w, map[string]any{"catalog": s.cat, "name": plan.DefaultName, "layouts": plan.Layouts, "openings": s.cat.OpeningKinds(), "frames": s.cat.Frames(), "tables": tables, "bars": bars, "corners": corners, "doors": export.DoorWays(), "seats": seats,
 		"inside": map[string]float64{"unit": plan.InsideUnit, "furniture": plan.InsideFurniture}, "ellipse": geom.EllipseCorners, "overhang": plan.IslandBack(s.cat),
 		"cooktop": map[string]float64{"forward": plan.BehindTap, "edge": plan.CutoutEdge("hob"), "aside": plan.Aside, "sink_edge": plan.CutoutEdge("sink"),
 			"thick": plan.CooktopThick, "rise_gas": plan.HobRise(catalog.Appliance{Fuel: "gas"}), "rise": plan.HobRise(catalog.Appliance{})},
 		"tap":   map[string]float64{"behind": plan.TapBehind, "radius": plan.TapRadius, "reach": plan.TapReach, "height": plan.TapHeight},
-		"proud": plan.Proud, "leg_corners": plan.LegCorners, "rest_on": plan.RestOn, "touching": plan.Touching, "file": plan.FileSuffix})
+		"proud": plan.Proud, "leg_corners": plan.LegCorners, "rest_on": plan.RestOn, "air_from": plan.AirFrom, "touching": plan.Touching, "file": plan.FileSuffix})
 }
 
 // tinted is a texture of the catalog, by its id, recoloured to a colour (rrggbb): the image the 3D view
@@ -183,7 +183,7 @@ type elevation struct {
 }
 
 func (s *Server) result(spec *plan.Spec, notes []string) result {
-	spec.Lists()
+	spec.Lists(s.cat)
 	a := plan.Analyse(s.cat, spec)
 	sc := scene.Build(s.cat, spec, a)
 	out := result{Spec: spec, Notes: notes, Analysis: a, Plan: export.Plan(s.cat, spec, a, true), PlanTop: export.PlanTop(s.cat, a), Openings: plan.DefaultOpenings(s.cat, spec.Room.Height)}

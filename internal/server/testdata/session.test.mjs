@@ -43,9 +43,9 @@ test("a draft size draws the same collision as confirmation without touching the
   const drawers = [{ wall: 0, modules: [m("drawers", 0.8, 2.2), m("drawers", 0.8, 3)] }];
   const row = [{ wall: 0, modules: [m("drawers", 0.6, 2), m("wall_cabinet", 0.6, 2)] }];
   for (const [runs, items, ref, change, why, blockers] of [
-    [[], [table], item, { width: 1.4 }, /passage.*door/, [door]],
-    [[], [table], item, { width: 3 }, /passage.*door/, [wall(0), door]],
-    [[], [bench], item, { depth: 2.4 }, /outside.*wall C/, [wall(2)]],
+    [[], [table, { ...table, y: 2.78, chairs: [] }], item, { width: 1.4 }, /passage.*door/, [door]], // nor room for it to move over
+    [[], [table], item, { width: 4 }, /passage.*door/, [wall(0), door]], // more than there is from the door's way to the wall
+    [[], [bench], item, { depth: 4.7 }, /outside.*wall C/, [wall(2)]], // deeper than the room
     [drawers, [bar], item, { height: 0.85 }, /drawers/, [unit(0, 0), unit(0, 1)]],
     [row, [], unit(0, 0), { height: 1.6 }, /wall cabinet/, [unit(0, 1)]],
   ]) {
@@ -81,7 +81,7 @@ test("a resize checks taps against stationary counters and the units over a sink
     [sink(0.83), [{ ...bar, x: 3, legs: 1 }], { width: 1.2 }, /tap/],
     [sink(0.83), [bar], { height: 0.9 }], // a pre-existing tap collision
     [sink(0.5, 0), [{ ...shelf, width: 0.6, height: 1.05 }], { height: 0.65 }, /bracket/, windows],
-    [[], [table, shelf], { depth: 0.9 }, /bracket/],
+    [[], [table, { ...table, y: 1.36 }, shelf], { depth: 0.9 }, /bracket/], // no room for it to move over: another table
     [[], [table, { ...shelf, width: 1.8 }], { depth: 0.9 }], // brackets at both ends still fit
     [[], [table, { ...shelf, y: 0.35 }], { depth: 0.9 }], // already unsupported
   ]) {
@@ -203,12 +203,13 @@ test("the same passage stops a bench, an island, a unit along a wall, a table tu
   const island = { wall: -1, origin: { x: 2, y: 2 }, angle: 0, modules: [m("drawers", 0.6, 0), m("doors", 0.6, 0.6)] };
   const wall = { wall: 0, modules: [m("doors", 0.6, 1 + served.catalog.kitchen.rules.door_clearance)] };
   const table = { type: "item", item: 0 };
+  const behind = { ...table120, x: 1.1, y: 2.6, angle: 90, chairs: [] }; // no room for one of another model to move over
   for (const [runs, items, move, short] of [
     [[], [bench], (e, mark) => e.step(table, { x: -0.5, y: -1.3 }, null, mark), true],
     [[island], [], (e, mark) => e.step({ type: "run", run: 0 }, { x: -1.6, y: -1.6 }, null, mark), true],
     [[wall], [], (e, mark) => e.step(unit(0, 0), null, () => -0.05, mark)],
     [[], [{ ...table120, x: 1.1, y: 1.3 }], (e, mark) => e.turn(table, mark)],
-    [[], [{ ...table120, model: "table_80", x: 1.1, y: 1.2, angle: 90 }], (e, mark) => e.itemModel(table, "oval_140", mark)],
+    [[], [{ ...table120, model: "table_80", x: 1.1, y: 1.2, angle: 90 }, behind], (e, mark) => e.itemModel(table, "oval_140", mark)],
   ]) {
     const { edits } = await open(runs, items, [passage]);
     let marked;
@@ -433,8 +434,15 @@ test("a plan saved by an earlier version is worked on with all there is now, its
       ["a bar counter", () => edits.addItems({ kind: "bar", model: "bar_160" }), { kind: "bar", model: "bar_160" }, true],
       ["the bar counter higher, and no more", () => edits.size({ type: "item", item: session.spec.items.length - 1 }, { height: 1.1 }), { kind: "bar", height: 1.1 }],
       ["a socket", () => edits.addOpening("socket"), { kind: "socket" }, true],
+      ["a switch in its frame", () => edits.reframe({ type: "opening", index: session.spec.room.openings.length - 1 }, ({ gangs }) => ({ gangs: [...gangs, "switch"] })), { kind: "socket", gangs: ["socket", "switch"] }],
+      ["a block", () => edits.addOpening("switch", null, ["switch", "socket"]), { kind: "switch", gangs: ["switch", "socket"] }, true],
       ["a recess", () => edits.addOpening("niche"), { kind: "niche" }, true],
-      ["an arch", () => edits.addOpening("arch"), { kind: "arch" }, true], // the last: where it is in the way of units they move next
+      ["an arch", () => edits.addOpening("arch"), { kind: "arch" }, true],
+      ["a shelf", () => edits.add({ kind: "wall_shelf", width: 0.3 }, null), { kind: "wall_shelf", width: 0.3 }, true],
+      ["another over it", () => edits.duplicate(session.layout.units.find((o) => o.unit.kind.shelf)), { kind: "wall_shelf", width: 0.3 }, true],
+      ["a rail", () => edits.add({ kind: "rail", width: 0.3 }, null), { kind: "rail", width: 0.3 }, true],
+      ["an air fryer on a worktop", () => edits.addItems({ kind: "small", model: "air_fryer" }), { kind: "small", model: "air_fryer" }, true],
+      ["a kettle on the table", () => edits.addItems({ kind: "small", model: "kettle" }, null, false, table), { kind: "small", model: "kettle" }, true],
     ];
     for (const [name, change, want, adds] of changes) {
       const was = parts(session.spec), had = errors(session);
@@ -442,10 +450,126 @@ test("a plan saved by an earlier version is worked on with all there is now, its
       const now = parts(session.spec), gone = more(was, now), came = more(now, was).map((part) => JSON.parse(part));
       assert.deepEqual([gone.length, came.length], [adds ? 0 : 1, 1], `${file}: ${name}: ${gone} became ${JSON.stringify(came)}`);
       assert.deepEqual({ ...came[0], ...want }, came[0], `${file}: ${name}`);
-      if (want.kind !== "arch") assert.deepEqual(more(errors(session), had), [], `${file}: ${name} brought an error`);
+      assert.deepEqual(more(errors(session), had), [], `${file}: ${name} brought an error`);
     }
     for (const _ of changes) await session.undo();
     assert.deepEqual(session.spec, saved, `${file}: taken back`);
+  }
+});
+
+const { shelf: board } = served.catalog.kitchen.wall_cabinet; // an open shelf's board: what stands on it is over that
+
+// Small appliances: a kettle on the drawers, a toaster on the unit beside them, a multicooker on a shelf over that one and
+// a blender on the table. Each goes with what it stands on, however that comes to move, the others staying: by is how far
+// each of them goes, up is how much higher it then stands. Taken back, all is as it was.
+test("a small appliance goes with what it stands on", async () => {
+  const small = (model, x, y, more) => ({ kind: "small", model, x, y, angle: 180, ...more }), item = (item) => ({ type: "item", item });
+  const table = { ...table120, x: 2.5, y: 1.5, chairs: [] };
+  const runs = [{ wall: 2, modules: [m("drawers", 0.8, 1), m("doors", 0.8, 1.8), m("wall_shelf", 0.8, 1.8, { bottom: 1.5 })] }];
+  const appliances = [small("kettle", 3.9, 4.35), small("toaster", 3, 4.35, { height: 0.6 }), small("multicooker", 3, 4.4, { level: 1.5 }), { ...small("blender", 2.8, 1.6), angle: 0 }];
+  const [kettle, toaster, multicooker, blender] = [0, 1, 2, 3], none = [0, 0, 0], both = { [kettle]: [0.4, 0.3, 0], [toaster]: [0.4, 0.3, 0], [multicooker]: [0.4, 0.3, 0] };
+  for (const [name, change, by, up = {}] of [
+    ["its unit moved along the wall", (e) => e.step(unit(0, 0), null, () => -0.1), { [kettle]: [0.1, 0, 0] }],
+    ["the unit beside it made wider: it goes aside with its own", (e) => e.unit(unit(0, 0), (module) => ({ ...module, width: 1 })), { [toaster]: [-0.2, 0, 0], [multicooker]: none }],
+    ["its unit higher", (e) => e.size(unit(0, 0), { height: 0.95 }), {}, { [kettle]: 0.95 }],
+    ["its shelf raised", (e) => e.raise(unit(0, 2), 0.05), {}, { [multicooker]: 1.55 + board }],
+    ["the shelf over the toaster lowered to it: it stays under that", (e) => e.unit(unit(0, 2), (module) => ({ ...module, bottom: 1.41 })), {}, { [multicooker]: 1.41 + board }],
+    ["its table moved", (e) => e.shift(item(0), { x: 0.1, y: -0.2 }), { [blender]: [0.1, -0.2, 0] }],
+    ["its table turned round its middle", (e) => e.turn(item(0)), { [blender]: [-0.4, 0.2, 90] }], // 0.3, 0.1 from it: -0.1, 0.3
+    ["its wall further out with the room", (e) => e.room((spec) => Object.assign(spec.room.sizes, { width: 5.6, depth: 4.9 })), both],
+    ["a unit before its own taken away", (e) => e.remove(unit(0, 0)), {}, { [kettle]: 0 }],
+  ]) {
+    const { session, edits } = await open(runs, [table, ...appliances], [], { edited: true }), before = session.spec, was = session.layout.smalls.map((s) => s.base);
+    assert.equal(await change(edits), null, name);
+    appliances.forEach((_, i) => {
+      const [dx, dy, turn] = by[i] || none, now = session.spec.items[i + 1], then = before.items[i + 1], { base } = session.layout.smalls[i];
+      assert.ok(Math.hypot(now.x - then.x - dx, now.y - then.y - dy) < 1e-6 && now.angle === then.angle + turn, `${name}: ${then.model} from ${then.x}, ${then.y}, ${then.angle} to ${now.x}, ${now.y}, ${now.angle}`);
+      assert.ok(Math.abs(base - (up[i] ?? was[i])) < 1e-6, `${name}: ${then.model} at ${base}`);
+    });
+    await session.undo();
+    assert.deepEqual(session.spec, before, `${name}: taken back`);
+  }
+});
+
+// A small appliance under the pointer: seen from the side it goes on the highest top there with room for it, on the plan
+// on the lowest; never into what is there nor on nothing. at is where its middle goes, on how high it then stands.
+test("a small appliance is put down on what is under the pointer", async () => {
+  const runs = [{ wall: 0, modules: [m("drawers", 0.8, 1), m("sink", 0.8, 1.8), m("wall_shelf", 0.8, 1, { bottom: 1.5 })] }];
+  const items = [{ ...table120, x: 3, y: 2.5, chairs: [] }, { kind: "small", model: "toaster", x: 1.2, y: 0.4, angle: 0 }, { kind: "small", model: "kettle", x: 3, y: 2.5, angle: 0 }];
+  const { session, edits } = await open(runs, items), { lay } = new Hands({ session, edits }), top = lay.surfaces[0].z, shelf = 1.5 + board, [toaster, kettle] = [1, 2].map((item) => ({ type: "item", item }));
+  const view = (flat) => ({ flat, planPoint: (x, y) => ({ x, y }), metresPerPixel: () => 0.001 }), held = { x: 0, y: 0, z: 0 };
+  for (const [name, flat, point, on, want] of [
+    ["in 3D: the shelf", false, [1.55, 0.15], shelf, { x: 1.55 }],
+    ["on the plan: the worktop under it", true, [1.55, 0.15], top, { x: 1.55 }],
+    ["past the shelf's edge: the worktop, whole on it", false, [1.65, 0.6], top, { y: 0.6 - 0.158 / 2 }],
+    ["the table", false, [2.8, 2.3], lay.surfaces.find((s) => s.ref.type === "item").z, { x: 2.8, y: 2.3 }],
+    ["over the toaster", true, [1.2, 0.4], top, null, /the toaster is in its way/, toaster],
+    ["over the sink", true, [2.2, 0.3], top, null, /the sink is in its way/, unit(0, 1)],
+    ["over the bare floor", false, [4.2, 3.5], 0, null, /nothing to stand on/],
+  ].map(([name, flat, point, on, want, why, blocker]) => [name, flat, point, on, { want, why, blocker }])) {
+    const [x, y] = point, placed = new Hands({ session, edits }).atop(view(flat), lay, lay.spec.items[2], held, { clientX: x, clientY: y }, 2);
+    const { why, blocker } = want;
+    assert.equal(placed.ok, !why, `${name}: ${placed.why}`);
+    assert.ok(Math.abs(placed.frame.z - on) < 1e-6, `${name}: at ${placed.frame.z}`);
+    if (why) {
+      assert.match(placed.why, why, name);
+      assert.deepEqual(placed.blockers, blocker ? [blocker] : [], name);
+      assert.match(await edits.stand(kettle, placed.asked), why, name);
+      continue;
+    }
+    for (const [key, v] of Object.entries(want.want)) assert.ok(Math.abs(placed.item[key] - v) < 0.026, `${name}: ${key} ${placed.item[key]}`);
+    // So the plan has it, on the same, and says nothing of it; taken back after.
+    assert.equal(await edits.stand(kettle, placed.asked), null, name);
+    const { smalls, checks } = session.result.analysis;
+    assert.ok(Math.abs(smalls[1].z0 - on) < 1e-6 && !checks.some((c) => c.rule === "small" && c.item === 2 && !/air/.test(c.message)), `${name}: ${JSON.stringify(checks.filter((c) => c.rule === "small"))}`);
+    await session.undo();
+  }
+  // On the shelf, asked for by its height; another like it, as it is by then, beside it on the same; one too high for the
+  // room there is not.
+  assert.equal(await edits.stand(kettle, { x: 1.55, y: 0.15 }), null);
+  assert.equal(await edits.stand(kettle, { level: shelf }), null);
+  assert.deepEqual(await Promise.all([edits.size(kettle, { height: 0.2 }), edits.duplicate(kettle)]), [null, null]);
+  assert.deepEqual(session.spec.items.slice(2).map((item) => item.height), [0.2, 0.2]);
+  assert.deepEqual(session.layout.smalls.map((s) => [s.item, Math.abs(s.base - (s.item > 1 ? shelf : top)) < 1e-6]), [[1, true], [2, true], [3, true]]);
+  assert.match(await edits.size(kettle, { width: 0.7 }), /kettle is in its way/);
+  // Made too high for the room under the shelf it is refused, not taken to stand on the shelf.
+  assert.equal(await edits.stand(toaster, { x: 1.2, y: 0.15 }), null);
+  assert.match(await edits.size(toaster, { height: 0.7 }), /open shelf .* is in its way/);
+});
+
+// Let go of, it stands as it was shown, by a corner of two walls too, where its place there is over another top than the
+// one it lined up with.
+test("a small appliance stands where it was shown", async () => {
+  const at_ = { kind: "small", model: "air_fryer_dual", x: 3, y: 2, angle: 0 }, bare = (await open([], [])).session.layout;
+  const { session, edits } = await open([{ wall: 3, modules: [m("drawers", 0.6, bare.walls[3].length - 0.6)] }, { wall: 0, modules: [m("filler", 0.15, 0.6)] }], [{ ...table120, x: 3, y: 2, chairs: [] }, at_]);
+  const { item, asked, ok } = session.layout.smallTo(at_, { x: 0.65, y: 0.3 }, 1), place = ({ x, y, angle }) => [x, y, angle || 0].map((v) => Math.round(v * 1000));
+  assert.ok(ok && await edits.stand({ type: "item", item: 1 }, asked) === null);
+  assert.deepEqual(place(session.spec.items[1]), place(item));
+});
+
+// One clicked in, or put down by an edge, stands whole on the top itself, whatever its shape, over the joint of two units
+// too, and with the air its maker wants where there is some: the server then says nothing of it. near is what is selected.
+test("a small appliance stands whole on what it is put on, with its air where there is room", async () => {
+  const round = { ...table120, shape: "round", width: 1, depth: 1, x: 2, y: 2, chairs: [] }, bar = (model) => ({ kind: "bar", model, x: 2.5, y: 2.5, angle: 0, chairs: [] }), item = { type: "item", item: 0 };
+  const corner = [{ wall: 0, modules: [m("drawers", 1, 0)] }], shelved = [{ wall: 0, modules: [m("drawers", 1, 1), m("wall_shelf", 0.6, 1)] }], [half, bent] = ["arc", "l"].map((shape) => served.bars.find((b) => b.shape === shape).model);
+  for (const [name, runs, items, model, near, point, said] of [
+    ["a round table", [], [round], "kettle", item],
+    ["its edge", [], [round], "air_fryer", null, { x: 2.45, y: 2.3 }],
+    ["a half-moon counter", [], [bar(half)], "kettle", item],
+    ["one too large to stand by its hole", [], [{ ...bar(half), depth: 0.4 }], "air_fryer_dual", null, { x: 2.5, y: 2.65 }],
+    ["the one place between two others with its air", [], [{ ...table120, width: 0.98, x: 2, y: 2, chairs: [] }, ...[1.629, 2.371].map((x) => ({ kind: "small", model: "kettle", x, y: 2, angle: 0 }))], "air_fryer", null],
+    ["an L-shaped counter", [], [bar(bent)], "toaster", item],
+    ["behind a kettle in the middle of a narrow worktop, with no air", [{ wall: 0, modules: [m("drawers", 0.5, 1)] }], [{ kind: "small", model: "kettle", x: 1.25, y: 0.52, angle: 0 }], "air_fryer", null, undefined, /^Air fryer has less air/],
+    ["two narrow units", [{ wall: 0, modules: [m("drawers", 0.25, 1), m("drawers", 0.25, 1.25)] }], [], "air_fryer", null],
+    ["a unit in the corner of the room", corner, [], "air_fryer", unit(0, 0)],
+    ["the worktop, the shelf selected being too shallow for it", shelved, [], "coffee_machine", unit(0, 1)],
+    ["the worktop with its air, past one shut in between two pantries", [{ wall: 0, modules: [m("pantry", 0.6, 0), m("drawers", 0.35, 0.6), m("pantry", 0.6, 0.95), m("drawers", 0.9, 2.5)] }], [], "air_fryer", null],
+  ]) {
+    const { session, edits } = await open(runs, items);
+    assert.equal(await edits.addItems({ name, kind: "small", model }, point, false, near), null, name);
+    const { smalls, checks } = session.result.analysis;
+    const warned = checks.filter((c) => c.rule === "small").map((c) => c.message);
+    assert.ok(smalls.every((small) => small.on) && (said ? warned.length === 1 && said.test(warned[0]) : !warned.length), `${name}: ${warned}`);
   }
 });
 

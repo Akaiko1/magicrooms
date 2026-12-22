@@ -66,12 +66,13 @@ plan_cut: 1.2              # how high the plan is drawn at: a niche across it is
 #                         has one (a riser is as deep as it is wide)
 #   deepest               a niche: the deepest one may go
 #   standoff              a radiator or a riser: how far from the wall
-# What each keeps clear goes with what it is: a door and an arch the floor one walks through them on, a
-# window the wall before its glass, a radiator its own room, a niche its mouth from what would hang there.
+# What each keeps clear goes with what it is: a door the floor one walks through it on, a window the wall before
+# its glass, a radiator its own room, a niche and an arch their mouth from what would hang there. An arch is a hole
+# in the wall, with no leaf or frame: units and furniture stand up to its sides and before it (kitchen.yaml's
+# rules.arch_way warns of one with too little left to walk through); the arrangement keeps the way through it clear.
 #   aside                 how far units along the walls keep from it, at its sides and with their fronts; where not
-#                         given, kitchen.yaml's rules.door_clearance, none from a window's glass or a niche's mouth. An
-#                         arch is a hole in the wall, with no leaf or frame: units stand up to its sides. The riser,
-#                         a socket and a switch keep nothing clear and have none
+#                         given, kitchen.yaml's rules.door_clearance, none from a window's glass, a niche's mouth or an
+#                         arch's. The riser, a socket and a switch keep nothing clear and have none
 openings:
   door: {name: Door, width: 0.80, height: 2.00, sill: 0}
   arch: {name: Arch, width: 0.90, height: 2.10, sill: 0, rise: 0.45, aside: 0}
@@ -85,8 +86,27 @@ openings:
   niche: {name: Recess, width: 1.40, height: 2.40, sill: 0, depth: 0.30, deepest: 1.20}
   # A socket and a light switch are plates on the wall: units stand before them (kitchen.yaml's rules warn of one out of
   # reach behind a unit, a bar counter or a corner bench, of a switch behind a door's leaf, and of one by a sink or a
-  # hob). A wider one has more sockets or keys in a row, one to each square of its
-  # height. Over the worktop a socket is some 1.0-1.3 m off the floor (DIN 18015-3: 105 cm to its middle); a switch is
-  # about 0.9 m up, by the door on its handle side.
+  # hob). The size here is that of a single one; several in one frame are blocks (below). Over the worktop a socket is
+  # some 1.0-1.3 m off the floor (DIN 18015-3: 105 cm to its middle); a switch is about 0.9 m up, by the door on its
+  # handle side.
   socket: {name: Socket, width: 0.08, height: 0.08, sill: 1.06, depth: 0.01}
   switch: {name: Light switch, width: 0.08, height: 0.08, sill: 0.86, depth: 0.01}
+
+# Blocks: sockets and switches side by side in one frame, in a row or in a column.
+#   pitch                 from the middle of one to the middle of the next: a frame is as long as a single one and a
+#                         pitch for each more (80, 151, 222, 293, 364 mm, as frames are made)
+#   most                  how many the planner puts in one frame
+#   sets                  the blocks the tray offers, each with its name and what is in it (gangs), from the left as
+#                         seen from the room; a new one goes where its first would: a socket over the worktop, a switch
+#                         by the door. Any other is put together in the inspector
+blocks:
+  pitch: 0.071
+  most: 5
+  sets:
+    - {name: Switch and socket, gangs: [switch, socket]}
+    - {name: 2 sockets, gangs: [socket, socket]}
+    - {name: 3 sockets, gangs: [socket, socket, socket]}
+    - {name: 4 sockets, gangs: [socket, socket, socket, socket]}
+    - {name: 2 switches, gangs: [switch, switch]}
+    - {name: 2 sockets and switch, gangs: [socket, socket, switch]}
+    - {name: 3 sockets and switch, gangs: [socket, socket, socket, switch]}

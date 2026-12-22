@@ -79,6 +79,10 @@ type Opening struct {
 	Hinge  string  `json:"hinge,omitempty"` // a door's: HingeEnd at the end of its opening along the wall, else at its start
 	Swing  string  `json:"swing,omitempty"` // a door's: SwingOut out of the room, else into it
 	Depth  float64 `json:"depth,omitempty"` // a niche's: how deep it goes into the wall, 0 for its kind's (NicheDepth)
+	// A socket's or a switch's: what is in its frame (Gangs; none listed in a plan of an earlier version), and whether they
+	// are one under another in it.
+	Gangs   []string `json:"gangs,omitempty"`
+	Upright bool     `json:"upright,omitempty"`
 }
 
 // How a door opens when not as a plain one does.
@@ -127,15 +131,16 @@ type Module struct {
 	Height float64 `json:"height,omitempty"`
 	Gap    float64 `json:"gap,omitempty"`
 	// Bottom is how high over the floor a unit that may hang at a height of its own hangs (catalog.Module.Lowest: an
-	// open shelf's board), when not as it comes.
+	// open shelf's board, the ends of a rail's hooks), when not as it comes.
 	Bottom float64 `json:"bottom,omitempty"`
 	// Finishes are its own, of the surfaces it shows (UnitShows), over the plan's.
 	Finishes map[string]catalog.Finish `json:"finishes,omitempty"`
 }
 
-// Item is furniture standing free: a dining table with its chairs, a corner bench, or a bar counter with its bar stools.
+// Item is furniture standing free: a dining table with its chairs, a corner bench, or a bar counter with its bar stools;
+// or a small appliance standing on what is under it (Small).
 type Item struct {
-	Kind  string  `json:"kind"`  // ItemDining, ItemBench or ItemBar, a kind of appliances.yaml
+	Kind  string  `json:"kind"`  // ItemDining, ItemBench, ItemBar or ItemSmall, a kind of appliances.yaml
 	Model string  `json:"model"` // one of its options
 	X     float64 `json:"x"`     // the middle of the floor it stands on: of the box round it, a bar counter's
 	Y     float64 `json:"y"`
@@ -144,12 +149,16 @@ type Item struct {
 	Shape string  `json:"shape,omitempty"`
 	Width float64 `json:"width,omitempty"`
 	Depth float64 `json:"depth,omitempty"`
-	// A bar counter's own: its height, an L-shaped one's other arm, how many legs it stands on (null: its model's; 0 is
-	// one of them) and their kind, when not its model's.
+	// Its own height, a bar counter's or a small appliance's, when not its model's.
 	Height float64 `json:"height,omitempty"`
-	Side   float64 `json:"side,omitempty"`
-	Legs   *int    `json:"legs,omitempty"`
-	Leg    string  `json:"leg,omitempty"`
+	// How high the top a small appliance stands on is, where it is to be another than the lowest with room for it: an open
+	// shelf over a worktop (Analysis.under).
+	Level float64 `json:"level,omitempty"`
+	// A bar counter's own: an L-shaped one's other arm, how many legs it stands on (null: its model's; 0 is
+	// one of them) and their kind, when not its model's.
+	Side float64 `json:"side,omitempty"`
+	Legs *int    `json:"legs,omitempty"`
+	Leg  string  `json:"leg,omitempty"`
 	// Chairs of a table, or the stools of a bar counter, stand where these say, in its own frame, so that they move and
 	// turn with it; null: those its model comes with.
 	Chairs []Seat `json:"chairs"`
@@ -170,6 +179,7 @@ const (
 	ItemDining = catalog.KindDining
 	ItemBench  = catalog.KindBench
 	ItemBar    = catalog.KindBar
+	ItemSmall  = catalog.KindSmall
 )
 
 // Layouts are the arrangements the planner makes.
@@ -224,7 +234,11 @@ func (s *Spec) fillFinishes(cat *catalog.Catalog) {
 // of each kind.
 func DefaultOpening(cat *catalog.Catalog, kind string, wall int, offset, ceiling float64) Opening {
 	sizes := cat.Openings[kind]
-	return Opening{Kind: kind, Wall: wall, Offset: offset, Width: sizes.Width, Height: sizes.Under(ceiling), Sill: sizes.Sill, Rise: sizes.Rise}
+	o := Opening{Kind: kind, Wall: wall, Offset: offset, Width: sizes.Width, Height: sizes.Under(ceiling), Sill: sizes.Sill, Rise: sizes.Rise}
+	if sizes.Clear == catalog.ClearPlate && cat.Blocks != nil {
+		o.Gangs = []string{kind}
+	}
+	return o
 }
 func DefaultOpenings(cat *catalog.Catalog, ceiling float64) []Opening {
 	kinds := cat.OpeningKinds()
@@ -235,9 +249,31 @@ func DefaultOpenings(cat *catalog.Catalog, ceiling float64) []Opening {
 	return openings
 }
 
-// Lists gives the plan its lists where it has none: whoever reads it as JSON takes them for lists. A table's
+// checkGangs: only a socket's or a switch's frame has something in it, of what the catalog has, its own kind among it.
+func (o Opening) checkGangs(cat *catalog.Catalog) error {
+	plates := cat.Plates()
+	switch {
+	case len(o.Gangs) == 0 && !o.Upright:
+	case !slices.Contains(plates, o.Kind):
+		return fmt.Errorf("gangs %q, upright %t: a socket's or a switch's, or left out", o.Gangs, o.Upright)
+	case len(o.Gangs) > catalog.MostGangs:
+		return fmt.Errorf("gangs: %d in a frame, %d at most", len(o.Gangs), catalog.MostGangs)
+	case len(o.Gangs) > 0 && !slices.Contains(o.Gangs, o.Kind):
+		return fmt.Errorf("gangs %q: its kind, %s, is not among them", o.Gangs, o.Kind)
+	}
+	for j, kind := range o.Gangs {
+		if !slices.Contains(plates, kind) {
+			return fmt.Errorf("gangs[%d] %q is not one of %s", j, kind, strings.Join(plates, ", "))
+		}
+	}
+	return nil
+}
+
+// Lists gives the plan its lists where it has none: whoever reads it as JSON takes them for lists, and finds what is in
+// the frame of each socket and switch (Gangs), of a plan of an earlier version too; with a catalog of an earlier version,
+// that has no blocks to change it by, its size goes on saying so. A table's
 // chairs stay as they are: none listed says something else than a list of none.
-func (s *Spec) Lists() {
+func (s *Spec) Lists(cat *catalog.Catalog) {
 	if s.Runs == nil {
 		s.Runs = []Run{}
 	}
@@ -246,6 +282,11 @@ func (s *Spec) Lists() {
 	}
 	if s.Room.Openings == nil {
 		s.Room.Openings = []Opening{}
+	}
+	for i, o := range s.Room.Openings {
+		if cat.Openings[o.Kind].Clear == catalog.ClearPlate && cat.Blocks != nil {
+			s.Room.Openings[i].Gangs = Gangs(o)
+		}
 	}
 	for i := range s.Runs {
 		if s.Runs[i].Modules == nil {
@@ -308,10 +349,13 @@ func (s *Spec) Check(cat *catalog.Catalog) error {
 		if length := walls[opening.Wall].Length; opening.Offset < -1e-9 || !(opening.Width > 0) || opening.Offset+opening.Width > length+1e-6 {
 			return fmt.Errorf("%s: %g m wide from %g m does not fit wall %s of %.2f m", key, opening.Width, opening.Offset, WallName(opening.Wall), length)
 		}
-		// A socket or a switch has a socket or a key to each square of its height (Gangs): it has a height. Another opening
-		// of an old plan with no height opens, with its issue (catalog.OpeningKind.Wrong).
+		// A socket or a switch of an earlier version has as many in a row as its height says (Gangs): it has a height. Another
+		// opening of an old plan with no height opens, with its issue (catalog.OpeningKind.Wrong).
 		if kind := cat.Openings[opening.Kind]; kind.Clear == catalog.ClearPlate && !(opening.Height > 0) {
 			return fmt.Errorf("%s.height is %g: a %s is higher than that", key, opening.Height, strings.ToLower(kind.Name))
+		}
+		if err := opening.checkGangs(cat); err != nil {
+			return fmt.Errorf("%s.%w", key, err)
 		}
 		if opening.Sill < 0 || opening.Height < 0 || opening.Sill+opening.Height > s.Room.Height+1e-6 {
 			return fmt.Errorf("%s: sill %g and height %g go above the ceiling at %g", key, opening.Sill, opening.Height, s.Room.Height)
@@ -354,7 +398,7 @@ func (s *Spec) Check(cat *catalog.Catalog) error {
 
 func checkItem(cat *catalog.Catalog, item Item) error {
 	if !catalog.Furniture(item.Kind) || !finite(item.X+item.Y+item.Angle) {
-		return fmt.Errorf(": a %s, a %s or a %s with a position", ItemDining, ItemBench, ItemBar)
+		return fmt.Errorf(": a %s, a %s, a %s or a %s with a position", ItemDining, ItemBench, ItemBar, ItemSmall)
 	}
 	if _, ok := cat.Appliance(item.Kind, item.Model); !ok {
 		return fmt.Errorf(".model %q is not a model of %s in %s", item.Model, item.Kind, catalog.AppliancesFile)
@@ -366,6 +410,14 @@ func checkItem(cat *catalog.Catalog, item Item) error {
 		if item.Shape != "" || len(item.Chairs) > 0 {
 			return fmt.Errorf(": a bench has no shape and no chairs")
 		}
+	case ItemSmall:
+		limits = cat.Kitchen.Sizes.Small
+		if item.Shape != "" || len(item.Chairs) > 0 {
+			return fmt.Errorf(": a small appliance has its model's shape and no chairs")
+		}
+		if !finite(item.Level) || item.Level < 0 {
+			return fmt.Errorf(".level is %g: how high what it stands on is", item.Level)
+		}
 	case ItemBar:
 		limits, shapes = cat.Kitchen.Sizes.Bar, catalog.BarShapes
 		bar := cat.Kitchen.Bar
@@ -376,8 +428,14 @@ func checkItem(cat *catalog.Catalog, item Item) error {
 			return fmt.Errorf(".leg %q is not one of bar.legs in %s", item.Leg, catalog.KitchenFile)
 		}
 	}
-	if item.Kind != ItemBar && (item.Height != 0 || item.Side != 0 || item.Legs != nil || item.Leg != "") {
-		return fmt.Errorf(": a %s has its model's height, and no other arm and no legs to choose", item.Kind)
+	if item.Kind != ItemBar && (item.Side != 0 || item.Legs != nil || item.Leg != "") {
+		return fmt.Errorf(": a %s has no other arm and no legs to choose", item.Kind)
+	}
+	if item.Height != 0 && item.Kind != ItemBar && item.Kind != ItemSmall {
+		return fmt.Errorf(": a %s has its model's height", item.Kind)
+	}
+	if item.Level != 0 && item.Kind != ItemSmall {
+		return fmt.Errorf(": a %s stands on the floor", item.Kind)
 	}
 	if item.Shape != "" && !slices.Contains(shapes, item.Shape) {
 		return fmt.Errorf(".shape %q is not one of %s", item.Shape, strings.Join(shapes, ", "))
@@ -507,7 +565,8 @@ func Also(cat *catalog.Catalog, module Module, kind string) (catalog.Appliance, 
 	return cat.Appliance(kind, id)
 }
 
-// Furniture is the table, the bench or the bar counter an item is: its model with the item's own shape, sizes and legs.
+// Furniture is the table, the bench, the bar counter or the small appliance an item is: its model with the item's own
+// shape, sizes and legs.
 // What a shape cannot have gives way, the rest staying for when it is given another shape: a round table is as wide as
 // the lesser of its sizes; a counter is no deeper than it is wide, a half-moon one than half that, and an L-shaped one's
 // other arm is no shorter than it is deep. Its other arm, of a counter of another shape, is its model's or else as long

@@ -710,11 +710,12 @@ func (a *Analysis) Corner(cat *catalog.Catalog, p Placed) (blind, door geom.Inte
 }
 
 // Keepout is a part of the room an opening keeps clear of the kitchen: over a zone of the floor, between two
-// heights. Before a door or an arch it is the floor one walks through it on, as deep as a leaf opening into
-// the room sweeps, else as a walkway or as the opening is wide. A radiator keeps its own room. A window keeps
+// heights. Before a door it is the floor one walks through it on, as deep as a leaf opening into
+// the room sweeps, else as a walkway or as the opening is wide (passage). A radiator keeps its own room. A window keeps
 // its glass from its sill up, a zone of no depth: in its way are the units of its own wall, however far they
 // stand off it, but for a base run (Analysis.lets); and its sill, proud of the wall, of what comes round the corner.
-// A niche keeps its mouth, a zone of no depth, from what would hang there. In a niche a window's sill, a radiator and
+// A niche and an arch keep their mouth, a zone of no depth, from what would hang there: an arch is a hole in the wall,
+// and what stands on the floor may stand before it (warned of where it leaves no way through: checkWays). In a niche a window's sill, a radiator and
 // the riser stand back at its back (Recessed).
 type Keepout struct {
 	Zone geom.Rect `json:"zone"`
@@ -722,7 +723,7 @@ type Keepout struct {
 	From float64   `json:"from"`
 	To   float64   `json:"to"`
 	What string    `json:"what"`
-	// Clear is what its opening keeps clear (catalog.ClearPassage, ClearLight or ClearBody), Clearance how far the
+	// Clear is what its opening keeps clear (catalog.ClearPassage, ClearLight, ClearBody and the like), Clearance how far the
 	// units along the walls keep from it (catalog.OpeningKind.Clearance), Opening the opening's place in the plan.
 	Clear     string  `json:"clear"`
 	Clearance float64 `json:"clearance"`
@@ -746,11 +747,7 @@ func keepouts(cat *catalog.Catalog, spec *Spec, walls []Wall) []Keepout {
 		keep, back := Keepout{Wall: opening.Wall, What: kind.Name, From: opening.Sill, To: opening.Sill + opening.Height, Clear: kind.Clear, Clearance: kind.Clearance, Opening: i}, Recessed(cat, spec.Room, i)
 		switch kind.Clear {
 		case catalog.ClearPassage:
-			deep := opening.Width
-			if !opening.SwingsIn() {
-				deep = math.Min(deep, cat.Kitchen.Rules.Walkway)
-			}
-			keep.Zone, keep.From, keep.To = before(0, deep), 0, spec.Room.Height
+			keep = passage(cat, spec, walls, i)
 		case catalog.ClearLight:
 			// All the wall along it, however far a unit stands off (in a niche, its mouth); from round the corner, and in
 			// the niche, the glass and its sill.
@@ -759,13 +756,37 @@ func keepouts(cat *catalog.Catalog, spec *Spec, walls []Wall) []Keepout {
 			keep.Zone = before(-back, -back+Proud)
 		case catalog.ClearBody:
 			keep.Zone = Radiator(cat, walls[opening.Wall], opening, back)
-		case catalog.ClearRecess:
+		case catalog.ClearRecess, catalog.ClearOpen:
 			// Its mouth: nothing hangs there with no wall behind it (lets).
 			keep.Zone = before(0, 0)
 		default:
 			continue
 		}
 		out = append(out, keep)
+	}
+	return out
+}
+
+// passage is the floor one walks through a door or an arch on (its place in the plan's openings), up to the ceiling: as
+// deep as a leaf opening into the room sweeps, else as a walkway or as it is wide.
+func passage(cat *catalog.Catalog, spec *Spec, walls []Wall, i int) Keepout {
+	opening := spec.Room.Openings[i]
+	kind, deep := cat.Openings[opening.Kind], opening.Width
+	if !opening.SwingsIn() {
+		deep = math.Min(deep, cat.Kitchen.Rules.Walkway)
+	}
+	return Keepout{Zone: wallLine(walls[opening.Wall]).Rect(opening.Offset, opening.Offset+opening.Width, 0, deep), Wall: opening.Wall, To: spec.Room.Height,
+		What: kind.Name, Clear: catalog.ClearPassage, Clearance: kind.Clearance, Opening: i}
+}
+
+// arches are the passages through the arches. Things may be put in them by hand; the arrangement keeps them clear, as it
+// does a door's.
+func arches(cat *catalog.Catalog, spec *Spec, walls []Wall) []Keepout {
+	var out []Keepout
+	for i, opening := range spec.Room.Openings {
+		if cat.Openings[opening.Kind].Clear == catalog.ClearOpen {
+			out = append(out, passage(cat, spec, walls, i))
+		}
 	}
 	return out
 }
@@ -799,12 +820,12 @@ func Radiator(cat *catalog.Catalog, wall Wall, opening Opening, back float64) ge
 
 // lets says whether a keepout lets a module stand in it, and the clearance the module keeps round it if not: a
 // window lets a base unit standing at its wall (walls: a corner unit of two walls by either arm; one standing free there:
-// Against) stand before its glass and its sill, its worktop warned of instead (checkSills); a niche's mouth lets what
+// Against) stand before its glass and its sill, its worktop warned of instead (checkSills); a niche's or an arch's mouth lets what
 // stands on the floor stand before it or in it, not what hangs (no wall behind it).
 func (a *Analysis) lets(k Keepout, p Placed) (bool, float64) {
 	clearance := k.Clearance
 	switch k.Clear {
-	case catalog.ClearRecess:
+	case catalog.ClearRecess, catalog.ClearOpen:
 		return catalog.OnFloor(p.Kind.Row), clearance
 	case catalog.ClearLight:
 		at := slices.Contains(p.walls(), k.Wall) || p.Line.Wall == Island && slices.ContainsFunc(a.Against(p), func(arm Placed) bool { return arm.Line.Wall == k.Wall })

@@ -83,10 +83,14 @@ type Analysis struct {
 	Dining   []Dining     `json:"dining"`
 	Benches  []Bench      `json:"benches"`
 	Bars     []Bar        `json:"bars"`
+	Smalls   []Small      `json:"smalls"`
 	Checks   []Check      `json:"checks"`
 	Summary  Summary      `json:"summary"`
 	Keepouts []Keepout    `json:"keepouts"` // what the doors, arches, windows and radiators keep clear
+	Names    []string     `json:"names"`    // what each opening is called (Opening.Named), in the order of the plan's
 	Fixtures []Fixture    `json:"fixtures"` // what a bar counter keeps clear besides: the risers, the taps, the hobs' tops
+	Surfaces []Surface    `json:"surfaces"` // the tops a small appliance may stand on
+	Solids   []Fixture    `json:"solids"`   // what it may not stand in
 
 	ceiling   float64 // how high it is
 	wallGap   float64 // the farthest a unit's back stands off its wall (sizes.wall_gap): of one standing free, too (Against)
@@ -99,7 +103,10 @@ func Analyse(cat *catalog.Catalog, spec *Spec) *Analysis {
 	// Lists stay lists when empty: the page reads them as such.
 	a := &Analysis{Outline: Outline(spec.Room), Walls: walls, Keepouts: keepouts(cat, spec, walls),
 		ceiling: spec.Room.Height, wallGap: cat.Kitchen.Sizes.WallGap,
-		Lines: []Line{}, Placed: []Placed{}, Uppers: []Placed{}, Dining: []Dining{}, Benches: []Bench{}, Bars: []Bar{}, Checks: []Check{}}
+		Lines: []Line{}, Placed: []Placed{}, Uppers: []Placed{}, Dining: []Dining{}, Benches: []Bench{}, Bars: []Bar{}, Smalls: []Small{}, Checks: []Check{}, Names: []string{}}
+	for _, o := range spec.Room.Openings {
+		a.Names = append(a.Names, o.Named(cat))
+	}
 	niches := Niches(cat, spec.Room)
 	for r, run := range spec.Runs {
 		line := runLine(cat, walls, run)
@@ -135,6 +142,8 @@ func Analyse(cat *catalog.Catalog, spec *Spec) *Analysis {
 	a.checkBoilers(cat)
 	a.checkPlates(cat, spec)
 	a.checkFurniture(cat, spec)
+	a.appliances(cat, spec)
+	a.checkWays(cat, spec)
 	for _, placed := range a.Placed {
 		switch placed.Kind.Row {
 		case catalog.RowBase:
@@ -230,7 +239,7 @@ func (a *Analysis) blocked(cat *catalog.Catalog, spec *Spec, thing string, keep 
 // the same after a verb.
 func (a *Analysis) openingNamed(cat *catalog.Catalog, spec *Spec, i int) string {
 	o := spec.Room.Openings[i]
-	return fmt.Sprintf("%s %s from the %s of wall %s", cat.Openings[o.Kind].Name, mm(spec.Near(a.Walls[o.Wall].Length, o.Offset, o.Offset+o.Width)), spec.Corner(), WallName(o.Wall))
+	return fmt.Sprintf("%s %s from the %s of wall %s", o.Named(cat), mm(spec.Near(a.Walls[o.Wall].Length, o.Offset, o.Offset+o.Width)), spec.Corner(), WallName(o.Wall))
 }
 
 func (a *Analysis) theOpening(cat *catalog.Catalog, spec *Spec, i int) string {
@@ -262,8 +271,8 @@ func (a *Analysis) about(i int, opening Opening, check *Check) *Check {
 // checkOpenings: a stretch of a wall takes one opening through it, a window over a door being two; a door opening
 // into the room has room to, its leaf within the walls; a niche goes into no other, and what shares
 // its stretch at its heights stands in it whole, a window, a radiator, the riser, a socket or a switch, at its back; a
-// socket or a switch shares its stretch at its heights with nothing else; and nothing one stands in the way through
-// another, on any wall: a radiator before a door or an arch. A check of two openings is about both, one check a pair.
+// socket or a switch shares its stretch at its heights with nothing else; no radiator hangs on an arch, a hole in the
+// wall; and none stands in the way through a door, on any wall. A check of two openings is about both, one check a pair.
 func (a *Analysis) checkOpenings(cat *catalog.Catalog, spec *Spec) {
 	niches := Niches(cat, spec.Room)
 	for i, one := range spec.Room.Openings {
@@ -280,10 +289,16 @@ func (a *Analysis) checkOpenings(cat *catalog.Catalog, spec *Spec) {
 			oz0, oz1 := heights(cat, other, spec.Room.Height)
 			switch {
 			case kind.Through() && otherKind.Through(), (recess || otherRecess) && geom.Shares(z0, z1, oz0, oz1) &&
-				(recess && otherRecess || kind.Clear == catalog.ClearPassage || otherKind.Clear == catalog.ClearPassage):
+				(recess && otherRecess || kind.Walked() || otherKind.Walked()):
 				a.about(i, one, a.note(Error, "openings", 0.5, "%s shares a stretch of its wall with %s", a.openingNamed(cat, spec, i), a.theOpening(cat, spec, j))).With = refOpening(j)
 			case (kind.Clear == catalog.ClearPlate || otherKind.Clear == catalog.ClearPlate) && !recess && !otherRecess && geom.Shares(z0, z1, oz0, oz1):
 				a.about(i, one, a.note(Error, "openings", 0.5, "%s overlaps %s", a.openingNamed(cat, spec, i), a.theOpening(cat, spec, j))).With = refOpening(j)
+			case (kind.Clear == catalog.ClearOpen && otherKind.Clear == catalog.ClearBody || kind.Clear == catalog.ClearBody && otherKind.Clear == catalog.ClearOpen) && geom.Shares(z0, z1, oz0, oz1):
+				hung, arch := i, j
+				if kind.Clear == catalog.ClearOpen {
+					hung, arch = j, i
+				}
+				a.about(hung, spec.Room.Openings[hung], a.note(Error, "openings", 0.5, "%s hangs on %s, where there is no wall", a.openingNamed(cat, spec, hung), a.theOpening(cat, spec, arch))).With = refOpening(arch)
 			case recess != otherRecess && geom.Shares(z0, z1, oz0, oz1) && NicheOf(cat, spec.Room, i) != j && NicheOf(cat, spec.Room, j) != i:
 				half, niche := i, j
 				if recess {
@@ -314,12 +329,22 @@ func (a *Analysis) checkOpenings(cat *catalog.Catalog, spec *Spec) {
 	}
 }
 
-// where is a run's place in the words of a message.
-func where(p *Placed) string {
+// Where is a run's place in the words of a message.
+func Where(p *Placed) string {
 	if p.Line.Wall == Island {
 		return "standing free"
 	}
 	return "on wall " + WallName(p.Line.Wall)
+}
+
+// UnitAt is the unit a reference is to, nil for none.
+func (a *Analysis) UnitAt(ref *Ref) *Placed {
+	for _, p := range a.units() {
+		if ref != nil && p.Run == ref.Run && p.Index == ref.Index {
+			return p
+		}
+	}
+	return nil
 }
 
 // units are all the units of the plan: those on the floor, then those on the walls.
@@ -385,7 +410,7 @@ func (a *Analysis) checkFit(cat *catalog.Catalog, spec *Spec) {
 				}
 				continue
 			}
-			excess, into := 0.5, fmt.Sprintf("runs into %s %s", lower(other.Name), where(other))
+			excess, into := 0.5, fmt.Sprintf("runs into %s %s", lower(other.Name), Where(other))
 			if other.Run == unit.Run {
 				excess = shared(unit, other)
 				into = fmt.Sprintf("%s %s into %s", stands, mm(excess), lower(other.Name))
@@ -921,6 +946,56 @@ func (a *Analysis) checkBoilers(cat *catalog.Catalog) {
 		}
 		if tight {
 			a.add(Warning, "boiler", rules.BoilerFront/2, boiler, "%s has less than %s free in front to service it; its manual decides", boiler.Name, mm(rules.BoilerFront))
+		}
+	}
+}
+
+// checkWays warns of an arch with too little left to walk through it: of its width, what the units and the furniture (but
+// the chairs and stools, which move) and the radiators within as much of the wall as one wants (kitchen.yaml,
+// rules.arch_way) leave, side by side. What stands further into the room one walks round.
+func (a *Analysis) checkWays(cat *catalog.Catalog, spec *Spec) {
+	way := cat.Kitchen.Rules.ArchWay
+	type standing struct {
+		ref    *Ref
+		bodies []body
+	}
+	var there []standing
+	for _, unit := range a.units() {
+		there = append(there, standing{refUnit(unit), unit.bodies()})
+	}
+	for _, p := range a.furniture {
+		if p.chair < 0 {
+			there = append(there, standing{refItem(p.item), p.bodies(cat)})
+		}
+	}
+	for _, keep := range a.Keepouts {
+		if keep.solid() {
+			there = append(there, standing{refOpening(keep.Opening), []body{keep.body()}})
+		}
+	}
+	for i, opening := range spec.Room.Openings {
+		if cat.Openings[opening.Kind].Clear != catalog.ClearOpen || way == 0 {
+			continue
+		}
+		line, whole := wallLine(a.Walls[opening.Wall]), geom.Interval{Lo: opening.Offset, Hi: opening.Offset + opening.Width}
+		var cuts []geom.Interval
+		var first *Ref
+		for _, thing := range there {
+			for _, b := range thing.bodies {
+				if at, ok := line.within(b.outline, 1e-6, way-1e-6); ok && geom.Shares(b.z0, b.z1, opening.Sill, opening.Sill+opening.Height) && geom.Shares(at.Lo, at.Hi, whole.Lo, whole.Hi) {
+					cuts = append(cuts, at)
+					if first == nil {
+						first = thing.ref
+					}
+				}
+			}
+		}
+		left := 0.0
+		for _, gap := range geom.Subtract(whole, cuts) {
+			left = math.Max(left, gap.Len())
+		}
+		if want := math.Min(way, opening.Width); left < want-1e-6 {
+			a.about(i, opening, a.note(Warning, "ways", want-left, "%s: %s left to walk through, %s wanted", a.openingNamed(cat, spec, i), mm(left), mm(want))).With = first
 		}
 	}
 }

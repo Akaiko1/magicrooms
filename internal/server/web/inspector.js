@@ -12,6 +12,8 @@ const PLACING = "Off the walls where you put it, lined up with nothing, its work
 const SHAPE_NAMES = { rectangle: "With sides", oval: "Oval", round: "Round" };
 const BAR_NAMES = { straight: "Straight", rounded: "Rounded", l: "L-shaped", arc: "Half-moon" };
 
+const RAISES = " · <kbd>⇧</kbd><kbd>↑</kbd><kbd>↓</kbd> height"; // the keys of what hangs at a height of its own
+
 // What can be done with most things; what it does to one is in the title.
 const rotate = (title, off) => ({ label: "Rotate", title: `${title} (R)`, off, act: (edits, ref, blocked) => edits.turn(ref, blocked) });
 const remove = (title = "Delete it") => ({ label: "Delete", title: `${title} (⌫)`, danger: true, act: (edits, ref) => edits.remove(ref) });
@@ -75,6 +77,10 @@ export class Inspector {
     const { ref, lay, spec } = this;
     if (ref.type === "opening") return `Wall ${lay.walls[this.opening.wall].name}`;
     if (ref.type === "chair") return `${ref.chair + 1} of ${lay.seats(ref.item).length} at the ${SEATS[this.item.kind].at}`;
+    if (lay.small(ref)) {
+      const { on, base } = lay.smalls.find((s) => s.item === ref.item);
+      return on ? `On the ${this.topName({ ref: on, z: base }).toLowerCase()}` : "On nothing";
+    }
     if (ref.type === "item") {
       const called = SEATS[this.item.kind], { length } = called ? lay.seats(ref.item) : [];
       return length ? `${length} ${called.seat}${length === 1 ? "" : "s"}` : "";
@@ -83,6 +89,9 @@ export class Inspector {
     if (wall >= 0) return `Wall ${lay.walls[wall].name}`;
     return lay.placedFreely(ref.run) ? "Placed freely" : lay.island(ref.run) ? `In an island of ${modules.length} units` : "Stands free";
   }
+
+  // topName is a top a small appliance stands on (Layout.surfaces) as the inspector has it: what it is of and how high.
+  topName({ ref, z }) { return `${this.lay.name(ref)}, ${mm(z)} mm up`; }
 
   // actions are the buttons of what can be done with the thing: {label, title, act(edits, ref, blocked), danger, off: why not}.
   actions(list, name = "actions") {
@@ -122,11 +131,11 @@ export class Inspector {
     const { grid, fine } = this.app.catalog.kitchen.edit, { ref, app } = this, line = "<kbd>←</kbd><kbd>→</kbd>", floor = "<kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd><kbd>↓</kbd>";
     const [text, arrows, more] = {
       module: () => (this.lay.kind(this.unit.kind).two_walls ? ["Drag it into another corner of the room", "", `<kbd>⇧</kbd>${line} width`]
-        : [this.lay.placedFreely(ref.run) ? "Drag it over the floor" : this.lay.kind(this.unit.kind).floor ? "Drag it along the walls or onto the floor" : "Drag it along the walls",
-          this.lay.alone(ref.run) ? floor : line, ` · <kbd>⇧</kbd>${line} width`]),
-      item: () => ["Drag it over the floor", floor, ""],
+        : [this.lay.placedFreely(ref.run) ? "Drag it over the floor" : this.lay.kind(this.unit.kind).floor ? "Drag it along the walls or onto the floor" : `Drag it along the walls${this.lay.kind(this.unit.kind).lowest && app.tab === "3d" ? ", up or down" : ""}`,
+          this.lay.alone(ref.run) ? floor : line, ` · <kbd>⇧</kbd>${line} width${this.lay.kind(this.unit.kind).lowest ? RAISES : ""}`]),
+      item: () => (this.lay.small(ref) ? ["Drag it over the worktops, the tables and the shelves", app.tab === "elevations" ? line : floor, ""] : ["Drag it over the floor", floor, ""]),
       chair: () => [`Beside the ${SEATS[this.item.kind].at} it turns to face it`, floor, ""],
-      opening: () => ["Drag it along its wall", line, ""],
+      opening: () => (this.lay.plate(this.opening) ? [app.tab === "3d" ? "Drag it over the walls" : "Drag it along its wall", line, RAISES] : ["Drag it along its wall", line, ""]),
     }[ref.type]();
     return { name: "keys", make: () => el("p", { className: "keys" }), show: (node) => {
       const steps = arrows ? `${arrows} ${mm(grid)} mm, with <kbd>Alt</kbd> ${mm(fine)}` : ""; // none for what the keys do not move
@@ -141,7 +150,7 @@ export class Inspector {
     return [
       this.actions([
         rotate(island ? "Turn the whole island a quarter" : "Turn it a quarter round its middle", stays(kind)),
-        { label: "Duplicate", title: "Another beside it (D)", act: (edits, at) => edits.duplicate(at) },
+        { label: "Duplicate", title: kind.shelf ? "Another over it (D)" : "Another beside it (D)", act: (edits, at) => edits.duplicate(at) },
         remove(),
       ]),
       this.unitSize(),
@@ -176,7 +185,7 @@ export class Inspector {
     }, show: ({ fields, picks }) => {
       const { lay, unit } = this, { kind, gap, front, z0, z1 } = lay.placedAt(this.ref).unit, widths = lay.widths(unit);
       fields.width.show(unit.width);
-      fields.depth.show(front - gap);
+      fields.depth.show(front - gap, kind.rail ? "Set by the catalog" : "");
       const own = kind.shelf ? "Its board and the room kept over it for what stands on it, set" : "Set";
       fields.height.show(z1 - z0, limits().height ? "" : `${own} by ${kind.height_by}`);
       picks.hidden = widths.length < 2;
@@ -186,7 +195,7 @@ export class Inspector {
   }
 
   // unitPlace is where a unit stands: at its wall, how far from the corner the plan measures from and how far off the
-  // wall; for one that may hang at a height of its own (an open shelf), how far its board's top is from the ceiling;
+  // wall; for one that may hang at a height of its own (an open shelf, a rail), how far its top is from the ceiling;
   // for one of the floor, whether it is placed freely (Layout.detach), which the box says when nothing else can.
   unitPlace() {
     const line = () => this.lay.lineOf(this.ref.run), limits = () => this.lay.limits(this.unit, line()), ceiling = () => this.spec.room.height;
@@ -198,10 +207,11 @@ export class Inspector {
         measure({ label: "Off the wall", name: "gap", title: "Between its back and the wall: for a radiator, a pipe or a socket behind it", note,
           range: () => limits().gap || [0, 0], commit: (gap) => this.app.edits.unitOff(this.ref, gap, this.app.moves.request()) }),
       ];
-      // From the ceiling to its board's top, as far as its board may hang: from its top at the ceiling to as low as it may.
-      node.high = measure({ label: "From the ceiling", name: "bottom", title: "From the ceiling down to the top of its board", note,
-        range: () => { const [low, high] = limits().bottom; return [ceiling() - this.lay.boardTop(high), ceiling() - this.lay.boardTop(low)]; },
-        commit: (value) => this.app.edits.unit(this.ref, (module, lay) => ({ ...module, bottom: ceiling() - value - lay.boardTop(0) }), this.app.moves.request()) });
+      // From the ceiling to its top (a shelf's board's), as far as it may hang: from its top at the ceiling to as low as it may.
+      const top = (bottom) => this.lay.topOf(this.lay.kind(this.unit.kind), bottom);
+      node.high = measure({ label: "From the ceiling", name: "bottom", title: "From the ceiling down to its top: a shelf's board, a rail's tube", note,
+        range: () => { const [low, high] = limits().bottom; return [ceiling() - top(high), ceiling() - top(low)]; },
+        commit: (value) => this.app.edits.unit(this.ref, (module, lay) => lay.hungFrom(module, ceiling() - value - lay.topOf(lay.kind(module.kind), 0)), this.app.moves.request()) });
       node.row = el("div", { className: "two" }, node.high);
       node.wall = el("div", { className: "two" }, node.fields);
       node.loose = check({ label: "Placed freely", title: PLACING, pick: (on) => this.ask((edits, ref, blocked) => edits.free(ref, on, blocked)) });
@@ -221,7 +231,7 @@ export class Inspector {
       free.hidden = walled;
       free.textContent = lay.placedFreely(ref.run) ? PLACED : FREE;
       row.hidden = !limits().bottom;
-      if (!row.hidden) high.show(ceiling() - lay.boardTop(lay.placedAt(ref).unit.z0));
+      if (!row.hidden) high.show(ceiling() - lay.topOf(kind, lay.placedAt(ref).unit.z0));
       else high.reset();
     } };
   }
@@ -260,6 +270,14 @@ export class Inspector {
 
   itemParts() {
     const { item } = this, bench = item.kind === "bench", { table } = this.app.catalog.kitchen.bench, { shape } = this.lay.furniture(item);
+    if (item.kind === "small") {
+      return [
+        this.actions([rotate("Turn it a quarter round its middle"), { label: "Duplicate", title: "Another where there is room, on the same top first (D)", act: (edits, at) => edits.duplicate(at) }, remove()]),
+        this.itemSize("small"),
+        this.standsOn(),
+        this.itemModel(),
+      ];
+    }
     if (item.kind === "bar") {
       return [
         this.actions([rotate("Turn it with its stools a quarter"), addSeat(SEATS.bar), remove("Delete it with its stools")]),
@@ -338,21 +356,36 @@ export class Inspector {
     } };
   }
 
-  // itemSize is a table's or a bench's width and depth (the height is its model's), one size for a round table.
+  // standsOn is which of the tops over one another a small appliance stands on, where there is more than one with room for
+  // it: a worktop, the shelf over it, a counter over a unit.
+  standsOn() {
+    return { name: "stands on", make: () => {
+      const top = choice({ label: "Stands on", pick: (z) => this.ask((edits, ref, blocked) => edits.stand(ref, { level: Number(z) }, blocked)) });
+      return Object.assign(section(top.label, top), { top });
+    }, show: (node) => {
+      const levels = this.lay.levels(this.ref.item), own = this.lay.smalls.find((s) => s.item === this.ref.item);
+      node.hidden = levels.length < 2;
+      if (!node.hidden) node.top.show(levels.map((top) => ({ value: String(top.z), name: this.topName(top) })), String(own.base));
+    } };
+  }
+
+  // itemSize is a table's or a bench's width and depth (the height is its model's), one size for a round table; a small
+  // appliance's height too.
   itemSize(of) {
-    const limits = () => this.app.catalog.kitchen.sizes[of === "bench" ? "bench" : "table"], round = of === "round";
+    const limits = () => this.app.catalog.kitchen.sizes[of === "round" ? "table" : of], round = of === "round";
     const both = ([a, b], [c, d]) => [Math.max(a, c), Math.min(b, d)];
     return { name: `size ${of}`, make: () => {
       const note = fieldNote(this.app.toast), size = (label, key, title) => this.sizeField(note, label, key,
         () => round ? both(limits().width, limits().depth) : limits()[key], title, round ? (value) => ({ width: value, depth: value }) : undefined);
       const node = section("Size");
-      node.fields = round ? [size("Diameter", "width")] : of === "bench" ? [size("One side", "width", "Seen from its corner, the one to the right"), size("Other side", "depth", "Seen from its corner, the one to the left")] : [size("Width", "width"), size("Depth", "depth")];
-      node.append(el("div", { className: "two" }, node.fields), note);
+      node.fields = round ? [size("Diameter", "width")] : of === "bench" ? [size("One side", "width", "Seen from its corner, the one to the right"), size("Other side", "depth", "Seen from its corner, the one to the left")] : [size("Width", "width"), size("Depth", "depth"), ...(of === "small" ? [size("Height", "height")] : [])];
+      node.append(el("div", { className: of === "small" ? "three" : "two" }, node.fields), note);
       return node;
-    }, show: ({ fields: [width, depth] }) => {
+    }, show: ({ fields: [width, depth, height] }) => {
       const size = this.lay.furniture(this.item);
       width.show(size.width);
       depth?.show(size.depth);
+      height?.show(size.height);
     } };
   }
 
@@ -372,7 +405,8 @@ export class Inspector {
     return [this.actions([remove()]), { name: "opening", make: () => {
       // Where it is in its wall, along it and up from the floor, apart from how large it is.
       const fields = openingFields(this.app, kind, () => this.ref), { offset, sill, ...sizes } = fields.sizes;
-      const node = el("div", {}, section("Size", el("div", { className: "three" }, Object.values(sizes)), fields.note), section("At the wall", el("div", { className: sill ? "three" : "two" }, fields.wall, offset, sill)), fields.form && section(fields.form.label, fields.form));
+      const form = fields.form && section(fields.form.label, fields.form), leads = fields.form?.leads; // a frame's comes first: its size goes by it
+      const node = el("div", {}, leads && form, section("Size", el("div", { className: "three" }, Object.values(sizes)), fields.note), section("At the wall", el("div", { className: sill ? "three" : "two" }, fields.wall, offset, sill)), !leads && form);
       return Object.assign(node, { fields });
     }, show: ({ fields }) => fields.show(this.opening) }];
   }

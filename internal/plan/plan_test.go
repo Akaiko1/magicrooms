@@ -193,6 +193,18 @@ func TestArrangeAroundErrors(t *testing.T) {
 		t.Errorf("windows at the ends of the walls: %+v, want a fridge, base units under a window and no error", a.Checks)
 	}
 
+	// The way through an arch stays clear of what the arrangement places, though things may be put there by hand.
+	cat = shipped(t)
+	spec, _ = NewSpec(cat, "rectangle")
+	spec.Room.Openings[0] = DefaultOpening(cat, "arch", 0, 1.35, spec.Room.Height)
+	Arrange(cat, spec)
+	a = Analyse(cat, spec)
+	way := arches(cat, spec, a.Walls)[0].Zone
+	inWay := slices.ContainsFunc(a.Placed, func(p Placed) bool { return geom.RectsOverlap(p.Footprint(), way) }) || slices.ContainsFunc(a.Dining, func(d Dining) bool { return geom.RectsOverlap(d.Table, way) })
+	if a.wrong() || a.find("fridge") == nil || inWay {
+		t.Errorf("an arch in the middle of a wall: %+v, want a fridge, nothing before the arch and no error", a.Checks)
+	}
+
 	cat = shipped(t)
 	spec, _ = NewSpec(cat, "rectangle")
 	want := Arrange(cat, spec)
@@ -262,8 +274,8 @@ func TestLeaf(t *testing.T) {
 }
 
 // A plan the planner cannot build is refused, naming the field.
-// A socket of any height above nothing opens, one a hair high too, whatever the page's fine cell: it has a socket to each
-// square of its height in a row, 100 at most.
+// A socket of a plan of an earlier version, with nothing listed in its frame, of any height above nothing opens, one a
+// hair high too: it has a socket to each square of its height in a row, 100 at most, and the plan lists them then.
 func TestPlateGangs(t *testing.T) {
 	cat := shipped(t)
 	spec, _ := NewSpec(cat, "rectangle")
@@ -272,13 +284,44 @@ func TestPlateGangs(t *testing.T) {
 		gangs         int
 	}{{0.08, 0.08, 1}, {0.16, 0.08, 2}, {0.16, 0.12, 1}, {0.24, 0.005, 48}, {1.2, 0.01, 100}, {1.2, 1e-9, 100}} {
 		o := DefaultOpening(cat, "socket", 0, 0.2, spec.Room.Height)
-		o.Width, o.Height = c.width, c.height
+		o.Width, o.Height, o.Gangs = c.width, c.height, nil
 		spec.Room.Openings = []Opening{o}
 		if err := spec.Check(cat); err != nil {
 			t.Errorf("%g × %g: %v", c.width, c.height, err)
 		}
-		if n := Gangs(o); n != c.gangs {
-			t.Errorf("%g × %g: %d in a row, want %d", c.width, c.height, n, c.gangs)
+		if spec.Lists(cat); len(spec.Room.Openings[0].Gangs) != c.gangs {
+			t.Errorf("%g × %g: %d in a row, want %d", c.width, c.height, len(spec.Room.Openings[0].Gangs), c.gangs)
+		}
+	}
+	// A catalog of an earlier version has no blocks to change them by: the size goes on saying how many there are.
+	old := *cat
+	old.Blocks = nil
+	o := DefaultOpening(&old, "socket", 0, 0.2, spec.Room.Height)
+	o.Width = 0.16
+	spec.Room.Openings = []Opening{o}
+	if spec.Lists(&old); len(spec.Room.Openings[0].Gangs) > 0 || len(Gangs(o)) != 2 {
+		t.Errorf("with a catalog of an earlier version %q listed of %q, want none of 2", spec.Room.Openings[0].Gangs, Gangs(o))
+	}
+}
+
+// What is in a frame, from the left as seen from the room (a wall runs from the right) or from the top: in one as long as
+// they are made (80 mm and 71 mm for each more) 71 mm apart, the first 40 mm from the end; in one of another size evenly.
+func TestInFrame(t *testing.T) {
+	cat := shipped(t)
+	for _, c := range []struct {
+		width, height float64
+		upright       bool
+		middles       [][2]float64
+	}{
+		{0.222, 0.08, false, [][2]float64{{1.182, 1.04}, {1.111, 1.04}, {1.04, 1.04}}},
+		{0.08, 0.222, true, [][2]float64{{1.04, 1.182}, {1.04, 1.111}, {1.04, 1.04}}},
+		{0.3, 0.1, false, [][2]float64{{1.25, 1.05}, {1.15, 1.05}, {1.05, 1.05}}},
+	} {
+		o := Opening{Kind: "socket", Offset: 1, Sill: 1, Width: c.width, Height: c.height, Upright: c.upright, Gangs: []string{"socket", "socket", "switch"}}
+		for k, g := range InFrame(cat, o) {
+			if g.Kind != o.Gangs[k] || math.Abs(g.S-c.middles[k][0]) > 1e-9 || math.Abs(g.Z-c.middles[k][1]) > 1e-9 {
+				t.Errorf("%g × %g: %s at %.3f, %.3f, want %s at %v", c.width, c.height, g.Kind, g.S, g.Z, o.Gangs[k], c.middles[k])
+			}
 		}
 	}
 }
@@ -310,6 +353,15 @@ func TestCheckRefuses(t *testing.T) {
 			s.Room.Openings[1] = DefaultOpening(cat, "socket", 2, 0.2, s.Room.Height)
 			s.Room.Openings[1].Height = 0
 		}, "room.openings[1].height is 0: a socket is higher than that"},
+		{"a window with a switch in it", func(s *Spec) { s.Room.Openings[1].Gangs = []string{"switch"} }, "room.openings[1].gangs [\"switch\"]"},
+		{"a socket with switches alone in its frame", func(s *Spec) {
+			s.Room.Openings[1] = DefaultOpening(cat, "socket", 2, 0.2, s.Room.Height)
+			s.Room.Openings[1].Gangs = []string{"switch", "switch"}
+		}, "its kind, socket, is not among them"},
+		{"a door in a socket's frame", func(s *Spec) {
+			s.Room.Openings[1] = DefaultOpening(cat, "socket", 2, 0.2, s.Room.Height)
+			s.Room.Openings[1].Gangs = []string{"socket", "door"}
+		}, `room.openings[1].gangs[1] "door" is not one of socket, switch`},
 		{"a window with a hinge", func(s *Spec) { s.Room.Openings[1].Hinge = HingeEnd }, "room.openings[1]: hinge"},
 		{"a window with a depth", func(s *Spec) { s.Room.Openings[1].Depth = 0.2 }, "room.openings[1].depth is 0.2: a niche's"},
 		{"a recess deeper than one may go", func(s *Spec) {
@@ -324,6 +376,10 @@ func TestCheckRefuses(t *testing.T) {
 			s.Items = []Item{{Kind: ItemBench, Model: "nook_150", X: 1, Y: 1, Chairs: []Seat{{}}}}
 		}, "items[0]: a bench has no shape and no chairs"},
 		{"a table of no size", func(s *Spec) { s.Items = []Item{{Kind: ItemDining, Model: "table_80", Width: 9}} }, "items[0].width is 9: from 0.5 to 3"},
+		{"a kettle too high", func(s *Spec) { s.Items = []Item{{Kind: ItemSmall, Model: "kettle", Height: 0.9}} }, "items[0].height is 0.9: from 0.08 to 0.7"},
+		{"a kettle with legs", func(s *Spec) { n := 1; s.Items = []Item{{Kind: ItemSmall, Model: "kettle", Legs: &n}} }, "items[0]"},
+		{"a kettle of an oven's model", func(s *Spec) { s.Items = []Item{{Kind: ItemSmall, Model: "gas_60"}} }, `items[0].model "gas_60"`},
+		{"a table on a level", func(s *Spec) { s.Items = []Item{{Kind: ItemDining, Model: "table_80", Level: 0.9}} }, "items[0]: a dining stands on the floor"},
 		{"an unknown module", func(s *Spec) { s.Runs[0].Modules[0].Kind = "oven_hood" }, `"oven_hood" is not a module`},
 		{"a model the unit does not take", func(s *Spec) {
 			s.Runs[0].Modules[0].Kind, s.Runs[0].Modules[0].Width, s.Runs[0].Modules[0].Model = "sink", 0.6, "gas_60"
@@ -384,6 +440,10 @@ func TestEditsAreChecked(t *testing.T) {
 		origin := wall.At(along, off)
 		s.Runs = append(s.Runs, Run{Wall: Island, Free: true, Origin: &Point{origin.X, origin.Y}, Angle: math.Atan2(wall.Dir.Y, wall.Dir.X) * 180 / math.Pi,
 			Modules: []Module{{Kind: kind, Width: 0.6}}})
+	}
+	// arch puts an arch so wide in wall A, from where the drawers start, after the door in wall C: the second opening.
+	arch := func(s *Spec, width float64) {
+		s.Room.Openings = []Opening{door, {Kind: "arch", Wall: 0, Offset: 1.2, Width: width, Height: 2.1, Rise: 0.45}}
 	}
 	// beside puts a cabinet of a depth on wall B by a door in wall C, 500 mm from the corner.
 	beside := func(s *Spec, depth float64) {
@@ -506,9 +566,15 @@ func TestEditsAreChecked(t *testing.T) {
 		{"the drawers 50 mm from a door", func(s *Spec) {
 			s.Room.Openings = []Opening{{Kind: "door", Wall: 0, Offset: 1.85, Width: 0.8, Height: 2}}
 		}, "blocked", Error, 1, ""},
-		{"the drawers up to the side of an arch, a hole in the wall", func(s *Spec) {
-			s.Room.Openings = []Opening{{Kind: "arch", Wall: 0, Offset: 1.8, Width: 0.9, Height: 2.1, Rise: 0.45}}
+		// An arch is a hole in the wall: units stand before it, warned of where too little is left to walk through.
+		{"the drawers before an arch, 600 mm of it left", func(s *Spec) { arch(s, 1.2) }, "", "", 0, ""},
+		{"with 300 mm left", func(s *Spec) { arch(s, 0.9) }, "ways", Warning, -2, "300 mm left to walk through, 600 mm wanted@1"},
+		{"drawers standing free further into the room than one needs to walk past", func(s *Spec) {
+			arch(s, 0.9)
+			s.Runs[0].Modules = s.Runs[0].Modules[:1]
+			free(s, "drawers", 1.3, 0.6)
 		}, "", "", 0, ""},
+		{"a wall cabinet with nothing behind it to hang on", func(s *Spec) { arch(s, 1.2); add(s, "wall_cabinet", 0.6, 1.4) }, "blocked", Error, 2, "in front of the arch"},
 		{"a shallow cabinet beside a door round the corner", func(s *Spec) { beside(s, 0.3) }, "", "", 0, ""},
 		{"a deeper one into its passage", func(s *Spec) { beside(s, 0.45) }, "blocked", Error, -1, ""},
 		{"a cabinet onto a radiator round the corner", func(s *Spec) {
@@ -684,6 +750,10 @@ func TestEditsAreChecked(t *testing.T) {
 		{"a switch beside a hob, too near", func(s *Spec) { add(s, "cooking", 0.6, 1.8); plate(s, "switch", 2.5, 0.86) }, "plates", Warning, -2, "from the hob: 200 mm or more keeps it from the heat@2"},
 		{"a socket under the drawers' worktop", func(s *Spec) { plate(s, "socket", 1.4, 0.3) }, "", "", 0, ""},
 		{"a switch there", func(s *Spec) { plate(s, "switch", 1.4, 0.3) }, "plates", Warning, -2, "is behind the drawers: out of reach@1"},
+		{"a socket with a switch in its frame there", func(s *Spec) {
+			plate(s, "socket", 1.4, 0.3)
+			s.Room.Openings[1].Width, s.Room.Openings[1].Gangs = 0.151, []string{"socket", "switch"}
+		}, "plates", Warning, -2, "Socket and light switch 2049 mm from the left of wall A is behind the drawers: out of reach@1"},
 		{"a socket behind a wall cabinet", func(s *Spec) { add(s, "wall_cabinet", 0.6, 1.2); plate(s, "socket", 1.4, 1.6) }, "plates", Warning, -2, "is behind the wall cabinet: out of reach@2"},
 		{"a socket behind a chimney hood's cover", func(s *Spec) {
 			add(s, "cooking", 0.6, 1.8)
@@ -719,6 +789,10 @@ func TestEditsAreChecked(t *testing.T) {
 			plate(s, "socket", 1.5, 0.86)
 			s.Room.Openings[1].Wall = 2
 		}, "", "", 0, ""},
+		{"a socket with a switch in its frame there, by the hinges", func(s *Spec) {
+			plate(s, "socket", 1.45, 0.86)
+			s.Room.Openings[1].Wall, s.Room.Openings[1].Width, s.Room.Openings[1].Gangs = 2, 0.151, []string{"socket", "switch"}
+		}, "plates", Warning, -4, "when it opens: put it on the handle side"},
 		{"a switch 400 mm along wall D from a door's hinges in its corner, the leaf opening up against it", func(s *Spec) {
 			plate(s, "switch", 0.36, 0.86)
 			s.Room.Openings[0].Offset, s.Room.Openings[0].Hinge = 2.7, HingeEnd
@@ -767,7 +841,7 @@ func TestEditsAreChecked(t *testing.T) {
 		heard := make([]bool, len(parts))
 		for _, check := range a.Checks {
 			// The bare run lacks a fridge and a hob on purpose: those missing are not what these cases are about.
-			if check.Rule == "fit" || check.Rule == "overlap" || check.Rule == "blocked" || check.Rule == "hood" || check.Rule == "openings" || check.Rule == "room" || check.Rule == "sill" || check.Rule == "hob_window" || check.Rule == "dishwasher" || check.Rule == "plates" {
+			if check.Rule == "fit" || check.Rule == "overlap" || check.Rule == "blocked" || check.Rule == "hood" || check.Rule == "openings" || check.Rule == "room" || check.Rule == "sill" || check.Rule == "hob_window" || check.Rule == "dishwasher" || check.Rule == "plates" || check.Rule == "ways" {
 				said := check.Rule + ": " + check.Message
 				if slices.Contains(found, said) {
 					t.Errorf("%s: %q said twice", example.name, said)
@@ -894,6 +968,9 @@ func TestOpeningsInEachOthersWay(t *testing.T) {
 		{"a radiator before two doors", []Opening{door(0.4), door(1.4), radiator}, nil, []string{
 			"2 with 0: Radiator 2000 mm from the left of wall A stands in front of the door 2400 mm from the left of wall A",
 			"2 with 1: Radiator 2000 mm from the left of wall A stands in front of the door 1400 mm from the left of wall A"}},
+		{"a radiator on an arch, one beside it and one round the corner", []Opening{radiator, {Kind: "arch", Wall: 0, Offset: 1.2, Width: 0.9, Height: 2.1}, {Kind: "radiator", Wall: 0, Offset: 2.2, Width: 0.4, Height: 0.5, Sill: 0.12},
+			{Kind: "arch", Wall: 2, Offset: 0, Width: 0.9, Height: 2.1}, {Kind: "radiator", Wall: 1, Offset: 1.8, Width: 0.6, Height: 0.5, Sill: 0.12}}, nil, []string{
+			"0 with 1: Radiator 2000 mm from the left of wall A hangs on the arch 1500 mm from the left of wall A, where there is no wall"}},
 		{"two radiators before a door", []Opening{door(0.4), {Kind: "radiator", Wall: 0, Offset: 0.3, Width: 0.4, Height: 0.5, Sill: 0.12}, radiator}, nil, []string{
 			"1 with 0: Radiator 2900 mm from the left of wall A stands in front of the door 2400 mm from the left of wall A",
 			"2 with 0: Radiator 2000 mm from the left of wall A stands in front of the door 2400 mm from the left of wall A"}},
@@ -1539,6 +1616,84 @@ func TestBar(t *testing.T) {
 			return !slices.ContainsFunc(found, func(f string) bool { return strings.HasPrefix(f, want) })
 		}) {
 			t.Errorf("%s: %q, want %q", example.name, found, example.want)
+		}
+	}
+}
+
+// Small appliances: what each stands on, how high, and what is said of one that stands wrong. The run along wall A: a
+// tall pantry, drawers, a sink, drawers, their worktops 600 mm deep and 858 mm high; over the last ones two shelves, their
+// boards' tops at 1425 and 1825 mm, and a wall cabinet over the first; an electric cooker, its glass level with its top; a
+// table in the room. Nothing else is said of it: no error, whatever they stand in.
+func TestSmall(t *testing.T) {
+	cat := shipped(t)
+	runs := []Run{{Wall: 0, Modules: []Module{{Kind: "pantry", Width: 0.6, At: 0}, {Kind: "drawers", Width: 0.8, At: 0.6}, {Kind: "sink", Width: 0.6, At: 1.4}, {Kind: "drawers", Width: 0.8, At: 2}, {Kind: "cooker", Width: 0.6, At: 2.8},
+		{Kind: "wall_cabinet", Width: 0.8, At: 0.6}, {Kind: "wall_shelf", Width: 0.8, At: 2, Bottom: 1.41}, {Kind: "wall_shelf", Width: 0.8, At: 2, Bottom: 1.81}}}}
+	table := Item{Kind: ItemDining, Model: "table_80", X: 1.5, Y: 1.8, Chairs: []Seat{}}
+	small := func(model string, x, y float64) Item { return Item{Kind: ItemSmall, Model: model, X: x, Y: y} }
+	with := func(item Item, change func(*Item)) Item { change(&item); return item }
+	first := Ref{Run: 0, Index: 1, Item: -1, Opening: -1}
+	moon := Item{Kind: ItemBar, Model: "bar_arc_160", Width: 1.6, Depth: 0.4, X: 1.8, Y: 1.4, Chairs: []Seat{}}
+	joined := func(gap float64) []Run {
+		return []Run{{Wall: 0, Modules: []Module{{Kind: "drawers", Width: 0.6, At: 0.5}, {Kind: "drawers", Width: 0.6, At: 1.1 + gap}}}}
+	}
+	boiler := []Run{{Wall: 0, Modules: []Module{{Kind: "drawers", Width: 0.9, At: 1, Height: 0.9}, {Kind: "boiler", Width: 0.4, At: 1.2}}}}
+	for _, example := range []struct {
+		name  string
+		items []Item  // the last is the one asked about
+		z     float64 // what it stands on: how high
+		want  string  // the start of what is said of them, "" for nothing
+		runs  []Run   // the units, where they are others
+	}{
+		{"an air fryer with its air round it", []Item{small("air_fryer", 1, 0.35)}, 0.858, "", nil},
+		{"at the wall: no air behind it", []Item{small("air_fryer", 1, 0.21)}, 0.858, "Air fryer has less air round it than its maker wants: ", nil},
+		{"beside another: no air at its side", []Item{small("kettle", 0.85, 0.35), small("air_fryer", 1.13, 0.35)}, 0.858, "Air fryer has less air round it", nil},
+		{"it put there first", []Item{small("air_fryer", 1.13, 0.35), small("kettle", 0.85, 0.35)}, 0.858, "Air fryer has less air round it", nil},
+		{"in another", []Item{small("kettle", 1, 0.35), small("toaster", 1.1, 0.35)}, 0.858, "Toaster stands in the kettle", nil},
+		{"in the sink", []Item{small("kettle", 1.7, 0.3)}, 0.858, "Kettle stands in the sink", nil},
+		{"on the hob", []Item{small("kettle", 3.1, 0.35)}, 0.85, "Kettle stands in the top of the cooker", nil},
+		{"over the front edge", []Item{small("kettle", 1, 0.58)}, 0.858, "Kettle reaches over the edge of what it stands on", nil},
+		{"across two units: on both", []Item{small("kettle", 0.72, 0.4)}, 0.858, "", nil},
+		{"in the wall", []Item{small("kettle", 1, 0.05)}, 0.858, "Kettle stands in the wall", nil},
+		{"too high for the wall cabinet", []Item{with(small("blender", 1, 0.2), func(i *Item) { i.Height = 0.6 })}, 0.858, "Blender is 600 mm high and stands ", nil},
+		{"under the shelves: on the worktop", []Item{small("kettle", 2.4, 0.13)}, 0.858, "", nil},
+		{"asked onto the lower one", []Item{with(small("kettle", 2.4, 0.13), func(i *Item) { i.Level = 1.4 })}, 1.435, "", nil},
+		{"asked onto the upper one", []Item{with(small("kettle", 2.4, 0.13), func(i *Item) { i.Level = 1.9 })}, 1.835, "", nil},
+		{"too high for the room between the shelves it is asked onto", []Item{with(small("kettle", 2.4, 0.13), func(i *Item) { i.Level, i.Height = 1.435, 0.5 })}, 1.435, "Kettle is 500 mm high and stands 375 mm under the open shelf", nil},
+		{"on the table", []Item{table, small("kettle", 1.5, 1.8)}, 0.75, "", nil},
+		{"on nothing", []Item{small("kettle", 3, 2)}, 0, "Kettle stands on nothing", nil},
+		{"over the hole of a half-moon counter, its corners on it", []Item{moon, small("air_fryer_dual", 1.8, 1.55)}, 1.05, "Air fryer, 2 baskets reaches over the edge of what it stands on", nil},
+		{"clear of the hole", []Item{moon, small("air_fryer_dual", 1.8, 1.575)}, 1.05, "", nil},
+		{"over a joint of 1 mm: on both", []Item{small("kettle", 1.1005, 0.35)}, 0.858, "", joined(0.001)},
+		{"over a gap of 3 mm", []Item{small("kettle", 1.12, 0.35)}, 0.858, "Kettle reaches over the edge of what it stands on", joined(0.003)},
+		{"in the pipes of the boiler", []Item{small("blender", 1.4, 0.1)}, 0.9, "Blender is 410 mm high and stands 368 mm under the pipes of the gas boiler", boiler},
+		{"before the pipes", []Item{small("blender", 1.4, 0.25)}, 0.9, "", boiler},
+	} {
+		spec, _ := NewSpec(cat, "rectangle")
+		spec.Room.Openings, spec.Runs, spec.Items = nil, runs, example.items
+		if example.runs != nil {
+			spec.Runs = example.runs
+		}
+		if err := spec.Check(cat); err != nil {
+			t.Fatalf("%s: %v", example.name, err)
+		}
+		a := Analyse(cat, spec)
+		last, said := a.Smalls[len(a.Smalls)-1], []string{}
+		for _, check := range a.Checks {
+			if check.Severity == Error {
+				t.Errorf("%s: an error: %s", example.name, check.Message)
+			}
+			if check.Rule == "small" {
+				said = append(said, check.Message)
+			}
+		}
+		if math.Abs(last.Z0-example.z) > 1e-9 || (last.On == nil) != (example.z == 0) {
+			t.Errorf("%s: stands %g high on %+v, want %g", example.name, last.Z0, last.On, example.z)
+		}
+		if len(said) > 1 || (len(said) == 1) != (example.want != "") || len(said) == 1 && !strings.HasPrefix(said[0], example.want) {
+			t.Errorf("%s: %q, want %q", example.name, said, example.want)
+		}
+		if example.items[0].Kind == ItemSmall && example.items[0].X == 1 && (a.Smalls[0].On == nil || *a.Smalls[0].On != first) {
+			t.Errorf("%s: on %+v, want the first drawers", example.name, a.Smalls[0].On)
 		}
 	}
 }

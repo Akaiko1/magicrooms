@@ -106,7 +106,7 @@ export class Session {
     if (change.project !== this.project) return OTHER; // another plan came in place of the one it was asked of
     if (change.edited) spec.edited = true;
     const arrange = change.force || change.arrange && !spec.edited && layout.arranged(spec) !== layout.arranged(this.spec);
-    const result = await this.post(arrange ? "/api/arrange" : "/api/build", spec);
+    let result = await this.post(arrange ? "/api/arrange" : "/api/build", spec);
     if (JSON.stringify({ ...result.spec, edited: change.edited ? this.spec.edited : result.spec.edited }) === as) return null; // it is just as it was
     const followed = layout.follow();
     // An arrangement puts other units and furniture in place of all there were, unless it comes out as it was.
@@ -114,6 +114,13 @@ export class Session {
     const moved = (ref) => (anew && ref?.type !== "opening" ? null : followed(ref));
     // What was said of the arrangement holds while it stands.
     if (!arrange && !other) result.notes = this.result.notes;
+    // The small appliances go with what they stand on, to where the planner has it now (Layout.brought).
+    const carried = anew ? [] : new Layout(result.spec, result.analysis, this.served).brought(this.layout, moved);
+    if (carried.length) {
+      const { notes } = result;
+      for (const { item, ...to } of carried) Object.assign(result.spec.items[item], to);
+      result = { ...await this.post("/api/build", result.spec), notes };
+    }
     const error = this.fresh(result, moved, change.strict);
     if (error) return error;
     while (this.holds.size) await this.held;

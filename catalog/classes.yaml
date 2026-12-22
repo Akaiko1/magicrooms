@@ -35,3 +35,5 @@ classes:
   - {id: 26, key: stool, name: Bar stool, colour: "#b98a52"}
   - {id: 27, key: socket, name: Socket, colour: "#e8e4dc"}
   - {id: 28, key: switch, name: Light switch, colour: "#d6d0c4"}
+  - {id: 29, key: rail, name: Utensil rail, colour: "#a9b0b5"}
+  - {id: 30, key: small, name: Small appliance, colour: "#d46a8c"}

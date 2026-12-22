@@ -37,6 +37,9 @@ func FromAngle(degrees float64) Vec2 {
 	return Vec2{math.Cos(radians), math.Sin(radians)}
 }
 
+// Angle is the angle of a direction in degrees, counter-clockwise from x: the other way of FromAngle.
+func (a Vec2) Angle() float64 { return math.Atan2(a.Y, a.X) * 180 / math.Pi }
+
 // Rect is an oriented rectangle: from Origin, Length along Dir and Depth along Dir.Left().
 type Rect struct {
 	Origin, Dir   Vec2
@@ -307,6 +310,29 @@ func Common(a, b []Vec2) []Vec2 {
 		a = Clip(a, p, b[(i+1)%len(b)].Sub(p).Left())
 	}
 	return a
+}
+
+// Uncovered is what of a convex outline lies on none of some convex parts (counter-clockwise), in convex pieces.
+func Uncovered(outline []Vec2, parts [][]Vec2) [][]Vec2 {
+	left := [][]Vec2{outline}
+	for _, part := range parts {
+		var next [][]Vec2
+		for _, piece := range left {
+			if !Overlap(piece, part) {
+				next = append(next, piece)
+				continue
+			}
+			for i, p := range part {
+				in := part[(i+1)%len(part)].Sub(p).Left()
+				if out := Clip(piece, p, in.Scale(-1)); len(out) > 2 && math.Abs(Polygon(out).Area()) > 1e-9 {
+					next = append(next, out)
+				}
+				piece = Clip(piece, p, in)
+			}
+		}
+		left = next
+	}
+	return left
 }
 
 // Hull is the convex outline round points, counter-clockwise, with none of them on its edges (Andrew's monotone chain).

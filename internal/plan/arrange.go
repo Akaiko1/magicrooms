@@ -57,6 +57,7 @@ func Arrange(cat *catalog.Catalog, spec *Spec) []string {
 	empty := spec.Clone()
 	empty.Runs, empty.Items = nil, nil
 	a := Analyse(cat, empty)
+	a.Keepouts = append(a.Keepouts, arches(cat, spec, a.Walls)...)
 	sets, fallback, notes := stretchSets(cat, spec, a)
 	// spare is the best plan with an error in it, of the first try that made one: for a room where all have some.
 	var best, spare arranged
@@ -271,7 +272,7 @@ func placeIsland(cat *catalog.Catalog, a *Analysis, set []stretch) *stretch {
 	wall := a.Walls[main.wall]
 	front := k.Worktop.Depth + k.Rules.Aisle
 	dir := wall.Dir.Scale(-1) // the island's fronts face the main run
-	angle := math.Atan2(dir.Y, dir.X) * 180 / math.Pi
+	angle := dir.Angle()
 	// The other runs keep a work aisle from the island on every side; the main run already does, in front.
 	var others []geom.Rect
 	for _, s := range set {
@@ -671,7 +672,7 @@ func placeTable(cat *catalog.Catalog, spec *Spec, walkway float64) (Item, bool) 
 	option, _ := cat.Appliance("dining", k.Arrange.Table)
 	a := Analyse(cat, spec)
 	var obstacles, footprints []geom.Rect
-	for _, keep := range a.Keepouts {
+	for _, keep := range append(a.Keepouts, arches(cat, spec, a.Walls)...) {
 		obstacles = append(obstacles, keep.Zone)
 	}
 	for _, placed := range a.Placed {

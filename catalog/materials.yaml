@@ -16,6 +16,7 @@ materials:
   radiator: {name: Radiator, colour: "#f1efe9", roughness: 0.4}
   pipe: {name: Riser pipe, colour: "#d9d9d4", metallic: 0.2, roughness: 0.5}
   ceiling: {name: Ceiling, colour: "#f6f4ef", roughness: 0.9}
+  dark_plastic: {name: Dark plastic, colour: "#2f3134", roughness: 0.45}
   chair: {name: Chairs and cushions, colour: "#3f3a36", roughness: 0.6}
 
 # Surfaces the form finishes, each with a texture of textures.yaml whose use is the surface's, a plain colour,

@@ -207,7 +207,7 @@ select.input { padding: 0 4px; font-size: 12.5px; }
   border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--rule);
 }
 .opening-row.selected { box-shadow: inset 0 0 0 1.5px var(--copper); background: var(--copper-tint); }
-.opening-row .kind { height: 24px; padding: 0; font-weight: 500; text-align: left; }
+.opening-row .kind { min-height: 24px; padding: 0; font-weight: 500; text-align: left; }
 .opening-row .kind::after { content: ""; position: absolute; inset: -8px 0 0 -34px; }
 .opening-row .kind:hover { color: var(--copper-press); }
 .opening-row .kind-icon { width: 18px; height: 18px; fill: none; stroke: var(--graphite-2); stroke-width: 1.4; }
@@ -223,6 +223,21 @@ select.input { padding: 0 4px; font-size: 12.5px; }
 .ways svg { width: 24px; height: 24px; fill: none; stroke: currentColor; }
 .ways .line { stroke-width: 2; }
 .ways .thin { stroke-width: 1; }
+/* What is in the frame of a socket or a switch, drawn as the frame is: a plate on the wall, a cell to each. */
+.fields > .form:has(.frame) { grid-column: 1 / -1; }
+/* The steps stay where they are as the frame grows: pressed again, + is still under the pointer. */
+.frame { display: grid; grid-template-columns: 1fr auto auto; align-items: center; justify-items: start; gap: 8px 4px; }
+.frame-plate { display: flex; flex-wrap: wrap; padding: 2px; border-radius: var(--r-md); background: var(--paper); box-shadow: inset 0 0 0 1px var(--rule-strong), 0 1px 2px rgba(47, 44, 41, 0.08); }
+.frame-plate button { width: 32px; height: 36px; padding: 0; border-radius: 0; display: grid; place-items: center; color: var(--graphite-2); }
+.frame-plate button + button { box-shadow: inset 1px 0 0 var(--rule); }
+.frame-plate button:hover { color: var(--copper-press); background: var(--copper-tint); }
+.frame-plate svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 0.9; stroke-linecap: round; }
+.frame .step { width: 32px; height: 36px; font-size: 16px; color: var(--graphite-2); box-shadow: inset 0 0 0 1px var(--rule); }
+.frame .step:hover:not(:disabled) { color: var(--graphite); background: rgba(47, 44, 41, 0.04); }
+.frame .step:disabled { color: var(--graphite-4); }
+.frame .seg.ways { grid-column: 1 / -1; width: 88px; }
+.frame .ways button { height: 32px; }
+.frame .ways svg { width: 18px; height: 18px; stroke-width: 1.4; }
 .add-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .add-row button { height: 32px; padding: 0 8px; font-size: 12px; color: var(--graphite-2); box-shadow: inset 0 0 0 1px var(--rule); }
 .add-row button:hover { color: var(--graphite); background: rgba(47, 44, 41, 0.04); }
@@ -345,7 +360,7 @@ select.input { padding: 0 4px; font-size: 12.5px; }
 .sheet-wrap.panning { cursor: grabbing; }
 .module-group, .item, .opening { cursor: grab; }
 .opening .symbol, .opening .overhang { pointer-events: all; } /* a radiator and a riser are taken by their middle too */
-.module-group:hover .module, .item:hover:not(:has(.chair-group:hover)) .table, .chair-group:hover .chair { stroke: var(--copper); stroke-width: 14; }
+.module-group:hover .module, .item:hover:not(:has(.chair-group:hover)) :is(.table, .small), .chair-group:hover .chair { stroke: var(--copper); stroke-width: 14; }
 .module-group.selected .module { fill: rgba(181, 98, 54, 0.14); stroke: var(--copper); stroke-width: 16; }
 /* One level of units takes the pointer: the other is drawn back. */
 .level-floor .upper-group, .level-floor .upper-group * { pointer-events: none; }
@@ -371,7 +386,7 @@ select.input { padding: 0 4px; font-size: 12.5px; }
 #view3d .island-grip:hover { background: var(--copper); color: var(--paper); }
 .grid { display: none; pointer-events: none; }
 .show-grid .grid { display: inline; }
-.item.selected .table, .item.selected .chair, .chair-group.selected .chair { stroke: var(--copper); stroke-width: 14; }
+.item.selected :is(.table, .small, .chair), .chair-group.selected .chair { stroke: var(--copper); stroke-width: 14; }
 .item.selected .overhang { stroke: var(--copper); } /* a bar counter's legs and brackets, and its edge over units */
 .item.selected .chair-back, .chair-group.selected .chair-back, .chair-group:hover .chair-back { stroke: var(--copper); }
 .opening.selected :is(.line, .thin, .symbol, .overhang) { stroke: var(--copper); }
@@ -385,10 +400,10 @@ select.input { padding: 0 4px; font-size: 12.5px; }
 .sheet-wrap .unit-dims .dim-text { fill: var(--copper-press); }
 .ghost { fill: rgba(181, 98, 54, 0.18); stroke: var(--copper); stroke-width: 12; stroke-dasharray: 30 20; pointer-events: none; }
 .ghost.refused { fill: rgba(196, 69, 58, 0.16); stroke: var(--chili); }
-.refused :is(.module, .overhang, .upper, .table, .chair, .chair-back, .line, .thin, .symbol), .refused.upper-group .upper { stroke: var(--chili); }
-.drawing g.blocked > :is(.module, .upper, .table, .chair, .gap, .floor, polygon.symbol, circle.symbol),
+.refused :is(.module, .overhang, .upper, .table, .small, .chair, .chair-back, .line, .thin, .symbol), .refused.upper-group .upper { stroke: var(--chili); }
+.drawing g.blocked > :is(.module, .upper, .table, .small, .chair, .gap, .floor, polygon.symbol, circle.symbol),
 .drawing .face-group.blocked > polygon { fill: color-mix(in srgb, var(--violet) 35%, var(--paper)); }
-.drawing g.blocked > :is(.module, .upper, .table, .chair, .chair-back, .line, .thin, .symbol, .overhang, .floor),
+.drawing g.blocked > :is(.module, .upper, .table, .small, .chair, .chair-back, .line, .thin, .symbol, .overhang, .floor),
 .drawing .face-group.blocked > polygon { stroke: var(--violet); }
 .drawing .passage { pointer-events: none; fill: color-mix(in srgb, var(--violet) 15%, transparent); stroke: var(--violet); stroke-width: 8; stroke-dasharray: 24 16; }
 .drawing .blocked-wall { pointer-events: none; fill: var(--violet); opacity: 0.85; }

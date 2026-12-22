@@ -295,7 +295,8 @@ func furnished(t *testing.T) (*catalog.Catalog, *plan.Spec, *plan.Analysis, *sce
 		// under 1.5 in floating point); a switch by the door; a single socket by the arch, a third wider than high.
 		plan.Opening{Kind: "socket", Wall: 1, Offset: 0.6, Width: 0.15, Height: 0.1, Sill: 0.3},
 		plan.Opening{Kind: "switch", Wall: 0, Offset: 1.15, Width: 0.08, Height: 0.08, Sill: 0.86},
-		plan.Opening{Kind: "socket", Wall: 3, Offset: 1.5, Width: 0.16, Height: 0.12, Sill: 0.3})
+		plan.Opening{Kind: "socket", Wall: 3, Offset: 1.5, Width: 0.16, Height: 0.12, Sill: 0.3},
+		plan.Opening{Kind: "socket", Wall: 3, Offset: 1.8, Width: 0.222, Height: 0.08, Sill: 0.32, Gangs: []string{"socket", "socket", "switch"}})
 	posts := 3
 	spec.Runs = []plan.Run{
 		{Wall: 1, Modules: []plan.Module{{Kind: "fridge", Width: 0.8, Depth: 0.73, At: 0.3, Gap: 0.1}, {Kind: "boiler", Width: 0.4, At: 1.3}}},
@@ -305,12 +306,36 @@ func furnished(t *testing.T) (*catalog.Catalog, *plan.Spec, *plan.Analysis, *sce
 		{Kind: plan.ItemBench, Model: "nook_150", X: 2.6, Y: 0.7},
 		{Kind: plan.ItemDining, Model: "nook_90", Shape: catalog.ShapeOval, X: 2.6, Y: 0.8, Angle: 30},
 		{Kind: plan.ItemBar, Model: "bar_arc_160", X: 1.8, Y: 2.4, Angle: 180, Legs: &posts, Leg: "post"},
+		{Kind: plan.ItemSmall, Model: "air_fryer", X: 2.6, Y: 0.8, Angle: 30}, // on the table
+		{Kind: plan.ItemSmall, Model: "kettle", X: 1.2, Y: 2.6, Angle: 180},   // on the bar counter, at wall C
 	}
 	if err := spec.Check(cat); err != nil {
 		t.Fatal(err)
 	}
 	a := plan.Analyse(cat, spec)
 	return cat, spec, a, scene.Build(cat, spec, a)
+}
+
+// A block of sockets and switches is one of each kind on the plan, taken by the room round them, and how many where there
+// are several; each piece of its frame is of its own class for the point cloud, and all of them the one opening's.
+func TestBlock(t *testing.T) {
+	cat, spec, a, sc := furnished(t)
+	block := slices.IndexFunc(spec.Room.Openings, func(o plan.Opening) bool { return len(o.Gangs) > 1 })
+	drawing := Plan(cat, spec, a, true)
+	_, drawing, _ = strings.Cut(drawing, fmt.Sprintf(`data-opening="%d"><title>Socket and light switch, wall D</title><polygon class="way"`, block))
+	drawing, _, _ = strings.Cut(drawing, "</g>")
+	if symbols, counts := strings.Count(drawing, `class="symbol"`), strings.Count(drawing, `class="count"`); symbols != 4 || counts != 1 || !strings.Contains(drawing, ">2</text>") {
+		t.Errorf("%d lines and %d counts, want 4 and one, 2: %s", symbols, counts, drawing)
+	}
+	var classes []string
+	for _, o := range sc.Objects {
+		if o.Opening == block {
+			classes = append(classes, o.Class)
+		}
+	}
+	if !slices.Equal(classes, []string{"socket", "switch"}) {
+		t.Errorf("a block of the classes %v", classes)
+	}
 }
 
 // Plates one over another on a wall step into the room on the plan, 180 mm at a time, the lowest where it is: a socket
@@ -325,7 +350,7 @@ func TestStackedPlates(t *testing.T) {
 	spec.Room.Openings = []plan.Opening{plate("socket", 0, 1, 1.06), plate("socket", 0, 1, 0.3), plate("switch", 0, 1.05, 1.4),
 		plate("socket", 1, 1, 0.3), plate("socket", 0, 1.2, 0.3), plate("switch", 0, 1.5, 0.86),
 		{Kind: "niche", Wall: 2, Offset: 0.5, Width: 1, Height: 1, Sill: 1, Depth: 0.18}, plate("socket", 2, 0.9, 0.3), plate("socket", 2, 0.9, 1.2), plate("switch", 2, 0.9, 1.6)}
-	in, want := stacked(cat, spec, 0.16, 0.18), []float64{0.18, 0, 0.36, 0, 0, 0, 0, 0, -0.18, 0.18}
+	in, want := stacked(cat, spec, cup, 0.18), []float64{0.18, 0, 0.36, 0, 0, 0, 0, 0, -0.18, 0.18}
 	got := make([]float64, len(want))
 	for i := range got {
 		got[i] = math.Round(in[i]*1000) / 1000
@@ -358,7 +383,8 @@ func TestDrawings(t *testing.T) {
 		}, []string{`<polygon class="triangle"`}},
 		// The radiator under wall C's window is under the half-moon's top: dashed over it, to pick.
 		{"furnished", furnished, []string{`data-item="2"><title>Bar counter<`, `<ellipse class="table"`, `<circle class="upper"`, `<polyline class="overhang"`, `<polygon class="way"`,
-			`<g class="opening" data-opening="2"><polygon class="overhang"`, `<g class="opening socket" data-opening="5">`, `<g class="opening switch" data-opening="6">`}},
+			`<g class="opening" data-opening="2"><polygon class="overhang"`, `<g class="opening socket" data-opening="5">`, `<g class="opening switch" data-opening="6">`,
+			`<g class="item small-item" data-item="3"><title>Air fryer</title>`, `<g class="face-group" data-run="-1" data-index="-1" data-opening="-1" data-item="4"><title>Kettle<`}},
 		{"furnished, measured from the right", func(t *testing.T) (*catalog.Catalog, *plan.Spec, *plan.Analysis, *scene.Scene) {
 			cat, spec, _, _ := furnished(t)
 			spec.MeasureFrom = plan.MeasureRight
@@ -445,7 +471,7 @@ func checkDrawings(t *testing.T, build func(*testing.T) (*catalog.Catalog, *plan
 		t.Errorf("%d wall module groups for %d wall modules", groups, len(a.Uppers))
 	}
 	for i := range spec.Items {
-		if !strings.Contains(drawing, fmt.Sprintf(`class="item" data-item="%d"`, i)) {
+		if !regexp.MustCompile(fmt.Sprintf(`class="item( small-item)?" data-item="%d"`, i)).MatchString(drawing) {
 			t.Errorf("the plan does not draw the %s", spec.Items[i].Kind)
 		}
 	}
@@ -842,7 +868,8 @@ func TestDocuments(t *testing.T) {
 		}
 		want := []string{"Scale 1:", "Кухня ??", fmt.Sprintf("Sheet %d of %d", len(a.Walls), len(a.Walls)), "From the " + corner, "Corner bench", "Island",
 			fmt.Sprintf("B %d 100 800 730", int(math.Round(fridge*1000))), "Oval table 900 × 600",
-			"Half-moon bar counter, 3 × post 1600 × 800, 400 deep 1050 3", "Finishes of their own", "Furniture No. 3, worktop Sage", "Sockets and switches"}
+			"Half-moon bar counter, 3 × post 1600 × 800, 400 deep 1050 3", "Finishes of their own", "Furniture No. 3, worktop Sage", "Sockets and switches",
+			"Small appliances", "4 Air fryer 300 × 410 330 Table 750", "5 Kettle 238 × 158 258 Bar counter 1050"}
 		for i, o := range spec.Room.Openings {
 			distance := o.Offset // from the wall's start, its right corner as seen from the room
 			if corner == plan.MeasureLeft {
@@ -850,8 +877,12 @@ func TestDocuments(t *testing.T) {
 			}
 			if o.Kind == "socket" || o.Kind == "switch" { // by its middle, along the wall and up
 				what := cat.Openings[o.Kind].Name
-				if o.Width == 0.15 { // the double one of the fixture
-					what += ", 2 in a row"
+				switch o.Width { // the blocks of the fixture
+				case 0.15:
+					what = "Socket block, 2 in a row"
+				case 0.222:
+					what = "Socket and light switch, from the left: 2 ×"
+					want = append(want, "\n socket, light switch\n") // on the next line of its cell
 				}
 				want = append(want, fmt.Sprintf("%d %s %s %d %d %d", i+1, what, plan.WallName(o.Wall), int(math.Round((distance+o.Width/2)*1000)),
 					int(math.Round((o.Sill+o.Height/2)*1000)), int(math.Round(o.Width*1000))))

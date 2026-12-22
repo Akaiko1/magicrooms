@@ -366,7 +366,7 @@ func (a *Analysis) bracketsOf(cat *catalog.Catalog, room Room, bar *Bar, keep fu
 	for w, wall := range a.Walls {
 		line := wallLine(wall)
 		for _, stretch := range AtWall(cat, wall, bar) {
-			for _, s := range evenly(stretch, b.In, b.Every) {
+			for _, s := range Evenly(stretch, b.In, b.Every) {
 				rect := line.Rect(s-b.Thick/2, s+b.Thick/2, 0, math.Min(b.Depth, bar.Depth))
 				if Walled(cat, room, w, s-b.Thick/2, s+b.Thick/2, bar.Under-b.Height, bar.Under) && keep(rectBody(rect, bar.Under-b.Height, bar.Under)) {
 					out = append(out, rect)
@@ -391,9 +391,9 @@ func merged(stretches []geom.Interval) []geom.Interval {
 	return out
 }
 
-// evenly are places along a stretch: the end ones in from its ends, the rest evenly between, no more than every apart;
+// Evenly are places along a stretch: the end ones in from its ends, the rest evenly between, no more than every apart;
 // one in the middle of a stretch too short for two.
-func evenly(stretch geom.Interval, in, every float64) []float64 {
+func Evenly(stretch geom.Interval, in, every float64) []float64 {
 	span := stretch.Len() - 2*in
 	if span <= 1e-6 {
 		return []float64{(stretch.Lo + stretch.Hi) / 2}

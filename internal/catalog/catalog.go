@@ -39,6 +39,7 @@ type Catalog struct {
 	WallThickness float64                `json:"wall_thickness"`
 	PlanCut       float64                `json:"plan_cut"` // how high the plan is drawn at: a niche across it is cut, any other dashed
 	Openings      map[string]OpeningKind `json:"openings"`
+	Blocks        *Blocks                `json:"blocks"` // nil in a catalog of an earlier version: the planner offers none
 	Spaces        []Space                `json:"spaces"`
 	// ItemSurfaces are the finished surfaces each kind of furniture shows (set on loading: ItemSurfaces).
 	ItemSurfaces map[string][]string `json:"item_surfaces"`
@@ -79,7 +80,10 @@ type Kitchen struct {
 		AboveWorktop float64 `yaml:"above_worktop" json:"above_worktop"`
 		Shelf        float64 `yaml:"shelf" json:"shelf"`
 		ShelfAt      float64 `yaml:"shelf_at" json:"shelf_at"`
+		ShelfRoom    float64 `yaml:"shelf_room" json:"shelf_room"`
+		ShelfStep    float64 `yaml:"shelf_step" json:"shelf_step"`
 	} `yaml:"wall_cabinet" json:"wall_cabinet"`
+	Rail Rail `yaml:"rail" json:"rail"`
 	Tall struct {
 		Depth float64 `yaml:"depth" json:"depth"`
 	} `yaml:"tall" json:"tall"`
@@ -204,6 +208,7 @@ type Sizes struct {
 	Table   Limits  `yaml:"table" json:"table"`
 	Bench   Limits  `yaml:"bench" json:"bench"`
 	Bar     Limits  `yaml:"bar" json:"bar"`           // an L-shaped counter's other arm (side) as long as its width may be
+	Small   Limits  `yaml:"small" json:"small"`       // a small appliance's
 	WallGap float64 `yaml:"wall_gap" json:"wall_gap"` // the farthest a unit's back stands off its wall
 	// CornerFront is how much longer each arm of a corner unit of two walls (Module.TwoWalls) is than the unit is deep, at
 	// least: the front its doors take along each wall.
@@ -265,6 +270,47 @@ func (k Kitchen) ShelfBottom() float64 {
 }
 func (k Kitchen) BoardTop(bottom float64) float64 { return bottom + k.WallCabinet.Shelf }
 
+// shelfHeight is the room an open shelf takes up from its board's underside: the board and the room kept over it for
+// what stands on it (wall_cabinet.shelf_room); in a catalog that does not say how much, up to the wall cabinets' tops.
+func (k Kitchen) shelfHeight() float64 {
+	if k.WallCabinet.ShelfRoom > 0 {
+		return k.WallCabinet.Shelf + k.WallCabinet.ShelfRoom
+	}
+	return k.TopLine() - k.ShelfBottom()
+}
+
+// Rail is a utensil rail on the wall over the worktop (kitchen.yaml, rail): a tube so thick, its middle so far off the
+// wall, with hooks so far down and one at least every HookEvery. At is how high its top hangs over the worktop as it
+// comes, Lowest how near the worktop its hooks may come.
+type Rail struct {
+	Tube      float64 `yaml:"tube" json:"tube"`
+	OffWall   float64 `yaml:"off_wall" json:"off_wall"`
+	Hook      float64 `yaml:"hook" json:"hook"`
+	HookEvery float64 `yaml:"hook_every" json:"hook_every"`
+	At        float64 `yaml:"at" json:"at"`
+	Lowest    float64 `yaml:"lowest" json:"lowest"`
+}
+
+// Depth is how far from the wall a rail reaches, its hooks before its tube, Height how high it is with them.
+func (r Rail) Depth() float64  { return r.OffWall + 1.5*r.Tube }
+func (r Rail) Height() float64 { return r.Tube + r.Hook }
+
+// check says whether a kitchen's rail is one that can be hung.
+func (r Rail) check() error {
+	for _, value := range []struct {
+		key    string
+		number float64
+	}{{"rail.tube", r.Tube}, {"rail.off_wall", r.OffWall}, {"rail.hook", r.Hook}, {"rail.hook_every", r.HookEvery}, {"rail.at", r.At}} {
+		if err := positive(KitchenFile, value.key, value.number); err != nil {
+			return err
+		}
+	}
+	if !(r.Lowest >= 0) || r.Lowest+r.Height() > r.At {
+		return fileError(KitchenFile, "rail.lowest", "%g: 0 or more, and with the rail's height of %g no more than rail.at, %g", r.Lowest, r.Height(), r.At)
+	}
+	return nil
+}
+
 // Rules are the planning rules (kitchen.yaml, rules).
 type Rules struct {
 	Aisle                 float64    `yaml:"aisle" json:"aisle"`
@@ -283,6 +329,7 @@ type Rules struct {
 	WindowSillOverWorktop float64    `yaml:"window_sill_over_worktop" json:"window_sill_over_worktop"`
 	BoilerToHob           float64    `yaml:"boiler_to_hob" json:"boiler_to_hob"`
 	BoilerFront           float64    `yaml:"boiler_front" json:"boiler_front"`
+	ArchWay               float64    `yaml:"arch_way" json:"arch_way"` // none in a catalog of an earlier version: not checked
 	BarOverhang           float64    `yaml:"bar_overhang" json:"bar_overhang"`
 	BarSpan               float64    `yaml:"bar_span" json:"bar_span"`
 	OverRadiator          float64    `yaml:"over_radiator" json:"over_radiator"`
@@ -290,6 +337,7 @@ type Rules struct {
 	// A socket's or a switch's side from a sink's or a hob's cut-out along their wall, the plate over the worktop.
 	SocketToSink float64 `yaml:"socket_to_sink" json:"socket_to_sink"`
 	SocketToHob  float64 `yaml:"socket_to_hob" json:"socket_to_hob"`
+	SwitchToDoor float64 `yaml:"switch_to_door" json:"switch_to_door"` // where the page puts a new one: from the door's opening
 }
 
 // KneeRoom is how deep the room for the knees under a counter as high as Height wants to be, before each seat.
@@ -385,7 +433,7 @@ type Module struct {
 	// Worked out on loading: the sizes a unit of it may be given (Limits: its row's, a filler's widths and its own
 	// heights), the size the unit comes in with each of its models ("" for one that holds no appliance), what sets
 	// its height when it cannot be given by hand, and how low it may hang when it may be hung at a height of its
-	// own (an open shelf: as low as the wall cabinets), else 0.
+	// own (an open shelf: as low as the wall cabinets; a rail: rail.lowest over the worktop), else 0.
 	Limits   Limits   `yaml:"-" json:"limits"`
 	Surfaces []string `yaml:"-" json:"surfaces"` // the finished surfaces a unit of it shows (Module.surfaces)
 	// DoorFrom is a wall cabinet's that holds a microwave: the least height it has a door over each model at (set on
@@ -415,10 +463,11 @@ func (m Module) MarshalJSON() ([]byte, error) {
 		Own      bool   `json:"own"`
 		Chimney  bool   `json:"chimney"`
 		Shelf    bool   `json:"shelf"`
+		Rail     bool   `json:"rail"`
 		Floor    bool   `json:"floor"`
 		Model    string `json:"model"`
 		TwoWalls bool   `json:"two_walls"`
-	}{module(m), m.AsModel(), m.Chimney(), m.Shelf(), OnFloor(m.Row), m.ModelID(""), m.TwoWalls()})
+	}{module(m), m.AsModel(), m.Chimney(), m.Shelf(), m.Rail(), OnFloor(m.Row), m.ModelID(""), m.TwoWalls()})
 }
 
 // CornerShape is how a corner unit goes round its corner (modules.yaml corner): a blind one stands at one wall, the
@@ -476,9 +525,10 @@ func (m Module) Size(model string) Size { return m.Sizes[m.ModelID(model)] }
 // AsModel says whether the unit is an appliance standing or hanging on its own, as big as its model.
 func (m Module) AsModel() bool { return m.Holds != "" && len(m.Widths) == 0 && !m.Filler }
 
-// Chimney says whether the unit is a chimney hood, Shelf whether it is an open shelf.
+// Chimney says whether the unit is a chimney hood, Shelf whether it is an open shelf, Rail whether it is a utensil rail.
 func (m Module) Chimney() bool { return m.Holds == "hood" && m.Front == None }
 func (m Module) Shelf() bool   { return m.Row == RowWall && m.Holds == "" && m.Front == None }
+func (m Module) Rail() bool    { return m.Front == FrontHooks }
 
 // Rows of modules.
 const (
@@ -524,24 +574,40 @@ type Appliance struct {
 	Freezer     bool   `yaml:"-" json:"freezer,omitempty"`
 	Bowls       int    `yaml:"bowls" json:"bowls,omitempty"`
 	Seats       int    `yaml:"seats" json:"seats,omitempty"`
-	Shape       string `yaml:"shape" json:"shape,omitempty"` // a table's (TableShapes) or a bar counter's (BarShapes)
+	Shape       string `yaml:"shape" json:"shape,omitempty"` // a table's (TableShapes), a bar counter's (BarShapes) or a small appliance's (SmallShapes)
 	// A bar counter's: an L-shaped one's other arm, from its back to the end; the legs it stands on and their kind
 	// (kitchen.yaml, bar.legs).
 	Side float64 `yaml:"side" json:"side,omitempty"`
 	Legs int     `yaml:"legs" json:"legs,omitempty"`
 	Leg  string  `yaml:"leg" json:"leg,omitempty"`
+	// A small appliance's: the material its body is drawn with (materials.yaml), and the air its maker wants round it.
+	Body string `yaml:"body" json:"body,omitempty"`
+	Air  Air    `yaml:"air" json:"air"`
 }
 
-// The kinds of appliances.yaml that are furniture standing free: a table, a bench and a bar counter. A catalog may leave
-// the bar counter out (one made before there were any): the planner then offers none (Catalog.Bars).
+// Air is how much room a small appliance's maker wants left free over it, behind it and at each side of it while it
+// works, metres; 0 where the maker gives none.
+type Air struct {
+	Above  float64 `yaml:"above" json:"above"`
+	Behind float64 `yaml:"behind" json:"behind"`
+	Beside float64 `yaml:"beside" json:"beside"`
+}
+
+// The kinds of appliances.yaml that are items of a plan (Item): what stands free, a table, a bench and a bar counter, and
+// the small appliances that stand on a worktop. A catalog may leave the bar counter and the small appliances out (one made
+// before there were any): the planner then offers none (Catalog.Bars, Catalog.Smalls).
 const (
 	KindDining = "dining"
 	KindBench  = "bench"
 	KindBar    = "bar"
+	KindSmall  = "small"
 )
 
 // None is the option id that leaves an appliance out.
 const None = "none"
+
+// FrontHooks is the front of a utensil rail (Module.Rail).
+const FrontHooks = "hooks"
 
 // The shapes of a table. A round one has one size, its width across.
 const (
@@ -662,7 +728,7 @@ type OpeningKind struct {
 	// Aside is how far the units along the walls keep from its sides, and their fronts from what it keeps clear, where
 	// the catalog says (rooms.yaml); Clearance is that, else none round a window's glass or a niche's mouth, which ask
 	// none but their own, nor round the riser, a socket or a switch, which keep nothing clear, and kitchen.yaml's
-	// rules.door_clearance round a door's or an arch's passage and a radiator (set on loading).
+	// rules.door_clearance round a door's passage and a radiator (set on loading).
 	Aside     *float64 `yaml:"aside" json:"-"`
 	Clearance float64  `yaml:"-" json:"clearance"`
 }
@@ -673,7 +739,7 @@ type OpeningKind struct {
 var openings = []struct {
 	kind, clear string
 	optional    bool
-}{{"door", ClearPassage, false}, {"arch", ClearPassage, false}, {"window", ClearLight, false}, {"radiator", ClearBody, false}, {"riser", ClearNone, false}, {"niche", ClearRecess, true},
+}{{"door", ClearPassage, false}, {"arch", ClearOpen, false}, {"window", ClearLight, false}, {"radiator", ClearBody, false}, {"riser", ClearNone, false}, {"niche", ClearRecess, true},
 	{"socket", ClearPlate, true}, {"switch", ClearPlate, true}}
 
 // OpeningKinds are the kinds of openings the catalog has, in the order of the form: all but an optional one it lacks.
@@ -692,6 +758,76 @@ func (cat *Catalog) Plates() []string {
 	return out
 }
 
+// Blocks are sockets and switches in one frame (rooms.yaml): how far apart their middles are, how many one frame has at
+// most, and the sets the tray offers.
+type Blocks struct {
+	Pitch float64 `yaml:"pitch" json:"pitch"`
+	Most  int     `yaml:"most" json:"most"`
+	Sets  []Block `yaml:"sets" json:"sets"`
+}
+
+// Block is a set of sockets and switches in one frame, from the left as seen from the room.
+type Block struct {
+	Name  string   `yaml:"name" json:"name"`
+	Gangs []string `yaml:"gangs" json:"gangs"`
+}
+
+// Frame is how long a frame with so many (n) plates of a kind in it is.
+func (cat *Catalog) Frame(kind string, n int) float64 {
+	single := cat.Openings[kind].Width
+	if cat.Blocks == nil {
+		return single * float64(n)
+	}
+	return single + float64(n-1)*cat.Blocks.Pitch
+}
+
+// Frames are the lengths of the frames of each kind of plate, from a single one's up: of more than the planner puts in one
+// (Blocks.Most) too, as a plan of an earlier version may have them.
+func (cat *Catalog) Frames() map[string][]float64 {
+	out := map[string][]float64{}
+	if cat.Blocks != nil {
+		for _, kind := range cat.Plates() {
+			for n := range MostGangs {
+				out[kind] = append(out[kind], cat.Frame(kind, n+1))
+			}
+		}
+	}
+	return out
+}
+
+// checkBlocks: the frames are longer the more is in them, and each set holds what the catalog has, more than one and no
+// more than a frame takes.
+func (cat *Catalog) checkBlocks() error {
+	blocks := cat.Blocks
+	if blocks == nil {
+		return nil
+	}
+	if err := positive(RoomsFile, "blocks.pitch", blocks.Pitch); err != nil {
+		return err
+	}
+	if blocks.Most < 2 || blocks.Most > MostGangs {
+		return fileError(RoomsFile, "blocks.most", "%d: from 2 to %d", blocks.Most, MostGangs)
+	}
+	for i, set := range blocks.Sets {
+		key := fmt.Sprintf("blocks.sets[%d]", i)
+		if set.Name == "" {
+			return fileError(RoomsFile, key+".name", "it is required")
+		}
+		if n := len(set.Gangs); n < 2 || n > blocks.Most {
+			return fileError(RoomsFile, key+".gangs", "%d in a frame: from 2 to blocks.most, %d", n, blocks.Most)
+		}
+		for j, kind := range set.Gangs {
+			if err := oneOf(RoomsFile, fmt.Sprintf("%s.gangs[%d]", key, j), kind, cat.Plates()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// MostGangs bounds the work of drawing and listing a plate, not a rule: no frame made has so many.
+const MostGangs = 100
+
 // OpeningKeys are the kinds of openings.
 var OpeningKeys = func() []string {
 	keys := make([]string, len(openings))
@@ -703,7 +839,8 @@ var OpeningKeys = func() []string {
 
 // What of the room before an opening stays clear.
 const (
-	ClearPassage = "passage" // the floor one walks through it on
+	ClearPassage = "passage" // the floor one walks through it on, and its leaf opens over
+	ClearOpen    = "open"    // an arch, with no leaf: only the wall it opens in, which nothing hangs on
 	ClearLight   = "light"   // the wall before its glass
 	ClearBody    = "body"    // what it takes itself
 	ClearNone    = "none"
@@ -715,15 +852,19 @@ const (
 func (k OpeningKind) KeepsClear() bool { return k.Clear != ClearNone && k.Clear != ClearPlate }
 
 // Through says whether the opening is a hole in the wall.
-func (k OpeningKind) Through() bool { return k.Clear == ClearPassage || k.Clear == ClearLight }
+func (k OpeningKind) Through() bool { return k.Walked() || k.Clear == ClearLight }
 
-// MarshalJSON gives the page, with the opening itself, whether it is Through.
+// Walked says whether one walks through the opening: a door, an arch. It stands on the floor, and in no niche.
+func (k OpeningKind) Walked() bool { return k.Clear == ClearPassage || k.Clear == ClearOpen }
+
+// MarshalJSON gives the page, with the opening itself, whether it is Through and Walked.
 func (k OpeningKind) MarshalJSON() ([]byte, error) {
 	type kind OpeningKind
 	return json.Marshal(struct {
 		kind
 		Through bool `json:"through"`
-	}{kind(k), k.Through()})
+		Walked  bool `json:"walked"`
+	}{kind(k), k.Through(), k.Walked()})
 }
 
 // The names the code builds with: classes it gives the parts it draws, modules the arrangement places,
@@ -734,7 +875,9 @@ var (
 		"wall_cabinet", "tall_cabinet", "worktop", "backsplash", "sink", "hob", "oven", "microwave", "hood",
 		"fridge", "dishwasher", "washer", "table", "chair", "arch", "boiler", "bench"}
 	// barClasses are the classes of a bar counter and its stools, wanted where the catalog has bar counters.
-	barClasses  = []string{"bar", "stool"}
+	barClasses = []string{"bar", "stool"}
+	// SmallShapes are what a small appliance may look like, each drawn its own way (scene: smalls).
+	SmallShapes = []string{"basket", "oven", "lid", "pot", "jug", "blender", "toaster", "coffee", "mixer"}
 	codeModules = []string{"drawers", "doors", "sink", "cooking", "dishwasher", "washer", "corner", "filler",
 		"pantry", "oven_column", "fridge_column", "fridge", "cooker", "wall_cabinet", "wall_shelf", "hood_cabinet",
 		"chimney_hood", "cooking_oven", "oven_microwave_column", "microwave_cabinet", "boiler"}
@@ -744,11 +887,13 @@ var (
 	ApplianceKinds = []string{"fridge", "hob", "oven", "microwave", "hood", "sink", "dishwasher", "washer", "boiler", KindDining, KindBench}
 	codeMaterials  = []string{"carcass", "plinth", "steel", "black_glass", "window_glass", "enamel", "frame",
 		"door_leaf", "radiator", "pipe", "ceiling", "chair"}
+	// smallMaterials are those the parts of the small appliances are drawn with, wanted where the catalog has them.
+	smallMaterials = []string{"dark_plastic"}
 	// SurfaceKeys are the finished surfaces.
 	SurfaceKeys = []string{"walls", "floor", "fronts", "wall_fronts", "worktop", "backsplash", "table", "panels"}
 	// ItemSurfaces are the finished surfaces each kind of furniture shows, as the 3D view draws it: a table's and a
-	// bench's wood, a bar counter's top in the worktop's finish and its end panels.
-	ItemSurfaces = map[string][]string{KindDining: {"table"}, KindBench: {"table"}, KindBar: {"worktop", "panels"}}
+	// bench's wood, a bar counter's top in the worktop's finish and its end panels; a small appliance is as it is made.
+	ItemSurfaces = map[string][]string{KindDining: {"table"}, KindBench: {"table"}, KindBar: {"worktop", "panels"}, KindSmall: {}}
 	// TextureUses are what a texture can be for.
 	TextureUses = []string{"wallpaper", "front", "worktop", "floor", "backsplash"}
 	// ShapeParams are the sizes each shape takes.
@@ -761,7 +906,7 @@ var (
 	// ShapeWalls is how many walls each shape has.
 	ShapeWalls = map[string]int{"rectangle": 4, "l_shape": 6, "niche": 8, "chamfer": 5}
 	rows       = []string{RowBase, RowTall, RowFree, RowWall}
-	fronts     = []string{"doors", "drawers", "panel", "none"}
+	fronts     = []string{"doors", "drawers", "panel", FrontHooks, "none"}
 	hexColour  = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 )
 
@@ -804,6 +949,7 @@ func Load(dir string) (*Catalog, error) {
 		WallThickness float64                `yaml:"wall_thickness"`
 		PlanCut       float64                `yaml:"plan_cut"`
 		Openings      map[string]OpeningKind `yaml:"openings"`
+		Blocks        *Blocks                `yaml:"blocks"`
 	}
 	var spaces struct {
 		Spaces []Space `yaml:"spaces"`
@@ -827,7 +973,7 @@ func Load(dir string) (*Catalog, error) {
 	cat.Classes, cat.Modules, cat.Zones, cat.Appliances = classes.Classes, modules.Modules, appliances.Zones, appliances.Appliances
 	cat.Materials, cat.Finishes, cat.Colours = materials.Materials, materials.Finishes, materials.Colours
 	cat.Textures = textures.Textures
-	cat.Shapes, cat.Height, cat.WallThickness, cat.PlanCut, cat.Openings = rooms.Shapes, rooms.Height, rooms.WallThickness, rooms.PlanCut, rooms.Openings
+	cat.Shapes, cat.Height, cat.WallThickness, cat.PlanCut, cat.Openings, cat.Blocks = rooms.Shapes, rooms.Height, rooms.WallThickness, rooms.PlanCut, rooms.Openings, rooms.Blocks
 	cat.Spaces = spaces.Spaces
 	// Lists that may be left out are lists still: the page reads them as such.
 	cat.Colours, cat.Textures = append([]NamedColour{}, cat.Colours...), append([]Texture{}, cat.Textures...)
@@ -960,6 +1106,9 @@ func (cat *Catalog) checkClasses() error {
 	if cat.Bars() {
 		need = append(slices.Clip(need), barClasses...)
 	}
+	if cat.Smalls() {
+		need = append(slices.Clip(need), KindSmall)
+	}
 	need = append(slices.Clip(need), cat.Plates()...) // a socket and a switch are drawn as of their own classes
 	for _, key := range need {
 		if _, ok := cat.classByKey[key]; !ok {
@@ -1002,6 +1151,15 @@ func (cat *Catalog) checkKitchen() error {
 	}
 	if k.WallCabinet.ShelfAt >= 1 || k.WallCabinet.Shelf >= (1-k.WallCabinet.ShelfAt)*k.WallCabinet.Height {
 		return fileError(KitchenFile, "wall_cabinet.shelf_at", "%g: a share of the wall cabinets' height under 1, leaving room over the shelf's board", k.WallCabinet.ShelfAt)
+	}
+	if !(k.WallCabinet.ShelfRoom >= 0) || !(k.WallCabinet.ShelfStep >= 0) {
+		return fileError(KitchenFile, "wall_cabinet.shelf_room, .shelf_step", "%g and %g: 0 or more", k.WallCabinet.ShelfRoom, k.WallCabinet.ShelfStep)
+	}
+	if !(k.Rules.SwitchToDoor >= 0) {
+		return fileError(KitchenFile, "rules.switch_to_door", "%g: 0 or more", k.Rules.SwitchToDoor)
+	}
+	if !(k.Rules.ArchWay >= 0) {
+		return fileError(KitchenFile, "rules.arch_way", "%g: 0 or more", k.Rules.ArchWay)
 	}
 	if k.Chair.Tuck > 0.5 {
 		return fileError(KitchenFile, "chair.tuck", "%g: a share of the chair's depth, up to half: its middle stays before the table", k.Chair.Tuck)
@@ -1071,6 +1229,9 @@ func (cat *Catalog) checkKitchen() error {
 			return err
 		}
 		all = append(all, limited{KindBar, &s.Bar, true})
+	}
+	if cat.Smalls() {
+		all = append(all, limited{KindSmall, &s.Small, true})
 	}
 	if len(cat.Plates()) > 0 { // what a socket or a switch keeps from, wanted where the catalog has them
 		for _, value := range []struct {
@@ -1202,7 +1363,7 @@ func (m Module) surfaces() []string {
 		}
 		return []string{"worktop"}
 	case RowWall:
-		if fronts || m.Holds == "" {
+		if !m.Rail() && (fronts || m.Holds == "") {
 			return []string{"wall_fronts"}
 		}
 		return []string{}
@@ -1237,6 +1398,15 @@ func (cat *Catalog) limits(key string, module Module) (Limits, error) {
 	limits.Height = &height
 	if module.Filler {
 		limits.Width = Range{cat.Kitchen.Filler.Min, cat.Kitchen.Filler.Max}
+	}
+	if module.Rail() { // as long as asked, its tube and hooks as they come
+		if err := cat.Kitchen.Rail.check(); err != nil {
+			return limits, fmt.Errorf("%w, for %s of %s", err, module.ID, ModulesFile) // a catalog with none needs none
+		}
+		if module.Row != RowWall || module.Holds != "" {
+			return limits, fileError(ModulesFile, key+".front", "%s: a unit of row %s that holds nothing", FrontHooks, RowWall)
+		}
+		limits.Depth, height = Range{cat.Kitchen.Rail.Depth(), cat.Kitchen.Rail.Depth()}, Range{cat.Kitchen.Rail.Height(), cat.Kitchen.Rail.Height()}
 	}
 	if own := module.Heights; own != nil {
 		if !(own[0] > 0 && own[0] < own[1]) {
@@ -1326,7 +1496,7 @@ func (cat *Catalog) checkAppliances() error {
 		}
 	}
 	for _, kind := range cat.Appliances.Keys {
-		if err := oneOf(AppliancesFile, "appliances."+kind, kind, append(slices.Clip(ApplianceKinds), KindBar)); err != nil {
+		if err := oneOf(AppliancesFile, "appliances."+kind, kind, append(slices.Clip(ApplianceKinds), KindBar, KindSmall)); err != nil {
 			return err
 		}
 	}
@@ -1432,12 +1602,43 @@ func (cat *Catalog) checkOption(kind, key string, option Appliance) error {
 			return fileError(AppliancesFile, key+".side", "%g: an L-shaped counter's other arm, in the widths of sizes.bar of %s; none for another", option.Side, KitchenFile)
 		}
 		return checkFurniture(key, option, cat.Kitchen.Sizes.Bar, bar.Top)
+	case KindSmall:
+		if err := oneOf(AppliancesFile, key+".shape", option.Shape, SmallShapes); err != nil {
+			return err
+		}
+		if _, ok := cat.Materials[option.Body]; !ok {
+			return fileError(AppliancesFile, key+".body", "%q is not a material of %s", option.Body, MaterialsFile)
+		}
+		if option.Shape == "basket" && option.Doors != 1 && option.Doors != 2 {
+			return fileError(AppliancesFile, key+".doors", "%d: 1 or 2 baskets", option.Doors)
+		}
+		for _, side := range []struct {
+			name string
+			air  float64
+		}{{"above", option.Air.Above}, {"behind", option.Air.Behind}, {"beside", option.Air.Beside}} {
+			if !(side.air >= 0) {
+				return fileError(AppliancesFile, key+".air."+side.name, "%g: 0 or more", side.air)
+			}
+		}
+		if limits := cat.Kitchen.Sizes.Small; !limits.Height.Holds(option.Height) {
+			return fileError(AppliancesFile, key+".height", "%g: from %g to %g, sizes.small of %s", option.Height, limits.Height[0], limits.Height[1], KitchenFile)
+		}
+		return checkFurniture(key, option, cat.Kitchen.Sizes.Small, 0)
 	}
 	return nil
 }
 
-// Furniture says whether a kind of appliances.yaml is furniture standing free: a table, a bench or a bar counter.
-func Furniture(kind string) bool { return kind == KindDining || kind == KindBench || kind == KindBar }
+// Furniture says whether a kind of appliances.yaml is an item of a plan: a table, a bench, a bar counter or a small
+// appliance.
+func Furniture(kind string) bool {
+	return kind == KindDining || kind == KindBench || kind == KindBar || kind == KindSmall
+}
+
+// Smalls says whether the catalog has small appliances.
+func (cat *Catalog) Smalls() bool {
+	_, ok := cat.Appliances.Values[KindSmall]
+	return ok
+}
 
 // Bars says whether the catalog has bar counters.
 func (cat *Catalog) Bars() bool {
@@ -1514,8 +1715,11 @@ func (cat *Catalog) checkModels() error {
 			models = []string{""}
 		}
 		module.Sizes, module.HeightBy = map[string]Size{}, heightBy(*module)
-		if module.Shelf() {
+		switch {
+		case module.Shelf():
 			module.Lowest = cat.Kitchen.WallBottom()
+		case module.Rail():
+			module.Lowest = cat.Kitchen.WorktopTop() + cat.Kitchen.Rail.Lowest
 		}
 		if err := positive(KitchenFile, "sizes.corner_front", cat.Kitchen.Sizes.CornerFront); module.TwoWalls() && err != nil {
 			return fmt.Errorf("%w, for %s of %s", err, module.ID, ModulesFile) // a catalog with none needs none
@@ -1558,8 +1762,8 @@ func heightBy(module Module) string {
 		return "the worktop"
 	case module.Chimney():
 		return "the ceiling"
-	case module.Shelf():
-		return "the wall cabinets"
+	case module.Shelf(), module.Rail():
+		return "the catalog"
 	}
 	return ""
 }
@@ -1576,6 +1780,8 @@ func (cat *Catalog) size(module Module, model Appliance) Size {
 		size.Depth, size.Height = k.Tall.Depth, k.TopLine()
 	case module.Chimney():
 		size.Depth, size.Height = k.Hood.Depth, k.Hood.Height
+	case module.Rail():
+		size.Depth, size.Height = k.Rail.Depth(), k.Rail.Height()
 	case module.Row == RowWall:
 		size.Depth, size.Height = k.WallCabinet.Depth, k.WallCabinet.Height
 	default:
@@ -1585,7 +1791,9 @@ func (cat *Catalog) size(module Module, model Appliance) Size {
 	case module.Chimney():
 		size.Bottom = k.WorktopTop() + math.Min(k.Hood.AboveElectric, k.Hood.AboveGas)
 	case module.Shelf():
-		size.Bottom, size.Height = k.ShelfBottom(), k.TopLine()-k.ShelfBottom() // the board, and room over it for what stands on it
+		size.Bottom, size.Height = k.ShelfBottom(), k.shelfHeight()
+	case module.Rail():
+		size.Bottom = k.WorktopTop() + k.Rail.At - size.Height
 	case module.Row == RowWall:
 		size.Bottom = k.WallBottom()
 	}
@@ -1661,7 +1869,11 @@ func (cat *Catalog) checkArrangeUnits() error {
 }
 
 func (cat *Catalog) checkMaterials() error {
-	for _, name := range codeMaterials {
+	need := codeMaterials
+	if cat.Smalls() {
+		need = append(slices.Clip(need), smallMaterials...)
+	}
+	for _, name := range need {
 		if _, ok := cat.Materials[name]; !ok {
 			return fileError(MaterialsFile, "materials", "the material %q is missing: the planner draws with it", name)
 		}
@@ -1829,7 +2041,7 @@ func (cat *Catalog) checkRooms() error {
 				return fileError(RoomsFile, "openings."+kind+".aside", "%g: 0 or more, and only of what keeps room clear", *opening.Aside)
 			}
 			opening.Clearance = *opening.Aside
-		case opening.Clear == ClearLight || opening.Clear == ClearRecess || !opening.KeepsClear():
+		case opening.Clear == ClearLight || opening.Clear == ClearRecess || opening.Clear == ClearOpen || !opening.KeepsClear():
 			opening.Clearance = 0
 		default:
 			opening.Clearance = cat.Kitchen.Rules.DoorClearance
@@ -1857,7 +2069,7 @@ func (cat *Catalog) checkRooms() error {
 			return fileError(RoomsFile, "openings."+kind, "deepest %g: a niche's, no shallower than its depth %g; none for anything else", opening.Deepest, opening.Depth)
 		}
 	}
-	return nil
+	return cat.checkBlocks()
 }
 
 // Under is how high an opening of a kind is under a ceiling: no higher than it.
@@ -1868,7 +2080,7 @@ func (k OpeningKind) Wrong(sill, height float64) string {
 	switch {
 	case k.Clear != ClearNone && !(height > 0):
 		return "has no height"
-	case k.Clear == ClearPassage && sill > 0:
+	case k.Walked() && sill > 0:
 		return "is off the floor: one walks through it"
 	}
 	return ""

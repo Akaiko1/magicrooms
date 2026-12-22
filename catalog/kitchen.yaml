@@ -33,6 +33,22 @@ wall_cabinet:
   above_worktop: 0.55       # from the worktop to the cabinets' bottom; the backsplash fills it
   shelf: 0.025              # an open shelf's board
   shelf_at: 0.45            # an open shelf's board as it comes: this share of the cabinets' height over their bottom
+  # Shelves hang one over another. Guides give 18-20 cm for jars and spices, 20-40 cm for plates and glasses
+  # (checked 2026-12: ashdeco.com, kitchen-shelf-spacing-height-guide; magnet.co.uk, open-shelving-kitchen-ideas).
+  shelf_room: 0.18          # the least room over a shelf's board, for what stands on it; 0: up to the cabinets' tops
+  shelf_step: 0.30          # how far over or under another a shelf put in its place hangs; 0: as close as it goes
+
+# A utensil rail on the wall between the worktop and the wall cabinets (modules.yaml, front: hooks).
+# Sources (checked 2026-12): tubes 13-19 mm across, 40-120 cm long, hooks 70 or 110 mm (ikea.com HULTARP and KUNGSFORS,
+# toolstation.com, dg-home.ru); 40-50 cm over the worktop, 10-15 cm under the wall cabinets (mrdoors.ru,
+# ms-furnitura.ru). No maker gives how far a tube stands off the wall: off_wall is an estimate.
+rail:
+  tube: 0.016               # the tube across
+  off_wall: 0.045           # from the wall to the tube's middle
+  hook: 0.07                # how far its hooks hang under it
+  hook_every: 0.12          # how far apart its hooks are, at most
+  at: 0.45                  # its top over the worktop, as it comes
+  lowest: 0.10              # its hooks over the worktop, at the lowest
 
 # Tall units reach the top of the wall cabinets.
 tall:
@@ -54,6 +70,7 @@ sizes:
   table: {width: [0.50, 3.00], depth: [0.50, 1.60]}
   bench: {width: [0.90, 3.50], depth: [0.90, 3.50]}
   bar: {width: [0.60, 4.00], depth: [0.25, 1.00], height: [0.70, 1.20]}   # an L-shaped one's other arm as its width
+  small: {width: [0.08, 0.80], depth: [0.08, 0.70], height: [0.08, 0.70]}   # what stands on a worktop
   wall_gap: 0.30
   corner_front: 0.20        # a corner unit of two walls (L-shaped, diagonal): how much longer each arm is than
                             # the unit is deep, at least; the room its doors take along each wall
@@ -168,6 +185,10 @@ rules:
   sink_to_riser: 3.0           # the sink within this of the water riser, for the drain's slope
   door_clearance: 0.10         # nothing of the kitchen this close to a door's opening or a radiator
                                # (rooms.yaml openings: aside, for one of its own)
+  arch_way: 0.60               # an arch wants this much of its width left to walk through it (all of a narrower one):
+                               # units and furniture may stand before it, up to that they are warned of; 0: never
+                               # (checked 2026-12: under 60 cm a passage is critical, 70 cm and more is advised:
+                               # studiomatrx.org, space-standards-and-clearances; domov.by, ergonomika-kvartiry-rasstoyaniya)
   seating: 0.80                # NKBA: from a table's edge to a wall or a counter behind the chairs (32")
   window_sill_over_worktop: 0  # a worktop under a window's sill closer to it than this is warned of; 0: only one that runs into the window
   # A gas boiler. These are planning distances: the boiler's manual and the local gas rules decide.
@@ -178,6 +199,9 @@ rules:
   # sets none), Russian guides 300-600 mm and 200-500 mm.
   socket_to_sink: 0.30
   socket_to_hob: 0.20
+  switch_to_door: 0.15         # a new switch goes this far from a door's opening, on its handle side (DIN 18015-3: the
+                               # zone by a door is 10-30 cm from its edge; 15 cm: wohnglueck.de, steckdosen-hoehe); not a
+                               # rule that is checked
   # A bar counter. Its legs, the brackets that hold it at a wall and a unit it rests on hold it.
   bar_overhang: 0.30           # an end reaching this far or more past what holds it wants a leg (worktop-express: 300 mm)
   bar_span: 1.60               # the most between two of what holds it: a planning assumption, no maker gives one;

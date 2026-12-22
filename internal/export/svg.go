@@ -33,8 +33,10 @@ const drawingStyle = `<style>
 .drawing .upper{fill:none;stroke:#7a746c;stroke-width:6;stroke-dasharray:40 28}
 .drawing .overhang{fill:none;stroke:#7a746c;stroke-width:6;stroke-dasharray:18 18}
 .drawing .symbol{fill:none;stroke:#3a3734;stroke-width:6}
+.drawing .count{font:600 62px 'IBM Plex Mono',ui-monospace,monospace;fill:#3a3734;text-anchor:middle;dominant-baseline:central;pointer-events:none}
 .drawing .blind{stroke:#9a948a;stroke-width:4}
 .drawing .table{fill:#f3ece0;stroke:#3a3734;stroke-width:8}
+.drawing .small{fill:#fbfaf6;stroke:#3a3734;stroke-width:6}
 .drawing .chair{fill:#fbfaf6;stroke:#3a3734;stroke-width:6}
 .drawing .chair-back{fill:none;stroke:#3a3734;stroke-width:28;stroke-linecap:butt}
 .drawing .dim{stroke:#6b665f;stroke-width:4;fill:none}
@@ -266,6 +268,15 @@ func Plan(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, page bool) st
 			s.add(`<g class="item" data-item="%d"><polygon class="overhang" points="%s"/></g>`, bar.Item, sh.poly(bar.Outline...))
 		}
 	}
+	// What stands on the worktops, on tables and shelves: its outline, the line along its front the way it faces.
+	for _, small := range a.Smalls {
+		made := plan.Furniture(cat, spec.Items[small.Item])
+		c, front := small.Box.Corners(), small.Box
+		front.Origin = front.Origin.Add(front.Dir.Left().Scale(front.Depth * 0.88))
+		f := front.Corners()
+		s.add(`<g class="item small-item" data-item="%d"><title>%s</title><polygon class="small" points="%s"/><polyline class="thin" points="%s"/></g>`,
+			small.Item, html.EscapeString(made.Name), sh.poly(c[:]...), sh.poly(f[0], f[1]))
+	}
 	// A radiator behind units or under a bar counter is dashed over them, as all that is hidden or overhead, and takes
 	// the pointer.
 	for i, opening := range spec.Room.Openings {
@@ -295,7 +306,7 @@ func Plan(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, page bool) st
 		}
 		s.add(`</g>`)
 	}
-	plates(s, sh, cat, spec, walls)
+	plates(s, sh, cat, spec, a)
 	if t := a.Triangle; t != nil {
 		s.add(`<polygon class="triangle" stroke-width="%.0f" points="%s"/>`, legWidth*1000, sh.poly(t.Legs[0].From, t.Legs[1].From, t.Legs[2].From))
 		for _, size := range legSizes(t) {
@@ -315,17 +326,17 @@ func Plan(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, page bool) st
 
 // plates draws each socket and switch over all at its wall (at the back of a niche it stands in), as the symbols of
 // electrical plans have them: a socket a cup on the wall with the bar of its earth, a switch a ring off the wall with
-// its lever. Plates one over another on a wall, whose symbols would lie on each other, step into the room one after
-// another, the lowest where it is (stacked).
-func plates(s *svg, sh sheet, cat *catalog.Catalog, spec *plan.Spec, walls []plan.Wall) {
-	const cup, ring, lever, step = 0.08, 0.03, 0.08, 0.18
-	in := stacked(cat, spec, 2*cup, step)
+// its lever, each taken by the room round it too. A block is one of each kind in it, the first in its frame at the left
+// as seen from the room, with how many where there are several. Plates one over another on a wall, whose symbols would
+// lie on each other, step into the room one after another, the lowest where it is (stacked).
+func plates(s *svg, sh sheet, cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis) {
+	const ring, lever, step = 0.03, 0.08, 0.18
+	in := stacked(cat, spec, cup, step)
 	for i, opening := range spec.Room.Openings {
-		kind := cat.Openings[opening.Kind]
-		if kind.Clear != catalog.ClearPlate {
+		if cat.Openings[opening.Kind].Clear != catalog.ClearPlate {
 			continue
 		}
-		wall, back := walls[opening.Wall], -in[i]
+		wall, back := a.Walls[opening.Wall], -in[i]
 		mid, _ := opening.Middle()
 		at := func(s, t float64) geom.Vec2 { return wall.At(mid+s, t-back) } // from its middle, into the room
 		round := func(c geom.Vec2, r, from, to float64) []geom.Vec2 {
@@ -336,24 +347,58 @@ func plates(s *svg, sh sheet, cat *catalog.Catalog, spec *plan.Spec, walls []pla
 			}
 			return out
 		}
-		s.add(`<g class="opening %s" data-opening="%d"><title>%s, wall %s</title>`, opening.Kind, i, html.EscapeString(kind.Name), plan.WallName(opening.Wall))
-		if opening.Kind == "socket" {
-			s.add(`<polyline class="symbol" points="%s"/><polyline class="symbol" points="%s"/>`, sh.poly(round(geom.Vec2{}, cup, 0, math.Pi)...), sh.poly(at(-cup, cup), at(cup, cup)))
-		} else {
-			c, way := geom.Vec2{Y: 2 * ring}, geom.Vec2{X: math.Sqrt2 / 2, Y: math.Sqrt2 / 2}
-			from, to := c.Add(way.Scale(ring)), c.Add(way.Scale(ring+lever))
-			s.add(`<polyline class="symbol" points="%s"/><polyline class="symbol" points="%s"/>`, sh.poly(round(c, ring, 0, 2*math.Pi)...),
-				sh.poly(at(from.X, from.Y), at(to.X, to.Y), at(to.X+way.Y*ring, to.Y-way.X*ring)))
+		kinds := inBlock(opening)
+		wide := cup * float64(len(kinds))
+		s.add(`<g class="opening %s" data-opening="%d"><title>%s, wall %s</title><polygon class="way" points="%s"/>`, opening.Kind, i, html.EscapeString(a.Names[i]), plan.WallName(opening.Wall),
+			sh.poly(at(-wide, 0), at(wide, 0), at(wide, 2*cup), at(-wide, 2*cup)))
+		for k, kind := range kinds {
+			own := wide - cup*float64(2*k+1) // its middle: seen from the room a wall runs from the right to the left
+			count := geom.Vec2{X: own, Y: cup / 2}
+			if kind.name == "socket" {
+				s.add(`<polyline class="symbol" points="%s"/><polyline class="symbol" points="%s"/>`, sh.poly(round(geom.Vec2{X: own}, cup, 0, math.Pi)...), sh.poly(at(own-cup, cup), at(own+cup, cup)))
+			} else {
+				c, way := geom.Vec2{X: own, Y: 2 * ring}, geom.Vec2{X: math.Sqrt2 / 2, Y: math.Sqrt2 / 2}
+				from, to := c.Add(way.Scale(ring)), c.Add(way.Scale(ring+lever))
+				s.add(`<polyline class="symbol" points="%s"/><polyline class="symbol" points="%s"/>`, sh.poly(round(c, ring, 0, 2*math.Pi)...),
+					sh.poly(at(from.X, from.Y), at(to.X, to.Y), at(to.X+way.Y*ring, to.Y-way.X*ring)))
+				count = geom.Vec2{X: own - cup*0.8, Y: 2 * ring}
+			}
+			if kind.count > 1 {
+				p := at(count.X, count.Y)
+				s.add(`<text class="count" x="%.1f" y="%.1f">%d</text>`, sh.x(p), sh.y(p), kind.count)
+			}
 		}
 		s.add(`</g>`)
 	}
 }
 
+// cup is how wide a socket's symbol is from its middle, in metres; a switch's has as much room.
+const cup = 0.08
+
+// ofKind is how many of a kind a plate has in its frame.
+type ofKind struct {
+	name  string
+	count int
+}
+
+// inBlock are the kinds a plate has in its frame (plan.Gangs), in the order they come there.
+func inBlock(o plan.Opening) []ofKind {
+	var out []ofKind
+	for _, kind := range plan.Gangs(o) {
+		k := slices.IndexFunc(out, func(own ofKind) bool { return own.name == kind })
+		if k < 0 {
+			k, out = len(out), append(out, ofKind{name: kind})
+		}
+		out[k].count++
+	}
+	return out
+}
+
 // stacked is how far into the room each plate's symbol is drawn (by its opening's index): at its wall, or less than
 // nothing at the back of a niche it stands in (Recessed), unless a symbol of one lower on its wall (or as low, and
-// before it in the plan) whose middle is less than apart from its own is less than a step from there; then as many
-// steps further in as take it a step from each of those.
-func stacked(cat *catalog.Catalog, spec *plan.Spec, apart, step float64) map[int]float64 {
+// before it in the plan) that would meet its own along the wall, each half as wide (a block's by the kinds in it) from
+// its middle, is less than a step from there; then as many steps further in as take it a step from each of those.
+func stacked(cat *catalog.Catalog, spec *plan.Spec, half, step float64) map[int]float64 {
 	var order []int
 	for i, opening := range spec.Room.Openings {
 		if cat.Openings[opening.Kind].Clear == catalog.ClearPlate {
@@ -368,6 +413,7 @@ func stacked(cat *catalog.Catalog, spec *plan.Spec, apart, step float64) map[int
 		for _, j := range order[:k] {
 			one, _ := openings[i].Middle()
 			other, _ := openings[j].Middle()
+			apart := half * float64(len(inBlock(openings[i]))+len(inBlock(openings[j])))
 			if openings[i].Wall == openings[j].Wall && math.Abs(one-other) < apart {
 				near = append(near, in[j])
 			}
@@ -485,7 +531,7 @@ func DoorWays() []DoorWay {
 }
 
 // sheetAngle is a direction of the plan as an angle of the sheet, degrees clockwise.
-func sheetAngle(dir geom.Vec2) float64 { return math.Atan2(-dir.Y, dir.X) * 180 / math.Pi }
+func sheetAngle(dir geom.Vec2) float64 { return geom.Vec2{X: dir.X, Y: -dir.Y}.Angle() }
 
 // group opens the group of a module: what the page picks it by, its name and sizes on hover.
 func group(s *svg, class, level string, p plan.Placed) {
@@ -695,6 +741,13 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 			barEnds = append(barEnds, (w.Length-stretch.Lo)*1000, (w.Length-stretch.Hi)*1000)
 		}
 	}
+	// So is a small appliance on a unit or a counter of this wall.
+	smalls := map[int]bool{}
+	for _, small := range a.Smalls {
+		if on := small.On; on != nil && (on.Item >= 0 && bars[on.Item] != nil || on.Run >= 0 && (onWall[on.Run] || against[[2]int{on.Run, on.Index}])) {
+			smalls[small.Item] = true
+		}
+	}
 	// on is a point of the wall, along it and up, on the drawing.
 	on := func(s, z float64) [2]float64 { return [2]float64{(w.Length - s) * 1000, (height - z) * 1000} }
 	var faces []face
@@ -705,15 +758,15 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 		if o.Class != "bar" {
 			bar = nil
 		}
-		if !(o.Wall == wall && o.ID != fmt.Sprintf("wall:%d", wall) && o.ID != fmt.Sprintf("shell:%d", wall) || o.Run >= 0 && (onWall[o.Run] || against[unit]) || bar != nil) {
+		if !(o.Wall == wall && o.ID != fmt.Sprintf("wall:%d", wall) && o.ID != fmt.Sprintf("shell:%d", wall) || o.Run >= 0 && (onWall[o.Run] || against[unit]) || bar != nil || o.Class == "small" && smalls[o.Item]) {
 			continue
 		}
 		facing := 0.98 // a face of the wall's units faces the room, one of a corner unit's slant at a slant
 		if bent[unit] {
 			facing = 0.5
 		}
-		if bar != nil {
-			facing = 0.01 // a counter's top at any angle to the wall, round its curve too, and its round legs
+		if bar != nil || o.Class == "small" {
+			facing = 0.01 // a counter's top at any angle to the wall, round its curve too, and its round legs; an appliance turned any way
 		}
 		if o.Opening >= 0 && cat.Openings[spec.Room.Openings[o.Opening].Kind].Clear == catalog.ClearRecess {
 			// A niche is its mouth, of the wall's colour, behind all that stands in it.
@@ -819,8 +872,8 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 		switch {
 		case unit.Line.Wall != wall:
 			continue
-		case unit.Kind.Shelf():
-			heights = append(heights, unit.Top(cat)*1000) // the top of its board: so far from the ceiling
+		case unit.Kind.Lowest > 0:
+			heights = append(heights, unit.Top(cat)*1000) // the top of its board or its tube: so far from the ceiling
 		default:
 			heights = append(heights, unit.Z0*1000, unit.Z1*1000)
 		}

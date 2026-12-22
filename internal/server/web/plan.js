@@ -72,8 +72,8 @@ export function elevationView(root, layout) {
       for (const svg of root.querySelectorAll("svg[data-wall]")) {
         const wall = layout.walls[svg.dataset.wall], across = (p) => mm(wall.length - local(wall, p).s);
         for (const { ref, from, to } of moves) {
-          const dx = across(to) - across(from);
-          if (dx) moveDrawn(svg, ref, `translate(${dx} 0)`, !ok);
+          const dx = across(to) - across(from), dy = mm((from.z ?? 0) - (to.z ?? 0));
+          if (dx || dy) moveDrawn(svg, ref, `translate(${dx} ${dy})`, !ok);
         }
         if (!svg.querySelector(".face-group.selected")) continue;
         for (const { corners, z0, z1, only } of shapes) {
@@ -184,6 +184,9 @@ export class PlanView {
   mark() {
     if (!this.svg) return;
     markDrawn(this.svg, this.selected);
+    // What hangs over one another on the plan: the selected one is drawn over the others, and takes the pointer first.
+    const over = [...this.svg.querySelectorAll(".upper-group")];
+    for (const node of over) if (node.classList.contains("selected") && node !== over.at(-1)) over.at(-1).after(node);
     const { type, run, index } = this.selected || {};
     if (type === "module") for (const dims of this.svg.querySelectorAll(`.unit-dims[data-dims="${run}:${index}"]`)) dims.classList.add("selected"); // a corner unit's at both its walls
     this.overlay.replaceChildren();
@@ -225,6 +228,13 @@ export class PlanView {
     return { x: x / 1000, y: this.top - y / 1000 };
   }
   linePoint(clientX, clientY) { return this.planPoint(clientX, clientY); }
+  // wallUnder is the wall of a layout nearest the pointer, held so far (off) from the point asked about, and that point of
+  // the plan ({line, point}).
+  wallUnder(clientX, clientY, { walls }, off = { x: 0, y: 0 }) {
+    const under = this.planPoint(clientX, clientY), point = { x: under.x - off.x, y: under.y - off.y };
+    const far = (line) => { const { s, t } = local(line, point); return Math.hypot(Math.max(-s, 0, s - line.length), t); };
+    return { line: walls.reduce((best, line) => (far(line) < far(best) ? line : best)), point };
+  }
   paperPoint(clientX, clientY) { return new DOMPoint(clientX, clientY).matrixTransform(this.svg.getScreenCTM().inverse()); }
 
   // ---- What is being moved --------------------------------------------------------------------------------------
@@ -248,7 +258,7 @@ export class PlanView {
     this.svg.querySelector(".grid").setAttribute("fill", this.grid * 1000 / this.perPixel() >= 6 ? "url(#cells-major)" : "url(#cells-coarse)");
     for (const moved of p.moves) move(moved, !p.ok);
     for (const { corners, oval, only } of p.shapes) if (only !== "scene") this.overlay.append(this.outline(corners, oval, p.ok ? "ghost" : "ghost refused"));
-    for (const { at, out, text } of p.labels) {
+    for (const { at, out, text } of p.labels.filter(({ only }) => only !== "scene")) {
       const { x, y } = this.paper({ x: at.x + out.x * LABEL_OFF, y: at.y + out.y * LABEL_OFF }), node = shape("text", "measure-label", { x, y });
       node.textContent = text;
       this.overlay.append(node);
@@ -303,6 +313,15 @@ export class PlanView {
     const ref = thingAt(e.target);
     if (ref) return this.onPress(e, ref, point);
     return this.pan(e);
+  }
+
+  // next is the unit a click on one selected already (ref) goes on to: the next of those that hang over one another
+  // there, all of them in turn; null where there is no other, or it was not selected.
+  next({ clientX, clientY }, ref) {
+    if (!this.selected || keyOf(this.selected) !== keyOf(ref)) return null;
+    const under = new Map(document.elementsFromPoint(clientX, clientY).filter((node) => this.svg.contains(node)).map(thingAt).filter((of) => of?.type === "module").map((of) => [keyOf(of), of]));
+    const all = [...under.values()].sort((a, b) => a.run - b.run || a.index - b.index), at = all.findIndex((of) => keyOf(of) === keyOf(ref));
+    return all.length > 1 && at >= 0 ? all[(at + 1) % all.length] : null;
   }
 
   pan(e) {

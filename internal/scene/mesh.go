@@ -156,6 +156,28 @@ func (m *Mesh) Column(f Frame, ru, rv, z0, z1 float64, segments int, skip int) {
 	}
 }
 
+// Rod adds a round bar of radius r along the frame from s0 to s1, its middle t from the wall at height z, with its ends.
+func (m *Mesh) Rod(f Frame, s0, s1, t, z, r float64, segments int) {
+	at := func(s float64, i int) (Vec3, Vec3) {
+		angle := 2 * math.Pi * float64(i) / float64(segments)
+		out := f.v().Scale(math.Cos(angle)).Add(Vec3{Z: math.Sin(angle)})
+		return f.At(s, t, z).Add(out.Scale(r)), out
+	}
+	for i := range segments {
+		a0, na := at(s0, i)
+		b0, nb := at(s0, i+1)
+		a1, _ := at(s1, i)
+		b1, _ := at(s1, i+1)
+		va, vb := 2*math.Pi*r*float64(i)/float64(segments), 2*math.Pi*r*float64(i+1)/float64(segments)
+		i0, i1, i2, i3 := m.vertex(a0, na, s0, va), m.vertex(b0, nb, s0, vb), m.vertex(b1, nb, s1, vb), m.vertex(a1, na, s1, va)
+		m.Indices = append(m.Indices, i0, i1, i2, i0, i2, i3)
+		end := [4][2]float64{}
+		c0, c1 := f.At(s0, t, z), f.At(s1, t, z)
+		m.face([4]Vec3{c1, a1, b1, c1}, f.u(), end)
+		m.face([4]Vec3{c0, b0, a0, c0}, f.u().Scale(-1), end)
+	}
+}
+
 // Disc adds a flat ring from r0 to r1 (r0 0: a disc) at height z, facing up or down.
 func (m *Mesh) Disc(centre geom.Vec2, r0, r1, z float64, segments int, up bool) {
 	m.ring(Frame{Origin: centre, U: geom.Vec2{X: 1}}, r0, r0, r1, r1, z, segments, up)

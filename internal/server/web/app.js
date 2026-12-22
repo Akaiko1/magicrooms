@@ -38,7 +38,7 @@ const MESSAGE_MS = 5000;
 // The page, as its modules see it. pickId is a number of its own for each thing selected, turn for each selection
 // made; cloud is the point cloud shown ({of: its plan, count, spacing}), modelOf the plan whose model is.
 const app = {
-  post, tell, toast, dragFeedback, select, setLevel, sizeView, viewAt, still, refuse, spacingOptions,
+  post, tell, addOpening, toast, dragFeedback, select, setLevel, sizeView, viewAt, still, refuse, spacingOptions,
   moves: new MoveFeedback(highlight, MESSAGE_MS),
   selection: null, pickId: 0, turn: 0, tab: "3d", cloud: null, modelOf: null, checksOpen: false,
   view: { display: "model", colour: "finishes", cel: false, cutaway: true, pointSize: 2.5, spacing: 0.01, locked: remembered("locked") === "true" },
@@ -98,6 +98,13 @@ async function tell(asked) {
   const why = await asked;
   if (why && why !== NO_ANSWER) toast(why);
   return why;
+}
+
+// addOpening puts a new opening of a kind in a wall, a block of sockets and switches with these in it (gangs), and has it
+// seen in 3D where that wall is cut away.
+async function addOpening(kind, gangs = null) {
+  const why = await tell(app.edits.addOpening(kind, null, gangs)), { selection: ref, session: { layout } } = app;
+  if (!why && ref?.type === "opening") app.viewer.reveal(layout.walls[layout.spec.room.openings[ref.index].wall]);
 }
 
 // busy counts what is being worked on; the bar shows while anything is, once it takes a while.
@@ -418,6 +425,13 @@ function showElevations() {
   markDrawn($("elevations"), app.selection);
 }
 
+// sheetOf is the wall whose elevation a thing is moved on: the one it was picked on last (app.sheet), while that draws
+// it, else the first that does; undefined for none.
+function sheetOf(ref) {
+  const walls = [...$("elevations").querySelectorAll("svg[data-wall]")].filter((svg) => drawn(svg, ref).length).map((svg) => Number(svg.dataset.wall));
+  return walls.includes(app.sheet) ? app.sheet : walls[0];
+}
+
 // ---- The keys ---------------------------------------------------------------------------------------------------
 
 const ARROWS = { ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 }, ArrowUp: { x: 0, y: 1 }, ArrowDown: { x: 0, y: -1 } };
@@ -436,10 +450,15 @@ function keyed(e, ref) {
   const { edits, tab, session: { spec, layout } } = app, arrow = ARROWS[e.key], step = layout.cellSize(e.altKey);
   if (e.key === "Delete" || e.key === "Backspace") return () => edits.remove(ref);
   if (e.code === "KeyR") return ref.type === "opening" ? null : (blocked) => edits.turn(ref, blocked);
-  if (e.code === "KeyD") return ref.type === "module" ? () => edits.duplicate(ref) : ref.item >= 0 && spec.items[ref.item].kind in SEATS ? () => edits.addChair(ref.item) : null;
+  if (e.code === "KeyD") return ref.type === "module" || layout.small(ref) ? () => edits.duplicate(ref) : ref.item >= 0 && spec.items[ref.item].kind in SEATS ? () => edits.addChair(ref.item) : null;
   if (!arrow) return null;
+  const raised = ref.type === "module" ? layout.placedAt(ref).unit.kind.lowest : ref.type === "opening" && layout.plate(spec.room.openings[ref.index]);
+  if (arrow.y && raised && (e.shiftKey || tab === "elevations")) return (blocked) => edits.raise(ref, arrow.y * step, blocked);
   if (ref.type === "module" && e.shiftKey) return (blocked) => edits.unit(ref, (module, lay) => ({ ...module, width: lay.nextWidth(module, arrow.x + arrow.y) }), blocked);
-  return (blocked) => edits.step(ref, { x: arrow.x * step, y: arrow.y * step }, (line) => along(line, arrow, tab) * step, blocked);
+  // On an elevation a small appliance goes along the wall that is of.
+  const wall = tab === "elevations" && layout.small(ref) ? layout.walls[sheetOf(ref)] : null, by = wall && along(wall, arrow, tab) * step;
+  const delta = wall ? { x: wall.dir.x * by, y: wall.dir.y * by } : { x: arrow.x * step, y: arrow.y * step };
+  return (blocked) => edits.step(ref, delta, (line) => along(line, arrow, tab) * step, blocked);
 }
 
 function onKey(e) {
@@ -491,7 +510,12 @@ function wire() {
   $("showTriangle").addEventListener("change", () => showTriangle($("showTriangle").checked));
   $("showRunning").addEventListener("change", () => app.plan.showRunning($("showRunning").checked));
   $("openFile").addEventListener("change", openFile);
-  $("elevations").addEventListener("click", (e) => { const ref = thingAt(e.target); if (ref) select(ref); });
+  $("elevations").addEventListener("click", (e) => {
+    const ref = thingAt(e.target);
+    if (!ref) return;
+    app.sheet = Number(e.target.closest("svg[data-wall]").dataset.wall);
+    select(ref);
+  });
   document.addEventListener("pointerdown", (e) => {
     if (app.finishes.surface && !e.target.closest("#finishBoard, [data-surface], #gl")) app.finishes.close();
     if (app.checksOpen && !e.target.closest("#checksPanel, #checksButton")) { app.checksOpen = false; showChecks(); }

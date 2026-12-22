@@ -31,9 +31,12 @@ func itemRect(piece catalog.Appliance, item Item) geom.Rect {
 	return geom.Rect{Origin: centre.Sub(dir.Scale(piece.Width / 2)).Sub(dir.Left().Scale(piece.Depth / 2)), Dir: dir, Length: piece.Width, Depth: piece.Depth}
 }
 
-// furnish places the plan's items.
+// furnish places the plan's items, but the small appliances (appliances): they stand on what else there is.
 func (a *Analysis) furnish(cat *catalog.Catalog, spec *Spec) {
 	for i, item := range spec.Items {
+		if item.Kind == ItemSmall {
+			continue
+		}
 		piece := Furniture(cat, item)
 		floor := itemRect(piece, item)
 		if item.Kind == ItemBar {

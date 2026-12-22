@@ -85,7 +85,7 @@ func NicheOf(cat *catalog.Catalog, room Room, i int) int {
 // nicheOf is NicheOf among the room's niches.
 func nicheOf(cat *catalog.Catalog, room Room, niches []Niche, i int) int {
 	o := room.Openings[i]
-	if clear := cat.Openings[o.Kind].Clear; clear == catalog.ClearRecess || clear == catalog.ClearPassage {
+	if kind := cat.Openings[o.Kind]; kind.Clear == catalog.ClearRecess || kind.Walked() {
 		return -1
 	}
 	z0, z1 := heights(cat, o, room.Height)

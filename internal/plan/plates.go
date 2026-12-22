@@ -7,19 +7,81 @@ import (
 	"github.com/Akaiko1/magicrooms/internal/catalog"
 )
 
-// Gangs is how many sockets or keys a socket's or a switch's plate has in a row: one to each square of its height, so
-// many at most (mostGangs).
-func Gangs(o Opening) int {
+// Gangs is what a socket's or a switch's plate has in its frame, each by its kind: from the left as seen from the room,
+// from the top down in an upright one. A plan of an earlier version lists none: its plate has as many of its own kind in
+// a row as squares of its height go into its width (catalog.MostGangs at most, whatever its height).
+func Gangs(o Opening) []string {
+	if len(o.Gangs) > 0 {
+		return o.Gangs
+	}
 	n := math.Round(o.Width/o.Height + 1e-9)
 	if !(n >= 1) { // narrower than high, or no size at all
-		return 1
+		n = 1
 	}
-	return int(math.Min(n, mostGangs))
+	return slices.Repeat([]string{o.Kind}, int(math.Min(n, catalog.MostGangs)))
 }
 
-// mostGangs bounds the work of drawing and listing a plate, not a rule: no plate made has so many in a row (Spec.Check
-// lets any height above nothing through).
-const mostGangs = 100
+// Gang is one socket or switch of a plate: its kind, and the piece of the frame that is its own, along its wall and up,
+// with its middle.
+type Gang struct {
+	Kind           string
+	S0, S1, Z0, Z1 float64
+	S, Z           float64
+}
+
+// InFrame are the gangs of a plate (Gangs) where they are: in a frame as long as they are made (catalog.Frame) a pitch
+// apart, in one of another size evenly.
+func InFrame(cat *catalog.Catalog, o Opening) []Gang {
+	gangs, long := Gangs(o), o.Width
+	if o.Upright {
+		long = o.Height
+	}
+	n := len(gangs)
+	pitch := long / float64(n)
+	first := pitch / 2
+	if cat.Blocks != nil && math.Abs(long-cat.Frame(o.Kind, n)) < 1e-6 {
+		first, pitch = cat.Openings[o.Kind].Width/2, cat.Blocks.Pitch
+	}
+	mid, up := o.Middle()
+	out := make([]Gang, n)
+	for k, kind := range gangs {
+		at := first + float64(k)*pitch // from the frame's end at the left, or its top
+		lo, hi := at-pitch/2, at+pitch/2
+		if k == 0 {
+			lo = 0
+		}
+		if k == n-1 {
+			hi = long
+		}
+		// Seen from the room a wall runs from the right to the left.
+		s1, z1 := o.Offset+o.Width, o.Sill+o.Height
+		if o.Upright {
+			out[k] = Gang{kind, o.Offset, s1, z1 - hi, z1 - lo, mid, z1 - at}
+		} else {
+			out[k] = Gang{kind, s1 - hi, s1 - lo, o.Sill, z1, s1 - at, up}
+		}
+	}
+	return out
+}
+
+// Named is what an opening is called: by its kind; several sockets, or several switches, in one frame a block, and one of
+// both by both, the first in it first.
+func (o Opening) Named(cat *catalog.Catalog) string {
+	name := cat.Openings[o.Kind].Name
+	if cat.Openings[o.Kind].Clear != catalog.ClearPlate {
+		return name
+	}
+	gangs := Gangs(o)
+	if len(gangs) == 1 {
+		return name
+	}
+	for _, kind := range gangs {
+		if kind != gangs[0] {
+			return cat.Openings[gangs[0]].Name + " and " + lower(cat.Openings[kind].Name)
+		}
+	}
+	return name + " block"
+}
 
 // plateAdvice is the rule of sockets and switches: advice the arrangement does not go by (Score), as they are moved to
 // suit a kitchen rather than it to suit them.
@@ -28,7 +90,7 @@ const plateAdvice = "plates"
 // checkPlates: a socket or a switch stays within reach: nothing fixed stands before a switch (what of a unit a hand does
 // not reach past, solid, or of a bar counter or a corner bench, in front of it nearer the wall than a unit's back stands
 // off one, sizes.wall_gap, or in the recess it is in), nor before a socket but a unit where a plug goes behind it
-// (plugged); nor is a switch where a door's leaf opening into the room stands before it (behindLeaf). One that nothing
+// (plugged; a block with a switch in it is held to be a switch); nor is a switch where a door's leaf opening into the room stands before it (behindLeaf). One that nothing
 // covers whole (all the parts of one thing before it together: whole), in the open over a sink's or a hob's worktop,
 // keeps its distance along their wall from the cut-out (rules.socket_to_sink, socket_to_hob). A unit of the wall round a
 // corner stands before one by its side too.
@@ -38,6 +100,7 @@ func (a *Analysis) checkPlates(cat *catalog.Catalog, spec *Spec) {
 		if cat.Openings[o.Kind].Clear != catalog.ClearPlate {
 			continue
 		}
+		switched := slices.Contains(Gangs(o), "switch")
 		s0, s1, z0, z1 := o.Offset, o.Offset+o.Width, o.Sill, o.Sill+o.Height
 		line, face := wallLine(a.Walls[o.Wall]), -Recessed(cat, spec.Room, i)
 		before := []body{rectBody(line.Rect(s0, s1, face, a.wallGap), z0, z1)}
@@ -50,14 +113,14 @@ func (a *Analysis) checkPlates(cat *catalog.Catalog, spec *Spec) {
 				}
 				along, _ := line.within(b.outline, face, a.wallGap)
 				parts = append(parts, [4]float64{along.Lo, along.Hi, b.z0, b.z1})
-				if !warned && !(o.Kind == "socket" && thing.unit != nil && plugged(*thing.unit, z1)) {
+				if !warned && !(!switched && thing.unit != nil && plugged(*thing.unit, z1)) {
 					a.about(i, o, a.note(Warning, plateAdvice, 0.3, "%s is behind the %s: out of reach", a.openingNamed(cat, spec, i), thing.name)).With = thing.ref
 					warned = true
 				}
 			}
 			covered = covered || whole(parts, s0, s1, z0, z1)
 		}
-		if door, ok := a.behindLeaf(spec, line, face, s0, s1, z0); ok && o.Kind == "switch" {
+		if door, ok := a.behindLeaf(spec, line, face, s0, s1, z0); ok && switched {
 			a.about(i, o, a.note(Warning, plateAdvice, 0.3, "%s is behind %s when it opens: put it on the handle side", a.openingNamed(cat, spec, i), a.theOpening(cat, spec, door))).With = refOpening(door)
 		}
 		if covered {
@@ -218,4 +281,20 @@ func HoodSections(cat *catalog.Catalog, p Placed) []Section {
 		{centre - neck, centre + neck, Volume{p.Gap, p.Gap + deep*0.8, z + 0.05, top}},
 		{centre - chimney, centre + chimney, Volume{p.Gap, p.Gap + deep*0.5, top, p.Z1}},
 	}
+}
+
+// Pipe is an upright round pipe of a unit: its middle S along the unit's line and T in front of it, from Z0 up to Z1.
+type Pipe struct{ S, T, Radius, Z0, Z1 float64 }
+
+// Pipes are the pipes under a boiler, side by side near the wall, as far down as it takes of the room (catalog: below).
+// The 3D view draws these (scene: boiler); a small appliance does not stand in them (solids).
+func Pipes(p Placed) []Pipe {
+	if p.Kind.Below <= 0 {
+		return nil
+	}
+	var out []Pipe
+	for _, share := range []float64{-0.32, -0.16, 0, 0.16, 0.32} {
+		out = append(out, Pipe{S: (p.S0+p.S1)/2 + share*(p.S1-p.S0), T: p.Gap + 0.08, Radius: 0.011, Z0: p.Z0 - p.Kind.Below, Z1: p.Z0})
+	}
+	return out
 }

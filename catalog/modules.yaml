@@ -8,7 +8,8 @@
 #            free: a freestanding appliance with no worktop over it | wall: hung on the wall above the
 #            worktop. Base, tall and free stand on the floor; a unit high enough takes the room of the
 #            wall cabinets over it too
-#   front    doors | drawers | panel (one plain panel) | none
+#   front    doors | drawers | panel (one plain panel) | hooks (a utensil rail: row wall, holds nothing; its tube
+#            and hooks are kitchen.yaml's) | none (of row wall and holding nothing: an open shelf)
 #   holds    the appliance it takes (appliances.yaml): sink | hob | dishwasher | washer | fridge | oven |
 #            microwave | hood | boiler; left out: storage
 #   models   the models of that appliance (appliances.yaml) it can take, the first the one it comes with;
@@ -17,7 +18,7 @@
 #            oven
 #   widths   the widths it comes in, metres: the planner's quick picks. An appliance standing or hanging on
 #            its own has none: it comes as big as its model. A plan can give a unit any other width, depth
-#            and height within kitchen.yaml's sizes (except heights of two-wall base corners, shelves and chimney hoods);
+#            and height within kitchen.yaml's sizes (except heights of two-wall base corners, shelves, rails and chimney hoods);
 #            one too small for its appliance is a warning
 #   heights  [least, most], metres: the heights a unit of it may be given, where not its row's (kitchen.yaml
 #            sizes): a built-in fridge's goes as low as the one it holds
@@ -76,6 +77,7 @@ modules:
      corner: diagonal, widths: [0.6, 0.65], upper: none}
   - {id: wall_shelf, name: Open shelf, class: wall_cabinet, row: wall, front: none,
      widths: [0.3, 0.4, 0.45, 0.5, 0.6, 0.8, 0.9, 1.0, 1.2], upper: none}
+  - {id: rail, name: Utensil rail, class: rail, row: wall, front: hooks, widths: [0.4, 0.6, 0.8, 1.0, 1.2], upper: none}
   - {id: hood_cabinet, name: Hood cabinet, class: wall_cabinet, row: wall, front: doors, holds: hood,
      models: [built_in], widths: [0.6, 0.8, 0.9], upper: none}
   - {id: chimney_hood, name: Chimney hood, class: hood, row: wall, front: none, holds: hood,

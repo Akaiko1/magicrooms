@@ -137,6 +137,7 @@ func Build(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis) *Scene {
 	b.dining()
 	b.benches()
 	b.bars()
+	b.smalls()
 	b.own()
 	return b.scene
 }
@@ -383,7 +384,7 @@ func (b *builder) openings() {
 		f := Frame{Origin: wall.A.Sub(wall.Normal.Scale(back)), U: wall.Dir} // at the back of a niche it stands in
 		s0, s1 := opening.Offset, opening.Offset+opening.Width
 		z0, z1 := opening.Sill, opening.Sill+opening.Height
-		o := b.object(fmt.Sprintf("opening:%d", i), opening.Kind, b.cat.Openings[opening.Kind].Name, -1, -1, "")
+		o := b.object(fmt.Sprintf("opening:%d", i), opening.Kind, b.a.Names[i], -1, -1, "")
 		o.Wall, o.Opening = opening.Wall, i
 		switch opening.Kind {
 		case "window":
@@ -434,27 +435,48 @@ func (b *builder) openings() {
 			centre, r := plan.Riser(b.cat, wall, opening, back)
 			o.mesh("pipe").Cylinder(centre, r, 0, b.spec.Room.Height, 24, FaceTop|FaceBottom)
 		case "socket", "switch":
-			plate(o, f, opening, b.cat.Openings[opening.Kind].Depth)
+			b.plate(o, f, opening)
 		}
 	}
 }
 
-// plate draws a socket or a switch: its plate on the wall, as proud of it as its kind says, and on it, for each of its
-// gangs (plan.Gangs), a socket's insert, dark, or a switch's key.
-func plate(o *Object, f Frame, opening plan.Opening, proud float64) {
+// plate draws a socket or a switch: its frame on the wall, as proud of it as its kind says, and in it, for each of its
+// gangs (plan.InFrame), a socket's insert, dark, or a switch's key. Where both are in one frame each has its own piece of
+// it, for the point cloud to tell them apart: those of the opening's kind are o's, the others another object's of theirs.
+func (b *builder) plate(o *Object, f Frame, opening plan.Opening) {
 	const raised = 0.003
-	s0, z0, z1 := opening.Offset, opening.Sill, opening.Sill+opening.Height
-	o.mesh("frame").Box(f, s0, s0+opening.Width, 0, proud, z0, z1, FaceBack)
-	n := plan.Gangs(opening)
-	_, mid := opening.Middle()
-	pitch := opening.Width / float64(n)
-	part, size := o.mesh("frame"), 0.7*min(pitch, opening.Height)/2 // a key, raised off its plate
-	if opening.Kind == "socket" {
-		part, size = o.mesh("plinth"), 0.55*min(pitch, opening.Height)/2
+	proud, gangs := b.cat.Openings[opening.Kind].Depth, plan.InFrame(b.cat, opening)
+	mixed := slices.ContainsFunc(gangs, func(g plan.Gang) bool { return g.Kind != opening.Kind })
+	if !mixed {
+		o.mesh("frame").Box(f, opening.Offset, opening.Offset+opening.Width, 0, proud, opening.Sill, opening.Sill+opening.Height, FaceBack)
 	}
-	for k := range n {
-		centre := s0 + pitch*(float64(k)+0.5)
-		part.Box(f, centre-size, centre+size, proud, proud+raised, mid-size, mid+size, FaceBack)
+	of := map[string]*Object{opening.Kind: o}
+	for _, g := range gangs {
+		own := of[g.Kind]
+		if own == nil {
+			own = b.object(o.ID+":"+g.Kind, g.Kind, o.Label, -1, -1, "")
+			own.Wall, own.Opening = o.Wall, o.Opening
+			of[g.Kind] = own
+		}
+		if mixed {
+			hidden := FaceBack // and where the next piece of the frame is
+			for _, side := range []struct {
+				inner bool
+				face  int
+			}{{g.S0 > opening.Offset+1e-9, FaceLeft}, {g.S1 < opening.Offset+opening.Width-1e-9, FaceRight},
+				{g.Z0 > opening.Sill+1e-9, FaceBottom}, {g.Z1 < opening.Sill+opening.Height-1e-9, FaceTop}} {
+				if side.inner {
+					hidden |= side.face
+				}
+			}
+			own.mesh("frame").Box(f, g.S0, g.S1, 0, proud, g.Z0, g.Z1, hidden)
+		}
+		part, share := own.mesh("frame"), 0.7 // a key, raised off its frame
+		if g.Kind == "socket" {
+			part, share = own.mesh("plinth"), 0.55
+		}
+		size := share * min(g.S1-g.S0, g.Z1-g.Z0) / 2
+		part.Box(f, g.S-size, g.S+size, proud, proud+raised, g.Z-size, g.Z+size, FaceBack)
 	}
 }
 
@@ -1024,9 +1046,8 @@ func (b *builder) boiler(f Frame, p plan.Placed, id string) {
 	o.box("enamel", f, p.S0, p.S1, p.Gap, p.Depth-front, p.Z0, p.Z1, 0, hidden)
 	o.box("enamel", f, p.S0+0.004, p.S1-0.004, p.Depth-front, p.Depth, p.Z0+panel, p.Z1-0.004, FaceBack, 0)
 	o.mesh("black_glass").Box(f, middle-width*0.18, middle+width*0.18, p.Depth-front, p.Depth-front+0.004, p.Z0+0.03, p.Z0+0.08, FaceBack)
-	depth := p.Gap + 0.08
-	for _, share := range []float64{-0.32, -0.16, 0, 0.16, 0.32} {
-		o.mesh("pipe").Cylinder(f.Plan(middle+share*width, depth), 0.011, p.Z0-p.Kind.Below, p.Z0, 12, FaceTop)
+	for _, pipe := range plan.Pipes(p) {
+		o.mesh("pipe").Cylinder(f.Plan(pipe.S, pipe.T), pipe.Radius, pipe.Z0, pipe.Z1, 12, FaceTop)
 	}
 	const flue = 0.05
 	elbow := p.Z1 + p.Kind.Above - flue
@@ -1055,6 +1076,9 @@ func (b *builder) uppers() {
 		case unit.Kind.Shelf():
 			o := b.object(id, unit.Kind.Class, unit.Name, unit.Run, unit.Index, b.its(unit, "wall_fronts"))
 			o.box("wall_fronts", f, unit.S0, unit.S1, unit.Gap, unit.Depth, bottom, k.BoardTop(bottom), 0, hidden&FaceBack|b.ends(unit))
+			continue
+		case unit.Kind.Rail():
+			b.rail(f, unit, id)
 			continue
 		case unit.Kind.Chimney():
 			b.chimneyHood(f, unit, id)
@@ -1086,6 +1110,26 @@ func (b *builder) uppers() {
 		default:
 			b.fronts(o, "wall_fronts", f, unit, unit.S0, unit.S1, depth, low, top, frontDoors, true)
 		}
+	}
+}
+
+// rail: a utensil rail: its tube along the wall between two brackets, and its hooks, no further apart than the catalog
+// has them (rail.hook_every), each a rod down from the tube and its tip turned up in front.
+func (b *builder) rail(f Frame, unit plan.Placed, id string) {
+	o := b.object(id, unit.Kind.Class, unit.Name, unit.Run, unit.Index, "")
+	r := b.k.Rail
+	tube, rod := o.mesh("steel"), r.Tube/4 // a hook's rod, across
+	low, high := unit.Z1-r.Tube, unit.Z1
+	back, front := unit.Gap+r.OffWall-r.Tube/2, unit.Gap+r.OffWall+r.Tube/2
+	in := math.Min(4*r.Tube, (unit.S1-unit.S0)/4) // how far from its ends the brackets stand
+	tube.Rod(f, unit.S0, unit.S1, unit.Gap+r.OffWall, (low+high)/2, r.Tube/2, 16)
+	for _, s := range []float64{unit.S0 + in, unit.S1 - in} {
+		tube.Box(f, s-r.Tube/2, s+r.Tube/2, unit.Gap, back+r.Tube/2, low, high, FaceBack)
+	}
+	for _, s := range plan.Evenly(geom.Interval{Lo: unit.S0, Hi: unit.S1}, 2*in, r.HookEvery) {
+		tube.Box(f, s-rod/2, s+rod/2, front, front+rod, unit.Z0, high, 0)
+		tube.Box(f, s-rod/2, s+rod/2, front+rod, unit.Depth, unit.Z0, unit.Z0+rod, 0)
+		tube.Box(f, s-rod/2, s+rod/2, unit.Depth-rod, unit.Depth, unit.Z0+rod, unit.Z0+r.Hook/3, FaceBottom)
 	}
 }
 

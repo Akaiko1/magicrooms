@@ -4,13 +4,14 @@
 import { $, el, entry, fieldNote, group, keyed, measure, mm, svgIcon } from "./dom.js";
 import { className, optionOf, optionsOf, partOf } from "./edit.js";
 import { SEATS } from "./edits.js";
-import { LAYOUT_GLYPHS, SHAPE_GLYPHS, SPACE_GLYPHS, UNIT_GLYPHS, unitGlyph } from "./glyphs.js";
+import { LAYOUT_GLYPHS, OPENING_ICONS, SHAPE_GLYPHS, SPACE_GLYPHS, UNIT_GLYPHS, blockGlyph, inTray, smallGlyph, unitGlyph } from "./glyphs.js";
 import { openingFields, openingIcon } from "./openings.js";
 
 const LAYOUT_NAMES = { straight: "Straight", l: "L", u: "U", galley: "Galley", island: "Island" };
 // The tray's groups of units, by what a unit is: storage on the floor, tall storage, appliances (wherever they
-// stand or hang, by the kitchen's work zone), storage on the wall. Furniture follows them, then the bar counters where
-// the catalog has any.
+// stand or hang, by the kitchen's work zone), storage on the wall. The small appliances follow them where the catalog has
+// any, then the furniture and the bar counters, those too where there are any; last the sockets and the switches, which
+// the Room tab lists with the rest of what is in the walls.
 const TRAY_GROUPS = [
   ["Base units", (k) => k.row === "base" && !k.holds],
   ["Tall units", (k) => k.row === "tall" && !k.holds],
@@ -43,7 +44,7 @@ export class Panel {
     $("shapes").replaceChildren(...catalog.shapes.map((shape) => radio("glyph", { "data-value": shape.id }, shape.name, svgIcon(SHAPE_GLYPHS[shape.id]), shape.name, () => this.shape(shape))));
     $("layouts").replaceChildren(...app.served.layouts.map((name) => radio("glyph", { "data-value": name }, `${LAYOUT_NAMES[name]} layout`, svgIcon(LAYOUT_GLYPHS[name]), LAYOUT_NAMES[name], () => this.arrange((spec) => { spec.layout = name; }))));
     this.chosen = Object.fromEntries(["spaces", "shapes", "layouts"].map((id) => [id, group($(id), "aria-checked")]));
-    $("addOpening").replaceChildren(...app.served.openings.map((kind) => el("button", { type: "button", textContent: `+ ${catalog.openings[kind].name}`, title: `Add one where a wall has room for it`, onclick: () => this.ask((edits) => edits.addOpening(kind)) })));
+    $("addOpening").replaceChildren(...app.served.openings.map((kind) => el("button", { type: "button", textContent: `+ ${catalog.openings[kind].name}`, title: `Add one where a wall has room for it`, onclick: () => app.addOpening(kind) })));
     $("arrange").addEventListener("click", () => this.arrange(() => {}));
     $("clear").addEventListener("click", () => this.ask((edits) => edits.room((spec) => { spec.runs = []; }, { arrange: false, edited: true, done: "Every unit taken away" })));
     const named = (text) => ({ value: text.trim() || app.served.name });
@@ -93,13 +94,23 @@ export class Panel {
       const { width, depth } = optionOf(catalog, kind, model), what = { name, kind, model, table };
       return this.tile(glyph, `${mm(width)}×${mm(depth)}`, what, `${name}: drag it onto the floor, or click to put it where there is room`, () => app.tell(edits.addItems(what)));
     };
+    const smalls = (catalog.appliances.find((a) => a.key === "small")?.value.options ?? []).map((option) => {
+      const { id: model, name, width, depth, height } = option, what = { name, kind: "small", model };
+      return this.tile(smallGlyph(option), `${mm(width)}×${mm(depth)}`, what, `${name}, ${mm(width)} × ${mm(depth)} × ${mm(height)} mm: drag it onto a worktop, a table or a shelf, or click to put it where there is room`,
+        () => app.tell(edits.addItems({ kind: "small", model }, null, false, app.selection)));
+    });
     const [{ id: bench }] = optionsOf(catalog, "bench"), { chair, bar } = catalog.kitchen, named = (key) => className(catalog, key);
     const seat = (glyph, size, kind, text) => this.tile(glyph, size, { name: named(SEATS[kind].seat), chair: kind }, text, () => app.tell(edits.addChair(edits.tableNear(app.selection, kind), null, kind)));
+    // The sockets and switches, single ones, then the blocks of them the catalog has (rooms.yaml).
+    const plate = (name, glyph, kind, width, gangs = null) => this.tile(glyph, `${mm(width)}×${mm(catalog.openings[kind].height)}`, { name, plate: kind, gangs },
+      `${name}: drag it onto a wall, or click to put it ${kind === "switch" ? "by the door" : "over the worktop"}${app.served.frames[kind] ? ". What is in its frame is yours to change after" : ""}`, () => app.addOpening(kind, gangs));
+    const plates = [...app.served.openings.filter((kind) => catalog.openings[kind].clear === "plate").map((kind) => plate(catalog.openings[kind].name, inTray(OPENING_ICONS[kind], 18, 18), kind, catalog.openings[kind].width)),
+      ...(catalog.blocks?.sets ?? []).map(({ name, gangs }) => plate(name, blockGlyph(gangs), gangs[0], app.served.frames[gangs[0]][gangs.length - 1], gangs))];
     $("tray").replaceChildren(...TRAY_GROUPS.map(([name, test]) => {
       const kinds = catalog.modules.filter(test);
       if (name !== "Appliances") return titled(name, grid(kinds.map(unit)));
       return titled(name, ...catalog.zones.map(({ key, value }) => el("div", { className: "tray-zone" }, el("span", { className: "caption", textContent: value }), grid(kinds.filter((k) => zone(k.holds) === key).map(unit)))));
-    }), titled("Furniture", grid([
+    }), ...(smalls.length ? [titled("Small appliances", grid(smalls))] : []), titled("Furniture", grid([
       ...app.served.tables.map(({ shape, name, model }) => item(name, UNIT_GLYPHS[`table_${shape}`], "dining", model)),
       item(named("bench"), UNIT_GLYPHS.bench, "bench", bench),
       item("Bench and table", UNIT_GLYPHS.nook, "bench", bench, catalog.kitchen.bench.table),
@@ -107,7 +118,7 @@ export class Panel {
     ])), ...(app.served.bars.length ? [titled("Bar counters", grid([
       ...app.served.bars.map(({ shape, name, model }) => item(name, UNIT_GLYPHS[`bar_${shape}`], "bar", model)),
       seat(UNIT_GLYPHS.stool, `Ø ${mm(bar.stool.width)}`, "bar", "A bar stool: drag it beside a bar counter, or click to put one more at the counter selected"),
-    ]))] : []));
+    ]))] : []), ...(plates.length ? [titled("Sockets and switches", grid(plates))] : []));
   }
 
   // ---- The plan's own ------------------------------------------------------------------------------------------
@@ -149,19 +160,27 @@ export class Panel {
       const selected = partOf({ type: "opening", index }, app.selection);
       row.classList.toggle("selected", selected);
       row.pick.setAttribute("aria-pressed", String(selected));
-      row.pick.textContent = `${app.catalog.openings[opening.kind].name} · wall ${app.session.layout.walls[opening.wall].name}`;
+      row.called(app.session.layout.name({ type: "opening", index }), app.session.layout.walls[opening.wall].name, opening.kind);
       row.fields.show(opening);
     } })));
   }
 
   openingRow({ kind }, own) {
-    const { app } = this, ref = () => ({ type: "opening", index: this.openings.indexOf(own) }), name = app.catalog.openings[kind].name.toLowerCase();
+    const { app } = this, ref = () => ({ type: "opening", index: this.openings.indexOf(own) });
     const fields = openingFields(app, kind, ref), { offset, sill, width, height, ...last } = fields.sizes; // where it is, then how large
-    const pick = el("button", { type: "button", className: "kind", title: `Show the ${name} in the room`, onclick: () => app.select(ref()) });
-    const row = el("div", { className: "opening-row" }, openingIcon(kind), pick,
-      el("button", { type: "button", className: "remove icon", title: `Delete the ${name}`, "aria-label": `Delete the ${name}`, textContent: "×", onclick: () => this.ask((edits) => edits.remove(ref())) }),
+    const pick = el("button", { type: "button", className: "kind", onclick: () => app.select(ref()) });
+    const remove = el("button", { type: "button", className: "remove icon", textContent: "×", onclick: () => this.ask((edits) => edits.remove(ref())) });
+    const row = el("div", { className: "opening-row" }, openingIcon(kind), pick, remove,
       el("div", { className: "fields three" }, fields.wall, offset, sill, width, height, Object.values(last),
         fields.form && el("div", { className: "field form" }, el("span", { textContent: fields.form.label }), fields.form)), fields.note);
-    return Object.assign(row, { fields, pick });
+    // called names the row and draws its kind: a socket becomes a switch, or a block of both, in its frame.
+    let drawn = kind;
+    return Object.assign(row, { fields, pick, called(name, wall, now) {
+      if (now !== drawn) row.querySelector(".kind-icon").replaceWith(openingIcon(drawn = now));
+      pick.textContent = `${name} · wall ${wall}`;
+      pick.title = `Show the ${name.toLowerCase()} in the room`;
+      remove.title = `Delete the ${name.toLowerCase()}`;
+      remove.setAttribute("aria-label", remove.title);
+    } });
   }
 }

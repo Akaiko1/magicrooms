@@ -60,11 +60,13 @@ The builds aren't signed by Apple or Microsoft, so the first start needs one ext
    back, and a fridge or a tall unit put in one from the floor stands in it.
 2. **Kitchen tab.** Choose a layout (Straight, L, U, Galley, Island) and the planner arranges it. Or
    press Empty and drag things in from the list below: base units, tall units, appliances (a gas boiler
-   too), wall cabinets, tables, chairs, a corner bench, bar counters and bar stools. Corner units come
+   too), wall cabinets, open shelves, a utensil rail, tables, chairs, a corner bench, bar counters and bar
+   stools, small appliances (an air fryer, a bread maker, a kettle), sockets and switches, single and in blocks of up to 5, mixed too. Corner units come
    blind, L-shaped or diagonal, below and above the worktop; the L-shaped and the diagonal ones take a
    square corner of the room.
 3. **Move things.** Drag a unit along the walls, the table over the floor, a chair on its own, a door
-   or a window along its wall. Units snap to a 50 mm grid and line up with their neighbours, which step
+   or a window along its wall, a small appliance over the worktops, the tables and the shelves. In 3D a
+   shelf, a rail, a socket or a switch goes up and down its wall too, and shelves hang one over another. Units snap to a 50 mm grid and line up with their neighbours, which step
    aside to make room. Hold Alt for 10 mm steps. Where there is no room for it, the outline turns red
    before you let go and the drop is refused. A door or a window goes anywhere along its wall: what it
    then leaves in its way is listed under Issues, with the advice of the planning rules.
@@ -75,7 +77,8 @@ The builds aren't signed by Apple or Microsoft, so the first start needs one ext
    table is rectangular, oval or round. A bar counter is straight, with a rounded end, L-shaped or a
    half-moon, as long, deep and high as you type, on 0 to 6 legs of the kind you pick (pipes to the floor
    or the ceiling, square posts, end panels) or held by brackets at a wall. Its top goes over whatever is
-   lower than it, a radiator or base units; the plan warns where it wants another leg. One with nothing
+   lower than it, a radiator or base units; the plan warns where it wants another leg. It may stand across
+   an arch, and the plan warns when too little is left to walk through. One with nothing
    to hold it turns red as you drag it, and is refused with the reason; so is moving the unit it rests on
    from under it.
 5. **Finishes.** Double-click a wall, the floor, a front or the worktop in 3D and pick a texture or a
@@ -101,10 +104,11 @@ The builds aren't signed by Apple or Microsoft, so the first start needs one ext
 | Keys | |
 |---|---|
 | `←` `→` | move the selected unit, door or window one grid step along its wall |
-| arrows | move a table (with its chairs), a bar counter (with its stools), a bench, a chair, a stool or a unit standing free one grid step |
+| arrows | move a table (with its chairs), a bar counter (with its stools), a bench, a chair, a stool, a small appliance or a unit standing free one grid step |
 | `⇧` + `←` `→` | the selected unit's next width |
-| `R` | turn what is selected by 90°: a unit, an island, a table, a bar counter, a bench, a chair, a stool |
-| `D` | duplicate the unit selected; one more chair at the table, one more stool at the counter |
+| `⇧` + `↑` `↓` | hang the selected shelf, rail, socket or switch higher or lower |
+| `R` | turn what is selected by 90°: a unit, an island, a table, a bar counter, a bench, a chair, a stool, a small appliance |
+| `D` | duplicate the unit or the small appliance selected; one more chair at the table, one more stool at the counter |
 | `⌫` | delete what is selected |
 | `⌘Z`, `⇧⌘Z` | undo, redo (Ctrl on Windows and Linux) |
 | `Esc` | cancel a drag, clear the selection |

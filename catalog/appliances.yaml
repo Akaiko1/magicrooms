@@ -33,6 +33,17 @@
 #                back; as wide as across), one counter of each at least; width, depth, height its top; seats: the bar
 #                stools it comes with, 0 to 8; legs: how many it stands on, 0 to kitchen.yaml's bar.most_legs; leg: their
 #                kind, one of kitchen.yaml's bar.legs
+#   small        what stands on a worktop, a table or an open shelf (left out: the planner offers none): shape: what it
+#                looks like: basket (an air fryer; doors: 1 or 2 baskets) | oven (a door in its front) | lid | pot | jug |
+#                blender | toaster | coffee | mixer; body: a material of materials.yaml; air: the room its maker wants
+#                free over it (above), behind it and at each side of it (beside), left out where the maker gives none.
+#                Sizes as makers give them, checked 2026-12, W x D x H:
+#                  air fryers: https://www.documents.philips.com (7.2 l), https://www.euronics.co.uk (Ninja AF300UK)
+#                  bread maker: https://www.panasonic.com/uk (SD-YR2550); 55 cm high with its lid open
+#                  kettle, toaster, blender: https://www.bosch-home.com (TWK7203, TAT6A913, Series 4)
+#                  coffee machine: https://www.appliancesonline.com.au (De'Longhi ECAM22.110)
+#                  microwave: https://www.samsung.com (MS20A3010AL); mixer: https://ao.com (KitchenAid 175)
+#                  multicooker: https://www.ixbt.com (Redmond RMC-M90); mini oven: Severin TO 2079
 zones:
   cooking: Cooking
   washing: Washing
@@ -113,3 +124,16 @@ appliances:
       - {id: bar_l_160, name: "L-shaped bar counter 160 x 120", shape: l, width: 1.60, depth: 0.40, side: 1.20, height: 1.05, seats: 2, legs: 3, leg: pipe}
       - {id: bar_arc_160, name: "Half-moon bar counter 160", shape: arc, width: 1.60, depth: 0.40, height: 1.05, seats: 3, legs: 4, leg: pipe}
       - {id: counter_160, name: "Counter-height bar 160 x 50", shape: straight, width: 1.60, depth: 0.50, height: 0.90, seats: 2, legs: 2, leg: post}
+  small:
+    options:
+      - {id: air_fryer, name: Air fryer, shape: basket, doors: 1, body: dark_plastic, width: 0.30, depth: 0.41, height: 0.33, air: {above: 0.10, behind: 0.10, beside: 0.10}}
+      - {id: air_fryer_dual, name: "Air fryer, 2 baskets", shape: basket, doors: 2, body: dark_plastic, width: 0.415, depth: 0.35, height: 0.325, air: {above: 0.15, behind: 0.15, beside: 0.15}}
+      - {id: bread_maker, name: Bread maker, shape: lid, body: steel, width: 0.408, depth: 0.252, height: 0.362}
+      - {id: multicooker, name: Multicooker, shape: pot, body: steel, width: 0.27, depth: 0.27, height: 0.265}
+      - {id: microwave, name: Microwave, shape: oven, body: enamel, width: 0.44, depth: 0.338, height: 0.259, air: {above: 0.20, behind: 0.10, beside: 0.10}}
+      - {id: mini_oven, name: Mini oven, shape: oven, body: steel, width: 0.453, depth: 0.40, height: 0.345}
+      - {id: kettle, name: Kettle, shape: jug, body: steel, width: 0.238, depth: 0.158, height: 0.258}
+      - {id: toaster, name: Toaster, shape: toaster, body: steel, width: 0.307, depth: 0.17, height: 0.188}
+      - {id: coffee_machine, name: Coffee machine, shape: coffee, body: dark_plastic, width: 0.23, depth: 0.43, height: 0.34, air: {above: 0.15, behind: 0.03, beside: 0.03}}
+      - {id: stand_mixer, name: Stand mixer, shape: mixer, body: enamel, width: 0.24, depth: 0.37, height: 0.36}
+      - {id: blender, name: Blender, shape: blender, body: dark_plastic, width: 0.195, depth: 0.195, height: 0.41}
