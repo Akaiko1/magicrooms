@@ -2,16 +2,25 @@
 // finishes. Its fields stay the same elements whatever the plan does and whichever tab is open, so that nothing
 // typed in them is lost.
 import { $, el, entry, fieldNote, group, keyed, measure, mm, svgIcon } from "./dom.js";
-import { className, optionOf, optionsOf, partOf } from "./edit.js";
+import { className, offeredOf, optionOf, optionsOf, partOf } from "./edit.js";
 import { SEATS } from "./edits.js";
-import { LAYOUT_GLYPHS, OPENING_ICONS, SHAPE_GLYPHS, SPACE_GLYPHS, UNIT_GLYPHS, blockGlyph, inTray, smallGlyph, unitGlyph } from "./glyphs.js";
+import { LAYOUT_GLYPHS, OPENING_ICONS, SHAPE_GLYPHS, SPACE_GLYPHS, UNIT_GLYPHS, blockGlyph, inTray, pieceGlyph, smallGlyph, unitGlyph } from "./glyphs.js";
 import { openingFields, openingIcon } from "./openings.js";
+import { same, wallLong } from "./outline.js";
 
+// WORDS are what the panel says of a room by how it is planned (spaces.yaml, planner): what Arrange and Empty do, what is
+// left when it is emptied, and what an edited plan keeps.
+const WORDS = {
+  kitchen: { arrange: "Lay the kitchen out anew for the room and the layout", clear: "Take every unit away, to put the kitchen together unit by unit. Tables, chairs and benches stay", cleared: "Every unit taken away",
+    edited: "Put together by hand: your units stay as you change the sizes, the walls and the openings. Another ready shape starts anew." },
+  furniture: { arrange: "Furnish the room anew", clear: "Take everything out of the room, to furnish it piece by piece", cleared: "The room is empty",
+    edited: "Put together by hand: your furniture goes with the walls as you change them. Another ready shape starts anew." },
+};
 const LAYOUT_NAMES = { straight: "Straight", l: "L", u: "U", galley: "Galley", island: "Island" };
 // The tray's groups of units, by what a unit is: storage on the floor, tall storage, appliances (wherever they
 // stand or hang, by the kitchen's work zone), storage on the wall. The small appliances follow them where the catalog has
 // any, then the furniture and the bar counters, those too where there are any; last the sockets and the switches, which
-// the Room tab lists with the rest of what is in the walls.
+// the Room tab lists with the rest of what is in the walls. Another room has the things of furniture.yaml in its groups.
 const TRAY_GROUPS = [
   ["Base units", (k) => k.row === "base" && !k.holds],
   ["Tall units", (k) => k.row === "tall" && !k.holds],
@@ -32,41 +41,43 @@ export class Panel {
 
   ask(change) { return this.app.tell(change(this.app.edits)); }
 
-  // build makes what the catalog alone decides: the choices, the tray, the finishes.
+  // build makes what the catalog alone decides: the choices. The tray and the finishes go by the kind of room (show).
   build() {
     const { app } = this, { catalog } = app, radio = (className, data, title, glyph, name, act) => el("button", { type: "button", className, role: "radio", title, ...data, onclick: act }, glyph, el("span", { textContent: name }));
     $("spaces").replaceChildren(...catalog.spaces.map(({ id, name, ready }) => {
-      const button = radio("space", { "data-value": id, disabled: !ready }, ready ? `Plan a ${name.toLowerCase()}` : `${name}: next, after the kitchen`, svgIcon(SPACE_GLYPHS[id] || SPACE_GLYPHS.kitchen, "0 0 20 20"), name,
-        () => this.ask((edits) => edits.room((spec) => { if (spec.space !== id) Object.assign(spec, { space: id, edited: false }); })));
+      const button = radio("space", { "data-value": id, disabled: !ready }, ready ? `Plan the ${name.toLowerCase()}` : `${name}: coming next`, svgIcon(SPACE_GLYPHS[id] || SPACE_GLYPHS.other, "0 0 20 20"), name, () => app.goTo(id));
+      button.setAttribute("aria-label", name);
       if (!ready) button.append(el("span", { className: "soon", textContent: "next" }));
       return button;
     }));
-    $("shapes").replaceChildren(...catalog.shapes.map((shape) => radio("glyph", { "data-value": shape.id }, shape.name, svgIcon(SHAPE_GLYPHS[shape.id]), shape.name, () => this.shape(shape))));
+    $("shapes").replaceChildren(...catalog.shapes.map((shape) => radio("glyph", { "data-value": shape.id }, shape.name, svgIcon(SHAPE_GLYPHS[shape.id]), shape.name, () => this.shape(shape.id))));
     $("layouts").replaceChildren(...app.served.layouts.map((name) => radio("glyph", { "data-value": name }, `${LAYOUT_NAMES[name]} layout`, svgIcon(LAYOUT_GLYPHS[name]), LAYOUT_NAMES[name], () => this.arrange((spec) => { spec.layout = name; }))));
     this.chosen = Object.fromEntries(["spaces", "shapes", "layouts"].map((id) => [id, group($(id), "aria-checked")]));
     $("addOpening").replaceChildren(...app.served.openings.map((kind) => el("button", { type: "button", textContent: `+ ${catalog.openings[kind].name}`, title: `Add one where a wall has room for it`, onclick: () => app.addOpening(kind) })));
     $("arrange").addEventListener("click", () => this.arrange(() => {}));
-    $("clear").addEventListener("click", () => this.ask((edits) => edits.room((spec) => { spec.runs = []; }, { arrange: false, edited: true, done: "Every unit taken away" })));
-    const named = (text) => ({ value: text.trim() || app.served.name });
+    $("clear").addEventListener("click", () => {
+      const { furnished } = app.session.layout;
+      this.ask((edits) => edits.room((spec) => { spec[furnished ? "items" : "runs"] = []; }, { arrange: false, edited: true, done: this.words.cleared }));
+    });
+    const named = (text) => ({ value: text.trim() || app.served.names[app.session.spec.space] });
     this.name = entry($("planName"), { read: named, commit: (name) => this.ask((edits) => edits.rename(name)) });
     // typedName is the name the plan is to have: what its field holds, the plan's own unless a name is being typed there,
     // which the plan takes when the field is left.
     this.typedName = () => named($("planName").value).value;
-    $("finishes").replaceChildren(...catalog.finishes.map(({ key }) => app.finishes.chip(key, "finish-row", ({ right, top }) => ({ x: right + 8, y: top - 8 }))));
-    this.tray();
   }
 
-  // shape makes the room another shape, in its own sizes, with the openings it comes with; one of that shape by then
-  // stays as it is.
-  shape({ id, params, openings }) {
-    this.ask((edits) => edits.room((spec) => {
-      if (spec.room.shape === id) return;
-      Object.assign(spec, { runs: [], items: [], edited: false });
-      Object.assign(spec.room, { shape: id, sizes: Object.fromEntries(params.map(({ key, value }) => [key, value.default])), openings: openings.map((o) => ({ ...edits.openingOf(o.kind), ...o })) });
-    }));
+  get space() { return this.app.session.layout.space; }
+  get words() { return WORDS[this.space.planner]; }
+
+  // shape makes the room another shape (Edits.shape). A shape of its own takes the room as it is, nothing in it moved, its
+  // corners and walls to be dragged on the plan, which is shown.
+  shape(id) {
+    if (!this.space.shapes.find((shape) => shape.id === id).free) return this.ask((edits) => edits.shape(id));
+    this.ask((edits) => edits.reshape(null, ({ outline }) => same(outline), { arrange: false }));
+    this.app.showTab("plan");
   }
 
-  // arrange lays the kitchen out anew, whatever was edited.
+  // arrange lays the room out anew, whatever was edited.
   arrange(change) { this.ask((edits) => edits.room((spec) => { change(spec); spec.edited = false; }, { force: true })); }
 
   // ---- The tray ------------------------------------------------------------------------------------------------
@@ -78,10 +89,11 @@ export class Panel {
     svgIcon(glyph, "0 0 30 22"), el("span", { className: "name", textContent: what.name }), el("span", { className: "size", textContent: size }));
   }
 
-  // tray lists the units to add, each in the sizes it comes in, and the furniture: a chair goes to a table, a stool to a
-  // bar counter (hands.js, chair: what it goes with).
-  tray() {
-    const { app } = this, { catalog, edits } = app;
+  // tray lists what a kind of room has to add: a kitchen's units, each in the sizes it comes in, and its furniture, where a
+  // chair goes to a table, a stool to a bar counter (hands.js, chair: what it goes with); another room's things of
+  // furniture.yaml. What of each kind it offers is the server's to say (space.models).
+  tray({ planner, models }) {
+    const { app } = this, { catalog, edits } = app, offered = (kind) => offeredOf(catalog, { models }, kind);
     const titled = (name, ...parts) => el("div", { className: "tray-group" }, el("h3", { textContent: name }), parts), grid = (tiles) => el("div", { className: "tray" }, tiles);
     const zone = (kind) => catalog.appliances.find((a) => a.key === kind).value.zone;
     const unit = (kind) => {
@@ -94,31 +106,47 @@ export class Panel {
       const { width, depth } = optionOf(catalog, kind, model), what = { name, kind, model, table };
       return this.tile(glyph, `${mm(width)}×${mm(depth)}`, what, `${name}: drag it onto the floor, or click to put it where there is room`, () => app.tell(edits.addItems(what)));
     };
-    const smalls = (catalog.appliances.find((a) => a.key === "small")?.value.options ?? []).map((option) => {
+    const smalls = offered("small").map((option) => {
       const { id: model, name, width, depth, height } = option, what = { name, kind: "small", model };
       return this.tile(smallGlyph(option), `${mm(width)}×${mm(depth)}`, what, `${name}, ${mm(width)} × ${mm(depth)} × ${mm(height)} mm: drag it onto a worktop, a table or a shelf, or click to put it where there is room`,
         () => app.tell(edits.addItems({ kind: "small", model }, null, false, app.selection)));
     });
+    // A thing of furniture.yaml: a click puts it where the planner finds the best place for it (Edits.addThing).
+    const thing = (option) => {
+      const { id: model, name, width, depth, height, stand } = option, hangs = stand === "wall", what = { name, kind: "piece", model };
+      return this.tile(pieceGlyph(option), `${mm(width)}×${mm(hangs ? height : depth)}`, what, `${name}, ${mm(width)} × ${mm(depth)} × ${mm(height)} mm: drag it ${hangs ? "onto a wall" : "into the room"}, or click to put it where there is room`,
+        () => app.tell(edits.addThing(() => ({ kind: "piece", model }), app.selection)));
+    };
     const [{ id: bench }] = optionsOf(catalog, "bench"), { chair, bar } = catalog.kitchen, named = (key) => className(catalog, key);
     const seat = (glyph, size, kind, text) => this.tile(glyph, size, { name: named(SEATS[kind].seat), chair: kind }, text, () => app.tell(edits.addChair(edits.tableNear(app.selection, kind), null, kind)));
     // The sockets and switches, single ones, then the blocks of them the catalog has (rooms.yaml).
     const plate = (name, glyph, kind, width, gangs = null) => this.tile(glyph, `${mm(width)}×${mm(catalog.openings[kind].height)}`, { name, plate: kind, gangs },
-      `${name}: drag it onto a wall, or click to put it ${kind === "switch" ? "by the door" : "over the worktop"}${app.served.frames[kind] ? ". What is in its frame is yours to change after" : ""}`, () => app.addOpening(kind, gangs));
+      `${name}: drag it onto a wall, or click to put it ${kind === "switch" ? "by the door" : planner === "kitchen" ? "over the worktop" : "where there is room"}${app.served.frames[kind] ? ". What is in its frame is yours to change after" : ""}`, () => app.addOpening(kind, gangs));
     const plates = [...app.served.openings.filter((kind) => catalog.openings[kind].clear === "plate").map((kind) => plate(catalog.openings[kind].name, inTray(OPENING_ICONS[kind], 18, 18), kind, catalog.openings[kind].width)),
       ...(catalog.blocks?.sets ?? []).map(({ name, gangs }) => plate(name, blockGlyph(gangs), gangs[0], app.served.frames[gangs[0]][gangs.length - 1], gangs))];
+    const sockets = plates.length ? [titled("Sockets and switches", grid(plates))] : [];
+    const tables = () => app.served.tables.map(({ shape, name, model }) => item(name, UNIT_GLYPHS[`table_${shape}`], "dining", model));
+    const seated = () => seat(UNIT_GLYPHS.chair, `${mm(chair.width)}×${mm(chair.depth)}`, "dining", "A chair: drag it beside a table, or click to put one more at the table selected");
+    if (planner !== "kitchen") {
+      const things = offered("piece");
+      return $("tray").replaceChildren(...catalog.groups.flatMap(({ key, value }) => {
+        const own = things.filter(({ group }) => group === key);
+        return own.length ? [titled(value, grid(own.map(thing)))] : [];
+      }), ...(models.dining?.length ? [titled("Dining", grid([...tables(), seated()]))] : []), ...(smalls.length ? [titled("On a table or a shelf", grid(smalls))] : []), ...sockets);
+    }
     $("tray").replaceChildren(...TRAY_GROUPS.map(([name, test]) => {
       const kinds = catalog.modules.filter(test);
       if (name !== "Appliances") return titled(name, grid(kinds.map(unit)));
       return titled(name, ...catalog.zones.map(({ key, value }) => el("div", { className: "tray-zone" }, el("span", { className: "caption", textContent: value }), grid(kinds.filter((k) => zone(k.holds) === key).map(unit)))));
     }), ...(smalls.length ? [titled("Small appliances", grid(smalls))] : []), titled("Furniture", grid([
-      ...app.served.tables.map(({ shape, name, model }) => item(name, UNIT_GLYPHS[`table_${shape}`], "dining", model)),
+      ...tables(),
       item(named("bench"), UNIT_GLYPHS.bench, "bench", bench),
       item("Bench and table", UNIT_GLYPHS.nook, "bench", bench, catalog.kitchen.bench.table),
-      seat(UNIT_GLYPHS.chair, `${mm(chair.width)}×${mm(chair.depth)}`, "dining", "A chair: drag it beside a table, or click to put one more at the table selected"),
+      seated(),
     ])), ...(app.served.bars.length ? [titled("Bar counters", grid([
       ...app.served.bars.map(({ shape, name, model }) => item(name, UNIT_GLYPHS[`bar_${shape}`], "bar", model)),
       seat(UNIT_GLYPHS.stool, `Ø ${mm(bar.stool.width)}`, "bar", "A bar stool: drag it beside a bar counter, or click to put one more at the counter selected"),
-    ]))] : []), ...(plates.length ? [titled("Sockets and switches", grid(plates))] : []));
+    ]))] : []), ...sockets);
   }
 
   // ---- The plan's own ------------------------------------------------------------------------------------------
@@ -132,24 +160,33 @@ export class Panel {
 
   // show brings the panel to the plan.
   show() {
-    const { app } = this, { session, catalog } = app, { spec, result } = session, { room } = spec;
+    const { app, space, words } = this, { session } = app, { spec, result } = session, { room } = spec;
     for (const [id, value] of Object.entries({ spaces: spec.space, shapes: room.shape, layouts: spec.layout })) this.chosen[id].show(value);
     this.name.show(spec.name);
     if (this.project !== session.project) this.name.reset(); // what was refused of another plan's is not this one's
     this.project = session.project;
-    $("unitsTab").textContent = catalog.spaces.find((s) => s.id === spec.space)?.name || "Units";
+    $("unitsTab").textContent = space.name;
+    if (this.shown !== space) this.tray(this.shown = space);
+    keyed($("finishes"), space.surfaces.map((key) => ({ key, make: () => app.finishes.chip(key, "finish-row", ({ right, top }) => ({ x: right + 8, y: top - 8 })) })));
+    $("arrange").title = words.arrange;
+    $("clear").title = words.clear;
     this.showSizes(room);
     this.showOpenings();
-    $("arrangeHint").textContent = spec.edited ? "Put together by hand: new sizes and openings keep your units, another room shape does not." : "Arranged by the planner, anew when the room changes, until you edit units or furniture.";
+    $("arrangeHint").textContent = spec.edited ? words.edited : "Arranged by the planner, anew when the room changes, until you move or change something in it.";
     $("notes").replaceChildren(...(result.notes || []).map((note) => el("p", { textContent: note })));
   }
 
-  // showSizes are the sizes of the room's shape and its ceiling, each project's fields its own.
+  // showSizes are the sizes of the room's shape, of one of its own the lengths of its walls, and its ceiling, each project's
+  // fields its own.
   showSizes({ shape, sizes, height }) {
-    const { catalog, edits, session: { project } } = this.app, { params } = catalog.shapes.find((s) => s.id === shape);
-    const size = (key, { label, min, max }, has, set) => ({ key: `${project}:${shape}:${key}`, show: (field) => field.show(has),
-      make: () => measure({ label, name: key, note: this.sizeNote, range: () => [min, max], commit: (value) => edits.room((spec) => set(spec.room, value)) }) });
-    keyed($("sizes"), [...params.map(({ key, value }) => size(key, value, sizes[key], (room, to) => { room.sizes[key] = to; })), size("height", catalog.height, height, (room, to) => { room.height = to; })]);
+    const { catalog, edits, session: { project, layout } } = this.app, { params, free } = this.space.shapes.find((s) => s.id === shape);
+    const size = (key, { label, min, max, title }, has, commit) => ({ key: `${project}:${shape}:${key}`, show: (field) => field.show(has),
+      make: () => measure({ label, title, name: key, note: this.sizeNote, range: () => [min, max], commit }) });
+    const set = (change) => (value) => edits.room((spec) => change(spec.room, value));
+    const walls = !free ? [] : layout.walls.map(({ length }, index) => size(`wall:${index}`, { label: layout.name({ type: "wall", index }), min: free.wall, max: layout.free.longest, title: "The wall after it goes along as it is turned" },
+      length, (value) => edits.reshape({ type: "wall", index }, (lay, at) => wallLong(lay.outline, at.index, value))));
+    keyed($("sizes"), [...walls, ...params.map(({ key, value }) => size(key, value, sizes[key], set((room, to) => { room.sizes[key] = to; }))), size("height", catalog.height, height, set((room, to) => { room.height = to; }))]);
+    $("shapeHint").hidden = !layout.free;
     this.sizeNote.show();
   }
 

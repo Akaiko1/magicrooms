@@ -70,6 +70,7 @@ type Summary struct {
 	Upper    int     `json:"upper"`    // wall cabinets and shelves, hood cabinets among them
 	Tall     int     `json:"tall"`     // tall units and freestanding appliances
 	Triangle float64 `json:"triangle"` // its legs together, 0 without one
+	Free     float64 `json:"free"`     // the floor nothing of the furniture or the units stands on
 }
 
 // Analysis is where everything of a plan stands and what of the planning rules it breaks.
@@ -84,6 +85,7 @@ type Analysis struct {
 	Benches  []Bench      `json:"benches"`
 	Bars     []Bar        `json:"bars"`
 	Smalls   []Small      `json:"smalls"`
+	Pieces   []Stood      `json:"pieces"` // the things of furniture.yaml
 	Checks   []Check      `json:"checks"`
 	Summary  Summary      `json:"summary"`
 	Keepouts []Keepout    `json:"keepouts"` // what the doors, arches, windows and radiators keep clear
@@ -94,6 +96,7 @@ type Analysis struct {
 
 	ceiling   float64 // how high it is
 	wallGap   float64 // the farthest a unit's back stands off its wall (sizes.wall_gap): of one standing free, too (Against)
+	toWall    float64 // the farthest a thing of furniture.yaml does (its rules.to_wall: StandsAt)
 	furniture []piece // the tables, the chairs, the benches, the bar counters and the stools where they stand, by item
 }
 
@@ -102,8 +105,8 @@ func Analyse(cat *catalog.Catalog, spec *Spec) *Analysis {
 	walls := Walls(spec.Room)
 	// Lists stay lists when empty: the page reads them as such.
 	a := &Analysis{Outline: Outline(spec.Room), Walls: walls, Keepouts: keepouts(cat, spec, walls),
-		ceiling: spec.Room.Height, wallGap: cat.Kitchen.Sizes.WallGap,
-		Lines: []Line{}, Placed: []Placed{}, Uppers: []Placed{}, Dining: []Dining{}, Benches: []Bench{}, Bars: []Bar{}, Smalls: []Small{}, Checks: []Check{}, Names: []string{}}
+		ceiling: spec.Room.Height, wallGap: cat.Kitchen.Sizes.WallGap, toWall: cat.Rules.ToWall,
+		Lines: []Line{}, Placed: []Placed{}, Uppers: []Placed{}, Dining: []Dining{}, Benches: []Bench{}, Bars: []Bar{}, Smalls: []Small{}, Pieces: []Stood{}, Checks: []Check{}, Names: []string{}}
 	for _, o := range spec.Room.Openings {
 		a.Names = append(a.Names, o.Named(cat))
 	}
@@ -135,7 +138,11 @@ func Analyse(cat *catalog.Catalog, spec *Spec) *Analysis {
 	a.checkOpenings(cat, spec)
 	a.checkFit(cat, spec)
 	a.checkSills(cat, spec)
-	a.checkAppliances(cat, spec)
+	if spec.kitchen() {
+		a.checkAppliances(cat, spec)
+	} else {
+		a.checkWants(cat, spec)
+	}
 	a.checkTriangle(cat)
 	a.checkLandings(cat)
 	a.checkAisles(cat, spec)
@@ -164,6 +171,7 @@ func Analyse(cat *catalog.Catalog, spec *Spec) *Analysis {
 	if a.Triangle != nil {
 		a.Summary.Triangle = a.Triangle.Total
 	}
+	a.Summary.Free = a.bare(cat)
 	return a
 }
 
@@ -251,7 +259,11 @@ func (a *Analysis) checkRoom(cat *catalog.Catalog, spec *Spec) {
 	if area := a.Outline.Area(); closed(a.Walls) && area > 0 {
 		a.Summary.Area = area
 	} else {
-		a.note(Error, "room", 0.5, "The cut-out does not fit the room: its walls run into others")
+		what := "The cut-out does not fit the room: its walls run into others"
+		if spec.Room.Shape == catalog.ShapeCustom {
+			what = "The walls of the room run into one another"
+		}
+		a.note(Error, "room", 0.5, "%s", what)
 	}
 	for i, opening := range spec.Room.Openings {
 		if wrong := cat.Openings[opening.Kind].Wrong(opening.Sill, opening.Height); wrong != "" {
@@ -308,9 +320,12 @@ func (a *Analysis) checkOpenings(cat *catalog.Catalog, spec *Spec) {
 			}
 		}
 	}
-	// Behind an inside corner two niches may meet at the same heights; none comes into the room, as behind each wall of
-	// every shape is out of it.
+	// Behind an inside corner two niches may meet at the same heights, and behind a wall with another part of the room on
+	// its other side one may come out there.
 	for k, n := range niches {
+		if hole := n.recess(a.Walls).Grow(-Touching).Corners(); a.Outline.Meets(hole[:]) {
+			a.about(n.Opening, spec.Room.Openings[n.Opening], a.note(Error, "openings", 0.5, "%s goes through its wall into the room behind it", a.openingNamed(cat, spec, n.Opening)))
+		}
 		for _, other := range niches[:k] {
 			if other.Wall != n.Wall && geom.Shares(n.Z0, n.Z1, other.Z0, other.Z1) && geom.RectsOverlap(n.recess(a.Walls).Grow(-Touching), other.recess(a.Walls).Grow(-Touching)) {
 				a.about(n.Opening, spec.Room.Openings[n.Opening], a.note(Error, "openings", 0.5, "%s goes into %s behind the corner", a.openingNamed(cat, spec, n.Opening), a.theOpening(cat, spec, other.Opening))).With = refOpening(other.Opening)
@@ -951,7 +966,7 @@ func (a *Analysis) checkBoilers(cat *catalog.Catalog) {
 }
 
 // checkWays warns of an arch with too little left to walk through it: of its width, what the units and the furniture (but
-// the chairs and stools, which move) and the radiators within as much of the wall as one wants (kitchen.yaml,
+// the chairs, the stools and what else moves) and the radiators within as much of the wall as one wants (kitchen.yaml,
 // rules.arch_way) leave, side by side. What stands further into the room one walks round.
 func (a *Analysis) checkWays(cat *catalog.Catalog, spec *Spec) {
 	way := cat.Kitchen.Rules.ArchWay
@@ -964,7 +979,7 @@ func (a *Analysis) checkWays(cat *catalog.Catalog, spec *Spec) {
 		there = append(there, standing{refUnit(unit), unit.bodies()})
 	}
 	for _, p := range a.furniture {
-		if p.chair < 0 {
+		if p.chair < 0 && (p.stood == nil || !p.stood.Made.Moves) {
 			there = append(there, standing{refItem(p.item), p.bodies(cat)})
 		}
 	}
@@ -1001,8 +1016,17 @@ func (a *Analysis) checkWays(cat *catalog.Catalog, spec *Spec) {
 }
 
 // wrong says whether the plan has an error in it.
-func (a *Analysis) wrong() bool {
-	return slices.ContainsFunc(a.Checks, func(c Check) bool { return c.Severity == Error })
+func (a *Analysis) wrong() bool { return a.errors() > 0 }
+
+// errors is how many things are wrong in the plan.
+func (a *Analysis) errors() int {
+	n := 0
+	for _, check := range a.Checks {
+		if check.Severity == Error {
+			n += check.Count
+		}
+	}
+	return n
 }
 
 // Score is how badly the plan breaks the rules: what the arrangement keeps low. The advice on sockets and switches
@@ -1010,16 +1034,21 @@ func (a *Analysis) wrong() bool {
 func (a *Analysis) Score() float64 {
 	score := 0.0
 	for _, check := range a.Checks {
-		if check.Rule == plateAdvice {
-			continue
-		}
-		weight := 10.0
-		if check.Severity == Error {
-			weight = 1000
-		}
-		score += weight * (1 + 4*check.excess)
+		score += check.weight()
 	}
 	return score
+}
+
+// weight is how much of the score one check is.
+func (check Check) weight() float64 {
+	weight := 10.0
+	switch {
+	case check.Rule == plateAdvice:
+		return 0
+	case check.Severity == Error:
+		weight = 1000
+	}
+	return weight * (1 + 4*check.excess)
 }
 
 func mm(metres float64) string { return fmt.Sprintf("%d mm", int(math.Round(metres*1000))) }

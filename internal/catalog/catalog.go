@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -41,6 +42,8 @@ type Catalog struct {
 	Openings      map[string]OpeningKind `json:"openings"`
 	Blocks        *Blocks                `json:"blocks"` // nil in a catalog of an earlier version: the planner offers none
 	Spaces        []Space                `json:"spaces"`
+	Groups        Ordered[string]        `json:"groups"` // the names of the tray's headings the furniture is under (furniture.yaml)
+	Rules         FurnitureRules         `json:"rules"`  // furniture.yaml's
 	// ItemSurfaces are the finished surfaces each kind of furniture shows (set on loading: ItemSurfaces).
 	ItemSurfaces map[string][]string `json:"item_surfaces"`
 	classByKey   map[string]Class
@@ -541,13 +544,6 @@ const (
 // OnFloor says whether a module of the row stands on the floor.
 func OnFloor(row string) bool { return row != RowWall }
 
-// Space is a kind of room the planner plans (spaces.yaml).
-type Space struct {
-	ID    string `yaml:"id" json:"id"`
-	Name  string `yaml:"name" json:"name"`
-	Ready bool   `yaml:"ready" json:"ready"`
-}
-
 // ApplianceKind is one kind of appliance, the kitchen zone it belongs to and its models (appliances.yaml).
 type ApplianceKind struct {
 	Zone    string      `yaml:"zone" json:"zone,omitempty"`
@@ -574,7 +570,7 @@ type Appliance struct {
 	Freezer     bool   `yaml:"-" json:"freezer,omitempty"`
 	Bowls       int    `yaml:"bowls" json:"bowls,omitempty"`
 	Seats       int    `yaml:"seats" json:"seats,omitempty"`
-	Shape       string `yaml:"shape" json:"shape,omitempty"` // a table's (TableShapes), a bar counter's (BarShapes) or a small appliance's (SmallShapes)
+	Shape       string `yaml:"shape" json:"shape,omitempty"` // a table's (TableShapes), a bar counter's (BarShapes), a small appliance's (SmallShapes) or a piece's (PieceShapes)
 	// A bar counter's: an L-shaped one's other arm, from its back to the end; the legs it stands on and their kind
 	// (kitchen.yaml, bar.legs).
 	Side float64 `yaml:"side" json:"side,omitempty"`
@@ -583,6 +579,11 @@ type Appliance struct {
 	// A small appliance's: the material its body is drawn with (materials.yaml), and the air its maker wants round it.
 	Body string `yaml:"body" json:"body,omitempty"`
 	Air  Air    `yaml:"air" json:"air"`
+	// The spaces something that stands on another, or a thing of furniture.yaml, is offered in (none: the kitchen), and its
+	// point class (none: its kind's, ItemClass).
+	Spaces []string `yaml:"spaces" json:"spaces,omitempty"`
+	Class  string   `yaml:"class" json:"class,omitempty"`
+	Piece  `yaml:",inline"`
 }
 
 // Air is how much room a small appliance's maker wants left free over it, behind it and at each side of it while it
@@ -658,10 +659,14 @@ func (m Material) Alpha() float64 {
 
 // Surface is a surface the form finishes (materials.yaml, finishes).
 type Surface struct {
-	Name    string `yaml:"name" json:"name"`
-	Use     string `yaml:"use" json:"use"`
-	Default Finish `yaml:"default" json:"default"`
+	Name    string   `yaml:"name" json:"name"`
+	Use     string   `yaml:"use" json:"use"`
+	Also    []string `yaml:"also" json:"also,omitempty"` // other uses whose textures suit it
+	Default Finish   `yaml:"default" json:"default"`
 }
+
+// Takes says whether a texture for a use suits the surface.
+func (s Surface) Takes(use string) bool { return use == s.Use || slices.Contains(s.Also, use) }
 
 // Finish is a texture of textures.yaml, a plain colour, or both: the texture recoloured.
 type Finish struct {
@@ -696,6 +701,23 @@ type Shape struct {
 	Name     string           `yaml:"name" json:"name"`
 	Params   Ordered[Param]   `yaml:"params" json:"params"`
 	Openings []DefaultOpening `yaml:"openings" json:"openings"`
+	// Free is a shape of its own's (ShapeCustom), which has corners in place of sizes.
+	Free *Free `yaml:"free" json:"free,omitempty"`
+}
+
+// ShapeCustom is the shape of a room whose corners are put where they are by hand.
+const ShapeCustom = "custom"
+
+// MostWalls is how many walls a room may have at most: as many as the 3D view can cut away one by one.
+const MostWalls = 24
+
+// Free is what the corners of a room of a shape of its own may be: how many ([fewest, most]), how short a wall, how sharp a
+// corner (degrees), and how far across the room, along its width and its depth.
+type Free struct {
+	Corners [2]int  `yaml:"corners" json:"corners"`
+	Wall    float64 `yaml:"wall" json:"wall"`
+	Angle   float64 `yaml:"angle" json:"angle"`
+	Across  float64 `yaml:"across" json:"across"`
 }
 
 // Param is a size a shape takes, with the form's label, default and range.
@@ -711,6 +733,7 @@ type DefaultOpening struct {
 	Kind   string  `yaml:"kind" json:"kind"`
 	Wall   int     `yaml:"wall" json:"wall"`
 	Offset float64 `yaml:"offset" json:"offset"`
+	Swing  string  `yaml:"swing" json:"swing,omitempty"` // a door's that opens out of the room: out
 }
 
 // OpeningKind is what can stand in a wall: a door, an arch, a window, a radiator, a water riser, a niche, a socket or a
@@ -877,31 +900,34 @@ var (
 	// barClasses are the classes of a bar counter and its stools, wanted where the catalog has bar counters.
 	barClasses = []string{"bar", "stool"}
 	// SmallShapes are what a small appliance may look like, each drawn its own way (scene: smalls).
-	SmallShapes = []string{"basket", "oven", "lid", "pot", "jug", "blender", "toaster", "coffee", "mixer"}
+	SmallShapes = []string{"basket", "oven", "lid", "pot", "jug", "blender", "toaster", "coffee", "mixer", "lamp", "vase"}
 	codeModules = []string{"drawers", "doors", "sink", "cooking", "dishwasher", "washer", "corner", "filler",
 		"pantry", "oven_column", "fridge_column", "fridge", "cooker", "wall_cabinet", "wall_shelf", "hood_cabinet",
 		"chimney_hood", "cooking_oven", "oven_microwave_column", "microwave_cabinet", "boiler"}
-	// codeSpaces are the spaces the planner can plan.
-	codeSpaces = []string{"kitchen"}
 	// ApplianceKinds are the kinds of appliance, in the order of the form.
 	ApplianceKinds = []string{"fridge", "hob", "oven", "microwave", "hood", "sink", "dishwasher", "washer", "boiler", KindDining, KindBench}
 	codeMaterials  = []string{"carcass", "plinth", "steel", "black_glass", "window_glass", "enamel", "frame",
 		"door_leaf", "radiator", "pipe", "ceiling", "chair"}
 	// smallMaterials are those the parts of the small appliances are drawn with, wanted where the catalog has them.
 	smallMaterials = []string{"dark_plastic"}
-	// SurfaceKeys are the finished surfaces.
-	SurfaceKeys = []string{"walls", "floor", "fronts", "wall_fronts", "worktop", "backsplash", "table", "panels"}
+	// shapeMaterials are those one shape of them alone is drawn with, wanted where the catalog has one of it.
+	shapeMaterials = map[string]string{"lamp": "lampshade", "vase": "leaves"}
+	// SurfaceKeys are the finished surfaces, kitchenSurfaces those of a kitchen: a catalog has these whatever rooms it has.
+	kitchenSurfaces = []string{"walls", "floor", "fronts", "wall_fronts", "worktop", "backsplash", "table", "panels"}
+	SurfaceKeys     = append(slices.Clone(kitchenSurfaces), "wood", "upholstery", "bedding", "rug")
 	// ItemSurfaces are the finished surfaces each kind of furniture shows, as the 3D view draws it: a table's and a
-	// bench's wood, a bar counter's top in the worktop's finish and its end panels; a small appliance is as it is made.
-	ItemSurfaces = map[string][]string{KindDining: {"table"}, KindBench: {"table"}, KindBar: {"worktop", "panels"}, KindSmall: {}}
+	// bench's wood, a bar counter's top in the worktop's finish and its end panels; a small appliance is as it is made, a
+	// thing of furniture.yaml shows what its model says (Piece.Shows).
+	ItemSurfaces = map[string][]string{KindDining: {"table"}, KindBench: {"table"}, KindBar: {"worktop", "panels"}, KindSmall: {}, KindPiece: {}}
 	// TextureUses are what a texture can be for.
-	TextureUses = []string{"wallpaper", "front", "worktop", "floor", "backsplash"}
+	TextureUses = []string{"wallpaper", "front", "worktop", "floor", "backsplash", "fabric"}
 	// ShapeParams are the sizes each shape takes.
 	ShapeParams = map[string][]string{
 		"rectangle": {"width", "depth"},
 		"l_shape":   {"width", "depth", "cut_width", "cut_depth"},
 		"niche":     {"width", "depth", "cut_width", "cut_depth", "cut_offset"},
 		"chamfer":   {"width", "depth", "cut_width"},
+		ShapeCustom: {},
 	}
 	// ShapeWalls is how many walls each shape has.
 	ShapeWalls = map[string]int{"rectangle": 4, "l_shape": 6, "niche": 8, "chamfer": 5}
@@ -920,9 +946,11 @@ const (
 	TexturesFile   = "textures.yaml"
 	RoomsFile      = "rooms.yaml"
 	SpacesFile     = "spaces.yaml"
+	FurnitureFile  = "furniture.yaml"
 )
 
-// Load reads and checks the catalog folder. textures.yaml may be missing: the finishes are then colours.
+// Load reads and checks the catalog folder. textures.yaml may be missing: the finishes are then colours; furniture.yaml
+// too, as before there were rooms but the kitchen.
 func Load(dir string) (*Catalog, error) {
 	cat := &Catalog{Dir: dir}
 	var classes struct {
@@ -954,6 +982,7 @@ func Load(dir string) (*Catalog, error) {
 	var spaces struct {
 		Spaces []Space `yaml:"spaces"`
 	}
+	var furniture furnitureFile
 	for _, file := range []struct {
 		name     string
 		into     any
@@ -961,7 +990,7 @@ func Load(dir string) (*Catalog, error) {
 	}{
 		{ClassesFile, &classes, false}, {KitchenFile, &cat.Kitchen, false}, {ModulesFile, &modules, false},
 		{AppliancesFile, &appliances, false}, {MaterialsFile, &materials, false}, {TexturesFile, &textures, true},
-		{RoomsFile, &rooms, false}, {SpacesFile, &spaces, false},
+		{RoomsFile, &rooms, false}, {SpacesFile, &spaces, false}, {FurnitureFile, &furniture, true},
 	} {
 		if err := readStrict(filepath.Join(dir, file.name), file.into); err != nil {
 			if file.optional && errors.Is(err, fs.ErrNotExist) {
@@ -981,7 +1010,8 @@ func Load(dir string) (*Catalog, error) {
 		cat.Shapes[i].Openings = append([]DefaultOpening{}, cat.Shapes[i].Openings...)
 	}
 	for _, check := range []func() error{cat.checkClasses, cat.checkKitchen, cat.checkModules, cat.checkAppliances,
-		cat.checkModels, cat.checkArrangeUnits, cat.checkMaterials, cat.checkTextures, cat.checkFinishes, cat.checkRooms, cat.checkSpaces} {
+		cat.checkModels, cat.checkArrangeUnits, cat.checkMaterials, cat.checkTextures, cat.checkFinishes, cat.checkRooms,
+		func() error { return cat.checkFurnitureFile(furniture) }, cat.checkSpaces} {
 		if err := check(); err != nil {
 			return nil, err
 		}
@@ -1526,6 +1556,9 @@ func (cat *Catalog) checkAppliances() error {
 				return fileError(AppliancesFile, key, "an id no other option has and a name are required")
 			}
 			ids[option.ID] = true
+			if !reflect.DeepEqual(option.Piece, Piece{}) || kind != KindSmall && (option.Class != "" || option.Spaces != nil) {
+				return fileError(AppliancesFile, key, "%s says what a thing of %s does", option.ID, FurnitureFile)
+			}
 			if kind == "hood" {
 				continue
 			}
@@ -1609,6 +1642,14 @@ func (cat *Catalog) checkOption(kind, key string, option Appliance) error {
 		if _, ok := cat.Materials[option.Body]; !ok {
 			return fileError(AppliancesFile, key+".body", "%q is not a material of %s", option.Body, MaterialsFile)
 		}
+		if _, ok := cat.classByKey[option.Class]; option.Class != "" && !ok {
+			return fileError(AppliancesFile, key+".class", "%q is not a class of %s", option.Class, ClassesFile)
+		}
+		if option.Spaces != nil {
+			if err := cat.checkSpacesOf(AppliancesFile, key+".spaces", option.Spaces); err != nil {
+				return err
+			}
+		}
 		if option.Shape == "basket" && option.Doors != 1 && option.Doors != 2 {
 			return fileError(AppliancesFile, key+".doors", "%d: 1 or 2 baskets", option.Doors)
 		}
@@ -1628,10 +1669,11 @@ func (cat *Catalog) checkOption(kind, key string, option Appliance) error {
 	return nil
 }
 
-// Furniture says whether a kind of appliances.yaml is an item of a plan: a table, a bench, a bar counter or a small
-// appliance.
+// Furniture says whether a kind of appliance is an item of a plan: a table, a bench, a bar counter, a small appliance or
+// a thing of furniture.yaml.
 func Furniture(kind string) bool {
-	return kind == KindDining || kind == KindBench || kind == KindBar || kind == KindSmall
+	_, ok := ItemSurfaces[kind]
+	return ok
 }
 
 // Smalls says whether the catalog has small appliances.
@@ -1872,6 +1914,14 @@ func (cat *Catalog) checkMaterials() error {
 	need := codeMaterials
 	if cat.Smalls() {
 		need = append(slices.Clip(need), smallMaterials...)
+		for _, small := range cat.Appliances.Values[KindSmall].Options {
+			if name, ok := shapeMaterials[small.Shape]; ok {
+				need = append(need, name)
+			}
+		}
+	}
+	if slices.ContainsFunc(cat.Spaces, func(space Space) bool { return space.Ready && space.Planner == PlannerFurniture }) {
+		need = append(slices.Clip(need), pieceMaterials...)
 	}
 	for _, name := range need {
 		if _, ok := cat.Materials[name]; !ok {
@@ -1941,10 +1991,15 @@ func (cat *Catalog) checkFinishes() error {
 	for _, key := range SurfaceKeys {
 		surface, ok := cat.Finishes.Values[key]
 		if !ok {
+			if !slices.Contains(kitchenSurfaces, key) { // wanted where a room shows it (checkSpace)
+				continue
+			}
 			return fileError(MaterialsFile, "finishes", "the surface %q is missing", key)
 		}
-		if err := oneOf(MaterialsFile, "finishes."+key+".use", surface.Use, TextureUses); err != nil {
-			return err
+		for _, use := range append([]string{surface.Use}, surface.Also...) {
+			if err := oneOf(MaterialsFile, "finishes."+key+".use", use, TextureUses); err != nil {
+				return err
+			}
 		}
 		if err := cat.CheckFinish(key, surface.Default); err != nil {
 			return fileError(MaterialsFile, "finishes."+key+".default", "%v", err)
@@ -1965,8 +2020,8 @@ func (cat *Catalog) CheckFinish(surface string, finish Finish) error {
 		if !ok {
 			return fmt.Errorf("%q is not a texture of %s", finish.Texture, TexturesFile)
 		}
-		if use := cat.Finishes.Values[surface].Use; texture.Use != use {
-			return fmt.Errorf("the texture %q is for %s, the surface takes %s", finish.Texture, texture.Use, use)
+		if takes := cat.Finishes.Values[surface]; !takes.Takes(texture.Use) {
+			return fmt.Errorf("the texture %q is for %s, the surface takes %s", finish.Texture, texture.Use, takes.Use)
 		}
 		if finish.Colour == "" {
 			return nil
@@ -1977,6 +2032,28 @@ func (cat *Catalog) CheckFinish(surface string, finish Finish) error {
 
 // IsColour says whether a text is a colour #rrggbb.
 func IsColour(text string) bool { return hexColour.MatchString(text) }
+
+// checkFree: a shape of its own, and no other, says what its corners may be.
+func checkFree(key string, shape Shape) error {
+	free := shape.Free
+	if (free != nil) != (shape.ID == ShapeCustom) {
+		return fileError(RoomsFile, key+".free", "a shape %s has it, and no other", ShapeCustom)
+	}
+	if free == nil {
+		return nil
+	}
+	switch {
+	case free.Corners[0] < 3 || free.Corners[1] < free.Corners[0] || free.Corners[1] > MostWalls:
+		return fileError(RoomsFile, key+".free.corners", "%d to %d: the fewest and the most, from 3 to %d", free.Corners[0], free.Corners[1], MostWalls)
+	case !(free.Angle > 0 && free.Angle < 60):
+		return fileError(RoomsFile, key+".free.angle", "%g: above 0 and under 60 degrees", free.Angle)
+	case !(free.Wall > 0 && free.Wall < free.Across):
+		return fileError(RoomsFile, key+".free.wall", "%g: above 0 and under how far across the room may be, %g", free.Wall, free.Across)
+	case len(shape.Openings) > 0:
+		return fileError(RoomsFile, key+".openings", "a new one starts as the first shape with sizes, with that one's")
+	}
+	return nil
+}
 
 func (cat *Catalog) checkRooms() error {
 	ids := map[string]bool{}
@@ -1995,21 +2072,15 @@ func (cat *Catalog) checkRooms() error {
 				return err
 			}
 		}
-		for j, opening := range shape.Openings {
-			okey := fmt.Sprintf("%s.openings[%d]", key, j)
-			if err := oneOf(RoomsFile, okey+".kind", opening.Kind, OpeningKeys); err != nil {
-				return err
-			}
-			if opening.Wall < 0 || opening.Wall >= ShapeWalls[shape.ID] {
-				return fileError(RoomsFile, okey+".wall", "%d: the shape has walls 0 to %d", opening.Wall, ShapeWalls[shape.ID]-1)
-			}
-			if opening.Offset < 0 {
-				return fileError(RoomsFile, okey+".offset", "%g: 0 or more", opening.Offset)
-			}
+		if err := checkFree(key, shape); err != nil {
+			return err
+		}
+		if err := cat.checkDefaults(RoomsFile, key, shape.ID, shape.Openings); err != nil {
+			return err
 		}
 	}
-	if len(cat.Shapes) == 0 {
-		return fileError(RoomsFile, "shapes", "at least one shape is required")
+	if !slices.ContainsFunc(cat.Shapes, func(shape Shape) bool { return shape.Free == nil }) {
+		return fileError(RoomsFile, "shapes", "at least one shape with sizes is required")
 	}
 	if err := checkParam("height", cat.Height); err != nil {
 		return err
@@ -2180,21 +2251,21 @@ func RGB(hex string) [3]float64 {
 
 func near(a, b float64) bool { return a-b < 1e-6 && b-a < 1e-6 }
 
-func (cat *Catalog) checkSpaces() error {
-	ids := map[string]bool{}
-	for i, space := range cat.Spaces {
-		key := fmt.Sprintf("spaces[%d]", i)
-		if space.ID == "" || space.Name == "" || ids[space.ID] {
-			return fileError(SpacesFile, key, "an id no other space has and a name are required")
+// checkDefaults: what a new room of a shape has in its walls.
+func (cat *Catalog) checkDefaults(file, key, shape string, openings []DefaultOpening) error {
+	for j, opening := range openings {
+		okey := fmt.Sprintf("%s.openings[%d]", key, j)
+		if err := oneOf(file, okey+".kind", opening.Kind, OpeningKeys); err != nil {
+			return err
 		}
-		ids[space.ID] = true
-		if space.Ready && !slices.Contains(codeSpaces, space.ID) {
-			return fileError(SpacesFile, key+".ready", "the planner cannot plan a %s yet: %s", space.ID, strings.Join(codeSpaces, ", "))
+		if opening.Wall < 0 || opening.Wall >= ShapeWalls[shape] {
+			return fileError(file, okey+".wall", "%d: the shape has walls 0 to %d", opening.Wall, ShapeWalls[shape]-1)
 		}
-	}
-	for _, id := range codeSpaces {
-		if !ids[id] {
-			return fileError(SpacesFile, "spaces", "the space %q is missing: the planner plans it", id)
+		if opening.Offset < 0 {
+			return fileError(file, okey+".offset", "%g: 0 or more", opening.Offset)
+		}
+		if opening.Swing != "" && (opening.Swing != SwingOut || opening.Kind != "door") {
+			return fileError(file, okey+".swing", "%q: %s for a door that opens out of the room, or left out", opening.Swing, SwingOut)
 		}
 	}
 	return nil

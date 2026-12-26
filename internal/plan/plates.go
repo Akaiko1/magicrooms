@@ -93,7 +93,7 @@ const plateAdvice = "plates"
 // (plugged; a block with a switch in it is held to be a switch); nor is a switch where a door's leaf opening into the room stands before it (behindLeaf). One that nothing
 // covers whole (all the parts of one thing before it together: whole), in the open over a sink's or a hob's worktop,
 // keeps its distance along their wall from the cut-out (rules.socket_to_sink, socket_to_hob). A unit of the wall round a
-// corner stands before one by its side too.
+// corner stands before one by its side too. One near a bath or a shower keeps its distance from it (wetNear).
 func (a *Analysis) checkPlates(cat *catalog.Catalog, spec *Spec) {
 	rules := cat.Kitchen.Rules
 	for i, o := range spec.Room.Openings {
@@ -103,6 +103,9 @@ func (a *Analysis) checkPlates(cat *catalog.Catalog, spec *Spec) {
 		switched := slices.Contains(Gangs(o), "switch")
 		s0, s1, z0, z1 := o.Offset, o.Offset+o.Width, o.Sill, o.Sill+o.Height
 		line, face := wallLine(a.Walls[o.Wall]), -Recessed(cat, spec.Room, i)
+		if wet, off := a.wetNear(cat, line, s0, s1, face, z0); wet != nil {
+			a.about(i, o, a.note(Warning, plateAdvice, cat.Rules.SocketToWet-off, "%s is %s from the %s: %s or more keeps it from the water", a.openingNamed(cat, spec, i), mm(off), wet.name, mm(cat.Rules.SocketToWet))).With = refItem(wet.item)
+		}
 		before := []body{rectBody(line.Rect(s0, s1, face, a.wallGap), z0, z1)}
 		covered, warned := false, false // covered whole by one thing; said to be out of reach
 		for _, thing := range a.standing(cat) {
@@ -164,15 +167,16 @@ type stander struct {
 	unit   *Placed
 }
 
-// standing are what may stand before a socket or a switch: the units (solid), then the bar counters and the corner
-// benches, fixed where they stand; a table, a chair or a stool is moved away.
+// standing are what may stand before a socket or a switch: the units (solid), then the bar counters, the corner benches
+// and the furniture that hides what is behind it (furniture.yaml, hides), fixed where they stand; a table, a chair or a
+// stool is moved away.
 func (a *Analysis) standing(cat *catalog.Catalog) []stander {
 	var out []stander
 	for _, unit := range a.units() {
 		out = append(out, stander{lower(unit.Name), refUnit(unit), unit.solid(cat), unit})
 	}
 	for _, p := range a.furniture {
-		if p.name == barPiece || p.name == "bench" {
+		if p.bar() || p.is(benchPiece) || p.stood != nil && p.stood.Made.Hides {
 			out = append(out, stander{p.name, refItem(p.item), p.bodies(cat), nil})
 		}
 	}

@@ -33,7 +33,7 @@ func arranged(t *testing.T, layout string) (*catalog.Catalog, *plan.Spec, *plan.
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec, err := plan.NewSpec(cat, "rectangle")
+	spec, err := plan.NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,6 +41,34 @@ func arranged(t *testing.T, layout string) (*catalog.Catalog, *plan.Spec, *plan.
 	plan.Arrange(cat, spec)
 	a := plan.Analyse(cat, spec)
 	return cat, spec, a, scene.Build(cat, spec, a)
+}
+
+// room is a room of a kind as it is arranged, its corners given or as it comes with none.
+func room(space string, outline geom.Polygon) func(*testing.T) (*catalog.Catalog, *plan.Spec, *plan.Analysis, *scene.Scene) {
+	return func(t *testing.T) (*catalog.Catalog, *plan.Spec, *plan.Analysis, *scene.Scene) {
+		cat, _, _, _ := kitchen(t)
+		shape := "rectangle"
+		if outline != nil {
+			shape = catalog.ShapeCustom
+		}
+		spec, err := plan.NewSpec(cat, space, shape)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outline != nil {
+			spec.Room.Outline = outline
+			for i, wall := range plan.Walls(spec.Room) { // a door, and a window across, as wide as their walls let them be
+				if i < len(spec.Room.Openings) {
+					o := &spec.Room.Openings[i]
+					o.Wall, o.Width = i, math.Min(o.Width, wall.Length-0.1)
+					o.Offset = (wall.Length - o.Width) / 2
+				}
+			}
+		}
+		plan.Arrange(cat, spec)
+		a := plan.Analyse(cat, spec)
+		return cat, spec, a, scene.Build(cat, spec, a)
+	}
 }
 
 // The GLB keeps to glTF 2.0: its chunks, buffer views inside the buffer, accessors inside their views,
@@ -401,9 +429,20 @@ func TestDrawings(t *testing.T) {
 			a = plan.Analyse(cat, spec)
 			return cat, spec, a, scene.Build(cat, spec, a)
 		}, nil},
+		// Rooms of furniture: arranged, their things drawn on the plan and at their walls, one of the walls' own at any angle.
+		{"a bathroom", room("bathroom", nil), []string{`<title>Bathtub<`, `<title>Mirror<`, `<title>Heated towel rail<`}},
+		{"a living room of its own shape", room("living_room", geom.Polygon{{X: 0, Y: 0}, {X: 5.2, Y: 0}, {X: 6, Y: 2.4}, {X: 4.1, Y: 4.6}, {X: 0.4, Y: 4}}), []string{`<title>Sofa<`, `<title>TV<`}},
+		{"a bedroom in a triangle", room("bedroom", geom.Polygon{{X: 0, Y: 0}, {X: 6, Y: 0}, {X: 0, Y: 5}}), []string{`<title>Double bed<`}},
+		{"a kitchen of as many walls as there may be", room(catalog.SpaceKitchen, geom.Circle(geom.Vec2{X: 3, Y: 3}, 3, catalog.MostWalls)), nil},
 	} {
 		t.Run(example.name, func(t *testing.T) { checkDrawings(t, example.build, example.want) })
 	}
+}
+
+// atWall says whether the back of a thing of furniture is at a wall, as this test reckons it.
+func atWall(w plan.Wall, piece plan.Stood) bool {
+	local := piece.Box.Origin.Sub(w.A)
+	return !piece.Lies() && math.Abs(local.Dot(w.Normal)) < 1e-6 && w.Dir.Dot(piece.Box.Dir) > 1-1e-6 && local.Dot(w.Dir) > -1e-6 && local.Dot(w.Dir) < w.Length
 }
 
 // standsAt are the walls a unit stands at, as this test reckons them: its own, and of a corner unit of two walls the one
@@ -435,12 +474,17 @@ func checkDrawings(t *testing.T, build func(*testing.T) (*catalog.Catalog, *plan
 	// A unit's distances to its wall's ends are shown when it is selected, one unit's at a time: each read with the rest.
 	units := unitDims.FindAllString(drawing, -1)
 	rest := unitDims.ReplaceAllString(drawing, "")
-	if sizes := legible(t, rest); sizes["0"] == 0 || sizes["90"] == 0 || sizes["width"] != wide || sizes["triangle"] != map[bool]int{true: 3}[a.Triangle != nil] {
+	if sizes := legible(t, rest); spec.Room.Outline == nil && (sizes["0"] == 0 || sizes["90"] == 0) || sizes["width"] != wide || sizes["triangle"] != map[bool]int{true: 3}[a.Triangle != nil] {
 		t.Errorf("sizes the plan is without: %v", sizes)
 	}
 	walled := 0 // a corner unit at two walls has its distances to the ends of both, shown together
 	for _, p := range slices.Concat(a.Placed, a.Uppers) {
 		walled += len(standsAt(a, p))
+	}
+	for _, piece := range a.Pieces {
+		if slices.ContainsFunc(a.Walls, func(w plan.Wall) bool { return atWall(w, piece) }) {
+			walled++
+		}
 	}
 	if len(units) != walled {
 		t.Errorf("%d units' distances to the walls for %d units' stretches at the walls", len(units), walled)
@@ -467,11 +511,11 @@ func checkDrawings(t *testing.T, build func(*testing.T) (*catalog.Catalog, *plan
 	if groups := strings.Count(drawing, `class="module-group"`); groups != len(a.Placed) {
 		t.Errorf("%d module groups for %d modules", groups, len(a.Placed))
 	}
-	if groups := strings.Count(drawing, `class="module-group upper-group"`); groups != len(a.Uppers) || groups == 0 {
+	if groups := strings.Count(drawing, `class="module-group upper-group"`); groups != len(a.Uppers) || groups == 0 && len(spec.Runs) > 0 {
 		t.Errorf("%d wall module groups for %d wall modules", groups, len(a.Uppers))
 	}
 	for i := range spec.Items {
-		if !regexp.MustCompile(fmt.Sprintf(`class="item( small-item)?" data-item="%d"`, i)).MatchString(drawing) {
+		if !regexp.MustCompile(fmt.Sprintf(`class="item( [a-z-]+)*" data-item="%d"`, i)).MatchString(drawing) {
 			t.Errorf("the plan does not draw the %s", spec.Items[i].Kind)
 		}
 	}
@@ -505,6 +549,12 @@ func checkDrawings(t *testing.T, build func(*testing.T) (*catalog.Catalog, *plan
 			}
 			if drawn := strings.Contains(elevation, fmt.Sprintf(`data-item="%d"><title>%s<`, bar.Item, cat.Class("bar").Name)); drawn != near {
 				t.Errorf("the elevation of wall %s draws the bar counter %v, its top at the wall %v", plan.WallName(i), drawn, near)
+			}
+		}
+		// A thing of furniture is drawn on the elevation of the wall its back is at.
+		for _, piece := range a.Pieces {
+			if atWall(a.Walls[i], piece) && !strings.Contains(elevation, fmt.Sprintf(`data-item="%d"><title>`, piece.Item)) {
+				t.Errorf("the elevation of wall %s does not draw the %s at it", plan.WallName(i), piece.Made.Name)
 			}
 		}
 		if strings.Contains(elevation, "<title>"+cat.Class("stool").Name+"<") {
@@ -813,7 +863,7 @@ func TestDocuments(t *testing.T) {
 	}
 	// Drawers' own fronts likewise, but not a backsplash of their own: the backsplash over them is the kitchen's. A click
 	// on a part of no finish changes the drawers' fronts, and nothing of a washing machine, which has none.
-	drawers, _ := plan.NewSpec(cat, "rectangle")
+	drawers, _ := plan.NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 	drawers.Room.Openings, drawers.Items = nil, nil
 	// So do the doors of a microwave cabinet, where it is high enough for one over the microwave; one too low shows
 	// none, and its own finish of them is kept but neither drawn nor listed.

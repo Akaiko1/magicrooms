@@ -46,6 +46,7 @@ export class Exporter {
   show() {
     const { cloud, session: { result, project } } = this.app, spacing = Number(this.form.elements.spacing.value), button = $("saveButton"), none = !this.formats().length;
     $("exportName").textContent = result.spec.name;
+    $("planEnding").textContent = suffixOf(this.app);
     this.project = project;
     $("cloudEstimate").textContent = cloud?.of === result ? `about ${((cloud.count * (cloud.spacing / spacing) ** 2) / 1e6).toFixed(1)} million points` : "";
     const title = none ? "Choose what to save" : this.waiting ? "Waiting for the plan" : "";
@@ -76,6 +77,8 @@ export class Exporter {
   }
 }
 
+// suffixOf is what the plan's file ends in: each kind of room has its own.
+const suffixOf = ({ served, session }) => served.files[session.spec.space];
 const weight = (bytes) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1e3))} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
 const files = ({ files: { length } }) => `${length} ${length === 1 ? "file" : "files"} saved`;
 
@@ -94,7 +97,7 @@ export class PlanFile {
   // browser's dialog only opens straight from the key or the click, before anything is waited for. What is saved is the
   // plan shown then (project): another that comes in its place meanwhile is not.
   saveAs() {
-    const { app } = this, suffix = app.served.file, name = app.panel.typedName(), { project } = app.session;
+    const { app } = this, suffix = suffixOf(app), name = app.panel.typedName(), { project } = app.session;
     document.activeElement?.blur?.();
     if (!window.showSaveFilePicker) return this.ask(name, project);
     window.showSaveFilePicker({ suggestedName: name + suffix, types: [{ description: "Magic Rooms plan", accept: { "application/json": [".json"] } }] }).then(
@@ -113,7 +116,7 @@ export class PlanFile {
   ask(suggested, project) {
     const { form, app } = this, { name } = form.elements;
     this.project = project;
-    $("saveAsSuffix").textContent = app.served.file;
+    $("saveAsSuffix").textContent = suffixOf(app);
     this.say("");
     name.value = suggested;
     $("saveAsDialog").showModal();
@@ -122,7 +125,7 @@ export class PlanFile {
 
   async named(e) {
     e.preventDefault();
-    const name = this.form.elements.name.value.trim(), file = name + this.app.served.file;
+    const name = this.form.elements.name.value.trim(), file = name + suffixOf(this.app);
     const why = await this.save(name, (text) => download(file, text), this.project);
     if (why) return this.say(why.message || why);
     $("saveAsDialog").close();

@@ -309,7 +309,7 @@ func (l *list) cells(columns []column, row []string, font *pdf.Font, colour, rul
 	}
 }
 
-// specification is the list of what the kitchen is: the room, the units with their models and sizes, what stands in
+// specification is the list of what the room is: its sizes, a kitchen's units with their models and sizes, what stands in
 // the walls, the furniture, the finishes; each thing along a wall as far as the plan measures it from its corner.
 func specification(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, day time.Time) *pdf.Doc {
 	d := cat.Kitchen.Documents
@@ -322,7 +322,8 @@ func specification(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, day 
 	l.page().Text(l.left, l.y, pdf.Sans, 3.2, inkLight, pdf.Start, "Specification · "+sizesNote(spec))
 
 	l.heading("The room")
-	shape, _ := cat.Shape(spec.Room.Shape)
+	space, _ := cat.Space(spec.Space)
+	shape, _ := space.Shape(spec.Room.Shape)
 	room := [][2]string{{"Shape", shape.Name}}
 	for _, key := range shape.Params.Keys {
 		room = append(room, [2]string{shape.Params.Values[key].Label, mm(spec.Room.Sizes[key]) + " mm"})
@@ -335,14 +336,34 @@ func specification(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, day 
 	for i, wall := range a.Walls {
 		walls = append(walls, plan.WallName(i)+" "+mm(wall.Length))
 	}
-	room = append(room, [2]string{"Walls", strings.Join(walls, " · ")}, [2]string{"Worktop", fmt.Sprintf("%.2f m", a.Summary.Worktop)})
+	room = append(room, [2]string{"Walls", strings.Join(walls, " · ")})
+	if shape.Free != nil { // no sizes say its shape: its corners do
+		var corners []string
+		for i, wall := range a.Walls {
+			corners = append(corners, fmt.Sprintf("%s%s %.0f°", a.Walls[(i+len(a.Walls)-1)%len(a.Walls)].Name, wall.Name, plan.CornerAngle(a.Outline, i)))
+		}
+		room = append(room, [2]string{"Corners", strings.Join(corners, " · ")})
+	}
+	from, kitchen := "From the "+spec.Corner(), space.Planner == catalog.PlannerKitchen
+	if kitchen {
+		room = append(room, [2]string{"Worktop", fmt.Sprintf("%.2f m", a.Summary.Worktop)})
+	} else {
+		room = append(room, [2]string{"Floor left free", fmt.Sprintf("%.1f m²", a.Summary.Free)})
+	}
 	l.pairs(room)
 
-	from := "From the " + spec.Corner()
-	l.heading("Units")
-	l.table([]column{{"No.", 7, true, false}, {"Unit", 26, false, false}, {"Model", 37, false, false}, {"Wall", 12, false, false},
-		{from, 15, true, false}, {"Off the wall", 13, true, false}, {"Width", 12, true, false}, {"Depth", 12, true, false},
-		{"Height", 12, true, false}, {"Above floor", 13, true, false}}, unitRows(cat, spec, a))
+	if kitchen {
+		l.heading("Units")
+		l.table([]column{{"No.", 7, true, false}, {"Unit", 26, false, false}, {"Model", 37, false, false}, {"Wall", 12, false, false},
+			{from, 15, true, false}, {"Off the wall", 13, true, false}, {"Width", 12, true, false}, {"Depth", 12, true, false},
+			{"Height", 12, true, false}, {"Above floor", 13, true, false}}, unitRows(cat, spec, a))
+	}
+	if len(a.Pieces) > 0 {
+		l.heading("Furniture")
+		l.table([]column{{"No.", 7, true, false}, {"What", 53, false, false}, {"Wall", 12, false, false},
+			{from, 15, true, false}, {"Off the wall", 13, true, false}, {"Width", 12, true, false}, {"Depth", 12, true, false},
+			{"Height", 12, true, false}, {"Above floor", 13, true, false}}, pieceRows(spec, a))
+	}
 
 	// What stands in the walls, then the sockets and switches, each by its middle as an electrician marks it; each numbered
 	// by its place in the plan's openings, as the plan names a niche one stands in.
@@ -382,8 +403,12 @@ func specification(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, day 
 			{"Middle above floor", 20, true, false}, {"Width", 12, true, false}, {"Height", 12, true, false}}, plates)
 	}
 
-	if len(spec.Items) > len(a.Smalls) {
-		l.heading("Furniture")
+	if len(spec.Items) > len(a.Smalls)+len(a.Pieces) {
+		heading := "Furniture"
+		if len(a.Pieces) > 0 {
+			heading = "Tables with chairs"
+		}
+		l.heading(heading)
 		var rows [][]string
 		// Each as it is now, its shape, sizes and legs its own (plan.Furniture), its chairs or stools those at it: not as its
 		// model came.
@@ -391,7 +416,7 @@ func specification(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, day 
 			piece, seats := plan.Furniture(cat, item), ""
 			what, size := catalog.TableNames[piece.Shape], mm(piece.Width)+" × "+mm(piece.Depth)
 			switch {
-			case item.Kind == plan.ItemSmall:
+			case item.Kind == plan.ItemSmall || item.Kind == plan.ItemPiece:
 				continue // in a list of their own
 			case item.Kind == plan.ItemBench:
 				what = cat.Class("bench").Name
@@ -428,7 +453,10 @@ func specification(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, day 
 		for _, small := range a.Smalls {
 			on := "nothing"
 			if ref := small.On; ref != nil && ref.Item >= 0 {
-				on = cat.Class(tableClass(spec.Items[ref.Item].Kind)).Name
+				on = cat.Class(cat.ItemClass(spec.Items[ref.Item].Kind, "")).Name
+				if made := plan.Furniture(cat, spec.Items[ref.Item]); spec.Items[ref.Item].Kind == plan.ItemPiece {
+					on = made.Name + fmt.Sprintf(", No. %d", ref.Item+1)
+				}
 			} else if p := a.UnitAt(ref); p != nil {
 				on = p.Name + ", " + plan.Where(p)
 			}
@@ -440,7 +468,7 @@ func specification(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, day 
 
 	l.heading("Finishes")
 	var finishes [][2]string
-	for _, key := range cat.Finishes.Keys {
+	for _, key := range space.Surfaces {
 		finishes = append(finishes, [2]string{cat.Finishes.Values[key].Name, cat.FinishName(spec.Finishes[key])})
 	}
 	l.pairs(finishes)
@@ -455,12 +483,28 @@ func specification(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, day 
 	return doc
 }
 
-// tableClass is the point class of the furniture a small appliance may stand on, by its kind.
-func tableClass(kind string) string {
-	if kind == plan.ItemDining {
-		return "table"
+// pieceRows are the specification's rows of the things of furniture.yaml, by their numbers: one at a wall by how far
+// along it and off it it is.
+func pieceRows(spec *plan.Spec, a *plan.Analysis) [][]string {
+	var rows [][]string
+	for _, p := range a.Pieces {
+		what := p.Made.Name
+		switch {
+		case p.Made.Shape == catalog.BarL && p.Mirrored:
+			what += ", its long end at the right"
+		case p.Made.Shape == catalog.BarL:
+			what += ", its long end at the left"
+		case p.Made.Shape != catalog.ShapeRectangle:
+			what += ", " + p.Made.Shape
+		}
+		where, from, off := "Free", "", ""
+		if wall, s, ok := a.StandsAt(p); ok {
+			where, from = plan.WallName(wall.Index), mm(spec.Near(wall.Length, s, s+p.Box.Length))
+			off = mm(math.Max(0, p.Box.Origin.Sub(wall.A).Dot(wall.Normal)))
+		}
+		rows = append(rows, []string{strconv.Itoa(p.Item + 1), what, where, from, off, mm(p.Box.Length), mm(p.Box.Depth), mm(p.Z1 - p.Z0), mm(p.Z0)})
 	}
-	return kind
+	return rows
 }
 
 // ownFinishes are the finishes units and furniture have of their own, of the surfaces they show: each by its number in

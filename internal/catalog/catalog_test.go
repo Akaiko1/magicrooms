@@ -1,8 +1,11 @@
 package catalog
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,6 +20,11 @@ func TestShippedCatalog(t *testing.T) {
 	}
 	if len(cat.Shapes) == 0 || len(cat.Modules) == 0 || cat.Kitchen.WorktopTop() < 0.8 || !cat.Bars() {
 		t.Fatalf("a catalog without shapes, modules or bar counters, or a worktop at %g", cat.Kitchen.WorktopTop())
+	}
+	for _, space := range cat.Spaces {
+		if !space.Ready || len(space.Shapes) != len(cat.Shapes) || !slices.Contains(space.Surfaces, "walls") {
+			t.Errorf("the space %s: ready %v, %d shapes of %d, finished on %v", space.ID, space.Ready, len(space.Shapes), len(cat.Shapes), space.Surfaces)
+		}
 	}
 }
 
@@ -76,7 +84,21 @@ func TestCatalogErrors(t *testing.T) {
 		{"a riser given a depth of its own", RoomsFile, "width: 0.10, standoff: 0.02}", "width: 0.10, depth: 0.10, standoff: 0.02}", "rooms.yaml: openings.riser: standoff 0.02, depth 0.1: "},
 		{"an arch's curve higher than the arch", RoomsFile, "rise: 0.45", "rise: 2.45", "rooms.yaml: openings.arch: rise is 2.45"},
 		{"a window above the lowest ceiling", RoomsFile, "height: 1.40, sill: 0.90", "height: 0.30, sill: 2.25", "rooms.yaml: openings.window: sill 2.25, rise 0: there is no room for it under the lowest ceiling, height.min 2.2"},
-		{"a space the planner cannot plan", SpacesFile, "{id: bathroom, name: Bathroom, ready: false}", "{id: bathroom, name: Bathroom, ready: true}", "spaces.yaml: spaces[1].ready: the planner cannot plan a bathroom yet"},
+		{"a room of furniture planned as a kitchen", SpacesFile, "ready: true\n    planner: furniture", "ready: true\n    planner: kitchen", `spaces.yaml: spaces[1].planner: "kitchen"`},
+		{"a room that offers nothing", FurnitureFile, "spaces: [bathroom]", "spaces: [garage]", `furniture.yaml: things[0] (bathtub).spaces: "garage" is not a space of spaces.yaml`},
+		{"a room of no shape", SpacesFile, "      chamfer:", "      star:", "spaces.yaml: spaces[1].rooms.star: not a shape of rooms.yaml"},
+		{"a room furnished with nothing known", SpacesFile, "things: [towel_rail]", "things: [towel_hook]", `"towel_hook"`},
+		{"a thing beside nothing", SpacesFile, "at: over, to: basin", "at: over, to: sink", `"sink"`},
+		{"a door that swings nowhere", SpacesFile, "offset: 0.15, swing: out", "offset: 0.15, swing: up", `.swing: "up"`},
+		{"a wall that draws nothing", FurnitureFile, "to_wall: 0.30", "to_wall: 0", "furniture.yaml: rules.to_wall: is 0: a number above 0"},
+		{"a thing of no form", FurnitureFile, "form: bath, back", "form: tub, back", `furniture.yaml: things[0] (bathtub).form: "tub" is not one of`},
+		{"a thing out of its limits", FurnitureFile, "limits: {width: [1.00, 2.20]", "limits: {width: [1.80, 2.20]", "furniture.yaml: things[0] (bathtub).limits.width: [1.8 2.2]"},
+		{"a size sold that it cannot be given", FurnitureFile, "sizes: [[1.50, 0.70]", "sizes: [[2.50, 0.70]", "furniture.yaml: things[0] (bathtub).sizes[0]: [2.5 0.7]: a width outside limits"},
+		{"a round thing that changes one way", FurnitureFile, "depth: [0.20, 0.70], height: [1.10, 2.10]", "height: [1.10, 2.10]", "(floor_lamp).limits: a round one is as wide"},
+		{"a vanity whose basin is of nothing", FurnitureFile, "hides: true, body: enamel, front: doors", "hides: true, front: doors", `furniture.yaml: things[3] (vanity).body: ""`},
+		{"a cabinet that shows no fronts", FurnitureFile, "drawers: 4, top: true, shows: [fronts]", "drawers: 4, top: true, shows: [wood]", "(chest).shows: a cabinet is drawn in fronts"},
+		{"a room with a space in its files' names", SpacesFile, "name: Kitchen, ready: true}\n", "name: Kitchen, ready: true}\n  - {id: guest room, name: Guest room, ready: true, planner: furniture}\n", `spaces.yaml: spaces[1].id: "guest room"`},
+		{"what hangs at no height", FurnitureFile, "height: 0.55, level: 0.30", "height: 0.55", "(vanity_wall).level: 0:"},
 		{"the kitchen missing", SpacesFile, "  - {id: kitchen, name: Kitchen, ready: true}\n", "", `spaces.yaml: spaces: the space "kitchen" is missing`},
 		{"a class missing", ClassesFile, "  - {id: 21, key: chair, name: Chair, colour: \"#c79a64\"}\n", "", `the class "chair" is missing`},
 		{"a hob wider than every unit that takes it", AppliancesFile, "module: 0.80, fuel: electric, zones: 4}", "module: 1.00, fuel: electric, zones: 4}", "modules.yaml: modules[3].models[1]: induction_80 takes a 1 m unit: wider than every width of cooking"},
@@ -109,6 +131,25 @@ func TestCatalogErrors(t *testing.T) {
 			t.Errorf("%s: %v, want %q", example.name, err, example.want)
 		}
 	}
+	// A catalog of a kitchen alone wants what the shapes of its own small appliances are drawn with.
+	for _, missing := range []string{"lampshade", "leaves"} {
+		dir := edited(t, func(name, text string) string {
+			switch name {
+			case FurnitureFile:
+				return ""
+			case SpacesFile:
+				return "spaces:\n  - {id: kitchen, name: Kitchen, ready: true}\n"
+			case AppliancesFile:
+				return regexp.MustCompile(`, spaces: \[[^]]*\]`).ReplaceAllString(text, "")
+			case MaterialsFile:
+				return regexp.MustCompile("(?m)^  "+missing+": .*\n").ReplaceAllString(text, "")
+			}
+			return text
+		})
+		if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("materials.yaml: materials: the material %q is missing", missing)) {
+			t.Errorf("a kitchen's catalog without %s: %v", missing, err)
+		}
+	}
 }
 
 func TestBaseHeightRange(t *testing.T) {
@@ -139,8 +180,9 @@ func TestBaseHeightRange(t *testing.T) {
 // A catalog made before there were bar counters, recesses, utensil rails and small appliances loads, and offers none:
 // appliances.yaml without the kinds, modules.yaml without the rail, kitchen.yaml without their sizes, their sections and
 // their rules, classes.yaml without their classes, rooms.yaml without the recess and the plan's cut, materials.yaml
-// without the bar's end panels, which then come in the worktop's finish. An open shelf then keeps the room over it up to
-// the wall cabinets' tops, as it did.
+// without the bar's end panels, which then come in the worktop's finish; and no furniture.yaml, spaces.yaml and
+// materials.yaml knowing of no other room than the kitchen. An open shelf then keeps the room over it up to the wall
+// cabinets' tops, as it did.
 func TestCatalogOfAnEarlierVersion(t *testing.T) {
 	dir := edited(t, func(name, text string) string {
 		// cut takes out the text from one that starts it up to one that follows it, which stays ("": to the end).
@@ -180,8 +222,14 @@ func TestCatalogOfAnEarlierVersion(t *testing.T) {
 			cut("  # A niche, named Recess", "  # A socket and a light switch")
 			cut("  # A socket and a light switch", "")
 		case MaterialsFile:
-			cut("  panels: {", "\n")
-			cut("  dark_plastic: {", "\n")
+			cut("  panels: {", "\n# Plain colours")
+			cut("  dark_plastic: {", "  chair: {")
+			cut("  mirror: {", "\n# Surfaces")
+			cut("also: [backsplash], ", "default:")
+		case FurnitureFile:
+			return ""
+		case SpacesFile:
+			return "spaces:\n  - {id: kitchen, name: Kitchen, ready: true}\n  - {id: guest room, name: Guest room, ready: false}\n"
 		}
 		return text
 	})
@@ -191,6 +239,9 @@ func TestCatalogOfAnEarlierVersion(t *testing.T) {
 	}
 	if cat.Bars() || cat.Smalls() || cat.Openings["niche"].Name != "" || len(cat.Plates()) > 0 {
 		t.Errorf("a catalog of an earlier version, with bar counters %v, small appliances %v, a recess %q, plates %v", cat.Bars(), cat.Smalls(), cat.Openings["niche"].Name, cat.Plates())
+	}
+	if kitchen, next := cat.Spaces[0], cat.Spaces[1]; cat.Pieces() || len(cat.Spaces) != 2 || !kitchen.Ready || len(kitchen.Shapes) == 0 || slices.Contains(kitchen.Surfaces, "rug") || next.Ready {
+		t.Errorf("the spaces of an earlier version: %+v", cat.Spaces)
 	}
 	if room := cat.Kitchen.shelfHeight(); room < 0.39 || room > 0.40 {
 		t.Errorf("an earlier shelf takes %g up from its board, want the 0.396 up to the wall cabinets' tops", room)
@@ -207,7 +258,8 @@ func TestCatalogOfAnEarlierVersion(t *testing.T) {
 	}
 }
 
-// edited is the shipped catalog copied into a directory of its own, the text of each of its files as change has it.
+// edited is the shipped catalog copied into a directory of its own, the text of each of its files as change has it, one it
+// makes empty left out.
 func edited(t *testing.T, change func(name, text string) string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -218,12 +270,16 @@ func edited(t *testing.T, change func(name, text string) string) string {
 	if err := os.Symlink(textures, filepath.Join(dir, "textures")); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{ClassesFile, KitchenFile, ModulesFile, AppliancesFile, MaterialsFile, TexturesFile, RoomsFile, SpacesFile} {
+	for _, name := range []string{ClassesFile, KitchenFile, ModulesFile, AppliancesFile, MaterialsFile, TexturesFile, RoomsFile, SpacesFile, FurnitureFile} {
 		data, err := os.ReadFile(filepath.Join("../../catalog", name))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(change(name, string(data))), 0o644); err != nil {
+		text := change(name, string(data))
+		if text == "" {
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -5,6 +5,7 @@ export const SHAPE_GLYPHS = {
   l_shape: '<path d="M4 4h16v8h10v12H4z"/>',
   niche: '<path d="M4 8h8V3h10v5h8v16H4z"/>',
   chamfer: '<path d="M4 4h18l8 8v12H4z"/>',
+  custom: `<path d="M5 8 18 4l11 8-4 12H5z"/>${[[5, 8], [18, 4], [29, 12], [25, 24], [5, 24]].map(([x, y]) => `<rect class="run" x="${x - 1.75}" y="${y - 1.75}" width="3.5" height="3.5"/>`).join("")}`,
 };
 // laid is a room with runs of units in it: along its back wall, and what else.
 const run = (x, y, width, height) => `<rect class="run" x="${x}" y="${y}" width="${width}" height="${height}"/>`;
@@ -19,6 +20,7 @@ export const LAYOUT_GLYPHS = {
 };
 // The handle of an island: four arrows, in a box of 20 by 20, and what it says it does.
 export const MOVE_TITLE = "Drag to move the island";
+export const PLUS_GLYPH = '<path d="M-3.5 0h7M0-3.5v7"/>'; // round 0, 0
 export const MOVE_GLYPH = '<path d="M3 10h14M10 3v14M5.5 7.5 3 10l2.5 2.5M14.5 7.5 17 10l-2.5 2.5M7.5 5.5 10 3l2.5 2.5M7.5 14.5 10 17l2.5-2.5"/>';
 // A socket's round insert with its two pins and a switch's rocker, in a box of 18 by 18, and the plate they are on.
 export const GANG_ICONS = {
@@ -57,6 +59,7 @@ export const ARCH_TOPS = {
   flat: '<path class="line" d="M6 21V5h12v16M2 21h4M18 21h4"/>',
 };
 export const SPACE_GLYPHS = {
+  other: '<rect x="3" y="4" width="14" height="13"/><path d="M8 17v-6h4v6"/>',
   kitchen: '<path d="M2 9h16M3 9v8h14V9M5 6.5h3M12 6.5h3"/><path d="M8 12h4"/>',
   bathroom: '<path d="M2 10h16v2a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4zM5 10V4a2 2 0 0 1 4 0M6 16l-1 2M14 16l1 2"/>',
   living_room: '<path d="M3 10V7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3M2 10h16v5H2zM4 15v2M16 15v2"/>',
@@ -146,9 +149,64 @@ const SMALL_GLYPHS = {
   blender: '<path d="M9.5 1.5h11L19 12.5h-8zM11 12.5h8l1.5 8h-11z"/><path d="M20 4h3v5.5h-3.6M14 17h2"/>',
   toaster: '<path d="M4 19V10a4 4 0 0 1 4-4h14a4 4 0 0 1 4 4v9z"/><path d="M9 6V3h5v3M16 6V3h5v3M23 11v4M7 19v1.5M23 19v1.5"/>',
   coffee: '<path d="M6 2h18v5H13v9h11v4H6z"/><path d="M18 7v2.5M15.5 12h5v4h-5z"/>',
+  lamp: '<path d="M10 2h10l3 8H7zM15 10v8M10.5 20.5h9M12 18.5h6"/>',
+  vase: '<path d="M12 9c-4 3-4 8-1.5 11.5h9C22 17 22 12 18 9zM12 9h6M15 9V5M15 6c-2.5-.5-3.5-2-3.5-4M15 5.500c2-.5 3-1.5 3.5-3.5"/>',
   mixer: '<path d="M5 20h20M7.5 20V9.5M12 20V10"/><path d="M7 3h15a3.5 3.5 0 0 1 0 7H8.5a3.5 3.5 0 0 1-1.5-7zM14.5 13.5H25L23.5 18H16zM19.5 10v3.5"/>',
 };
 export const smallGlyph = ({ shape, doors }) => SMALL_GLYPHS[shape === "basket" && doors > 1 ? "baskets" : shape];
+
+// The things of furniture.yaml in the tray, by how each is drawn there (form), some by their own id: as it is known best, a
+// bath, a bed or a sofa from above, the rest from the front. What hangs has the floor's line under it.
+const DOOR_ROUND = (y) => `<circle cx="15" cy="${y}" r="3.6"/>`;
+const PIECE_GLYPHS = {
+  bath: '<rect x="2" y="4" width="26" height="14" rx="1"/><rect x="4.5" y="6.5" width="21" height="9" rx="4"/><path d="M8 11h0"/>',
+  bathtub_freestanding: '<rect x="2" y="4" width="26" height="14" rx="7"/><rect x="4.5" y="6.5" width="21" height="9" rx="4.5"/><path d="M15 4v-2"/>',
+  shower: '<path d="M6 21V4.500a2.5 2.5 0 0 1 5 0V6M8 8.500a3 3 0 0 1 6 0z"/><path d="M9 11.500v2M11 11.500v2M13 11.500v2M9 16v2M11 16v2M13 16v2"/><path d="M4 21h22M22 2v19"/>',
+  vanity: '<path d="M9.5 6.500a5.5 3.2 0 0 0 11 0"/><path d="M4 6.500h22v13.500H4zM15 6.500V3h2.500M15 10v10M12.5 13v3M17.5 13v3"/>',
+  vanity_wall: hung('<path d="M10 5h10M4 5h22v10H4zM4 10h22M12.5 7.500h5M12.5 12.500h5M15 5V2h2.5"/>'),
+  basin: '<path d="M5 6h20v2.500a6 6 0 0 1-6 6h-8a6 6 0 0 1-6-6zM12.5 14.500l1 6h3l1-6M15 6V2.500h3"/>',
+  toilet: '<rect x="9" y="1.5" width="12" height="5" rx="1"/><path d="M10 6.500h10v6.500a5 6 0 0 1-10 0z"/><ellipse cx="15" cy="12.5" rx="2.6" ry="3.6"/>',
+  toilet_wall: '<path d="M4 2.500h22"/><path d="M10 2.500h10V11a5 7 0 0 1-10 0z"/><ellipse cx="15" cy="10.5" rx="2.6" ry="4.2"/>',
+  bidet: '<path d="M10 2.500h10V12a5 7 0 0 1-10 0z"/><ellipse cx="15" cy="12" rx="2.6" ry="4"/><path d="M13.5 5h3"/>',
+  washer: `<rect x="4" y="2" width="22" height="18"/>${'<circle cx="15" cy="12" r="5"/>'}<path d="M7 5h4"/>`,
+  dryer: '<rect x="4" y="2" width="22" height="18"/><circle cx="15" cy="12" r="5"/><path d="M7 5h4M20 5h2M12.5 13c1-1.5 1.5-1.5 2.5-.5s1.5 1 2.5-.5"/>',
+  laundry_tower: `<rect x="8.5" y="1" width="13" height="20"/><path d="M8.5 11h13"/>${DOOR_ROUND(6)}${DOOR_ROUND(16)}`,
+  basket: '<path d="M7 7h16l-2 13H9zM5.5 7h19M9 11.500h12M9.5 15.500h11"/><path d="M11 7a4 4 0 0 1 8 0"/>',
+  heater: hung('<rect x="10" y="1" width="10" height="13" rx="3"/><path d="M13 14v3M17 14v3M13.5 10.500h3"/>'),
+  towel_rail: hung('<path d="M10 1v15M20 1v15M10 3h10M10 6h10M10 9.500h10M10 12.500h10"/>'),
+  cabinet: '<rect x="4" y="2" width="22" height="18"/><path d="M15 2v18M12 9v3M18 9v3"/>',
+  mirror_cabinet: hung('<rect x="4" y="1.5" width="22" height="12"/><path d="M15 1.500v12M7 7.500l3-3M7.5 10.500l4-4M18 7.500l3-3M18.5 10.500l4-4"/>'),
+  tall_cabinet: '<rect x="10" y="1" width="10" height="20"/><path d="M10 12h10M17.5 6v3M17.5 14v3"/>',
+  wall_cupboard: hung('<rect x="6" y="1.5" width="18" height="12"/><path d="M15 1.500v12M12.5 10.500v-2.500M17.5 10.500v-2.5"/>'),
+  bed: '<rect x="6" y="1.5" width="18" height="19" rx="1"/><rect x="8" y="3.5" width="6" height="4" rx="1"/><rect x="16" y="3.5" width="6" height="4" rx="1"/><path d="M6 10h18"/>',
+  single_bed: '<rect x="9.5" y="1.5" width="11" height="19" rx="1"/><rect x="11.5" y="3.5" width="7" height="4" rx="1"/><path d="M9.5 10h11"/>',
+  cot: '<path d="M5 3v18M25 3v18M5 6h20M5 17h20M9 6v11M13 6v11M17 6v11M21 6v11"/>',
+  bedside_table: '<path d="M8 5h14v14H8zM8 12h14M13.5 8.500h3M13.5 15.500h3M9.5 19v2M20.5 19v2"/>',
+  sofa: '<path d="M3 10a2 2 0 0 1 4 0v3h16v-3a2 2 0 0 1 4 0v8H3zM6 8.500V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3.500M15 3v10M5.5 18v2M24.5 18v2"/>',
+  corner_sofa: '<path d="M3 3h24v17h-8v-9H3z"/><path d="M3 5.500h21.500V20M11 5.500V11M19 11h5.5"/>',
+  armchair: '<path d="M7 10a2 2 0 0 1 4 0v3h8v-3a2 2 0 0 1 4 0v8H7zM10 8.500V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v3.500M9.5 18v2M20.5 18v2"/>',
+  pouf: '<ellipse cx="15" cy="8" rx="8" ry="3.5"/><path d="M7 8v8c0 2 3.5 3.5 8 3.500s8-1.5 8-3.500V8"/>',
+  bed_bench: '<rect x="3" y="8" width="24" height="5" rx="2"/><path d="M6 13v6M24 13v6M11 8v5M19 8v5"/>',
+  chair: '<path d="M10 2h10v8H10zM8.5 12h13M15 12v4M10 20l5-4 5 4M15 16v4.5"/>',
+  table: '<path d="M4 8h22v2.500H4zM6 10.500V18M24 10.500V18"/>',
+  side_table: '<path d="M8 6h14v2H8zM15 8v11M11 19.500h8"/>',
+  desk: '<path d="M3 6h24v2.500H3zM5 8.500V20M25 8.500V20M17 8.500V13h8M20 10.700h2"/>',
+  dressing_table: '<path d="M4 11h22v3.500H4zM6 14.500V21M24 14.500V21M13.5 12.700h3"/><ellipse cx="15" cy="5" rx="4" ry="4.2"/>',
+  tv_stand: '<rect x="2" y="9" width="26" height="8"/><path d="M10.7 9v8M19.3 9v8M5 17v2.500M25 17v2.500M5.5 13h2M14 13h2M22.5 13h2"/>',
+  tv: hung('<rect x="4" y="2" width="22" height="12.5" rx="1"/><path d="M12 17h6"/>'),
+  wardrobe: '<rect x="4" y="1" width="22" height="20"/><path d="M11.3 1v20M18.7 1v20M9.5 9.500v3M13 9.500v3M20.5 9.500v3"/>',
+  sliding_wardrobe: '<rect x="3" y="1" width="24" height="20"/><path d="M14 1v20M16 1v20M6 11h4.500M8.5 9l2 2-2 2M24 11h-4.500M21.5 9l-2 2 2 2"/>',
+  chest: '<rect x="5" y="3" width="20" height="16"/><path d="M5 7h20M5 11h20M5 15h20M13 5h4M13 9h4M13 13h4M13 17h4M7 19v2M23 19v2"/>',
+  sideboard: '<rect x="2" y="6" width="26" height="11"/><path d="M10.7 6v11M19.3 6v11M9 10.500v2M12.5 10.500v2M21 10.500v2M5 17v3M25 17v3"/>',
+  shelves: '<rect x="7" y="1" width="16" height="20"/><path d="M7 7.500h16M7 14h16M10 7.500v-4M12.5 7.500V3M15 7.500v-4M20 14l-2-4M12 14v-4"/>',
+  mirror: hung('<rect x="9" y="1" width="12" height="16" rx="1"/><path d="M12 8l4-4M12.5 12l5.5-5.5"/>'),
+  shelf: hung('<path d="M4 9.500h22v2H4zM8 11.500v2.500M22 11.500v2.500M9 9.500V5M11.5 9.500V4M14 9.500V6"/>'),
+  picture: hung('<rect x="5" y="1.5" width="20" height="14"/><path d="M7.5 13l5-6 3.5 4 2-2 4.5 4"/><circle cx="20" cy="5.5" r="1.2"/>'),
+  lamp: '<path d="M10.5 1.500h9l2.5 6.500H8zM15 8v12M11 20.500h8"/>',
+  rug: '<rect x="5" y="4" width="20" height="14"/><rect x="8" y="7" width="14" height="8"/><path d="M5 5.500H3M5 9H3M5 13H3M5 16.500H3M25 5.500h2M25 9h2M25 13h2M25 16.500h2"/>',
+  plant: '<path d="M11 14h8l-1.2 7h-5.600zM15 14V7M15 10c-4 .5-6-1.5-6.5-5 3.5 0 6 1 6.5 5zM15 8c0-3.5 2-6 6-6.5.5 4-2 6.5-6 6.500z"/>',
+};
+export const pieceGlyph = ({ id, form }) => PIECE_GLYPHS[id] || PIECE_GLYPHS[form];
 
 // A unit's pictogram: its own, or the one of its row.
 const ROW_GLYPHS = { base: UNIT_GLYPHS.doors, tall: UNIT_GLYPHS.pantry, free: UNIT_GLYPHS.fridge, wall: UNIT_GLYPHS.wall_cabinet };
@@ -160,3 +218,5 @@ export const TABLE_GLYPHS = {
   oval: '<ellipse cx="12" cy="9" rx="10" ry="6"/>',
   round: '<circle cx="12" cy="9" r="6.5"/>',
 };
+// The shapes a thing of furniture.yaml can be given, seen from above, its back at the top.
+export const PIECE_SHAPES = { ...TABLE_GLYPHS, quadrant: '<path d="M4 2h14v4a10 10 0 0 1-10 10H4z"/>' };

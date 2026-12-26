@@ -1,8 +1,9 @@
 // What a person does to a plan by hand, each as a change the session makes in its turn (session.js, run): worked
 // out on the plan as it is by then, by the placing rules (edit.js), or refused with the reason. Every one answers
 // with a promise of null, or of why it was not made.
-import { IN_CORNER, SEATS, SHOWN, apply, become, clamp, finishIn, islandMoved, keyOf, ownerIn, ownerRef, owners, parseTarget, stays, tidy, together } from "./edit.js";
+import { IN_CORNER, SEATS, SHOWN, apply, become, clamp, dot, finishIn, given, islandMoved, keyOf, ownerIn, ownerRef, owners, parseTarget, stays, tidy, together, turned } from "./edit.js";
 import { mm } from "./dom.js";
+import { cornerGone, cornerTo, divide, hindered, split, wallBy } from "./outline.js";
 import { Refusal } from "./session.js";
 
 export { SEATS };
@@ -27,6 +28,13 @@ function walled(lay, from) {
   if (lay.lineOf(from.run).wall < 0) throw new Refusal("It stands on the floor by now, not at a wall");
 }
 
+// across is how far into the room a step over the floor (delta) takes a wall: all of it, in or out, where it points to
+// either side of the wall, nothing where it goes along it.
+function across({ normal }, delta) {
+  const step = Math.hypot(delta.x, delta.y), by = dot(delta, normal);
+  return Math.abs(by) > step / 2 ? Math.sign(by) * step : 0;
+}
+
 // own gives a unit or a piece of furniture (thing) its own finish of a surface; none takes it away.
 function own(thing, surface, finish) {
   if (!thing) throw new Refusal("It is gone from the plan");
@@ -48,31 +56,34 @@ export function finished(spec, target, how) {
 // floorMove is a thing on the floor moved by delta, as far as it goes (Layout.pushed: up against what stops it, within
 // magnet metres of the pointer, aim, for a drag; an item's top, which may pass over what is lower, to the edge of that
 // first, there or on the way of a step), including the new direction a chair or stool will face; by is the move it
-// makes. What an item's floor meets already does not stop it.
-export function floorMove(lay, ref, delta, { aim = delta, magnet = 0, step = false } = {}) {
-  const move = ref.type === "item" ? (by) => lay.itemMove(ref.item, by)
+// makes. What an item's floor meets already does not stop it. A thing of furniture may turn as it goes, by so many degrees
+// (turn): all of the way as it stands then, nothing it goes over stopping it; lined: it goes in line at a wall.
+export function floorMove(lay, ref, delta, { aim = delta, magnet = 0, step = false, turn = 0, lined = false } = {}) {
+  const move = ref.type === "item" ? (by) => lay.itemMove(ref.item, by, turn)
     : ref.type === "chair" ? (by) => lay.chairMove(ref.item, ref.chair, by)
     : (by) => lay.islandMove(ref.run, islandMoved(lay.spec.runs[ref.run], by));
-  const met = (by) => lay.floorMet(lay.itemMoved(ref.item, by, 0, true), ref.item), had = ref.type === "item" && met({ x: 0, y: 0 });
+  const met = (by) => lay.floorMet(lay.itemMoved(ref.item, by, 0, true), ref.item), had = ref.type === "item" && !lay.thingOf(ref) && met({ x: 0, y: 0 });
   const bare = had ? (by) => [...met(by)].every((id) => had.has(id)) : null;
   // A chair turns to face its table as it goes: where it touches what is in its way is found from each way it may face,
   // and the way back looks where it turns.
   const turns = ref.type === "chair"
     ? { own: lay.chairRound(ref.item, ref.chair), shapes: lay.chairTurns(ref.item, ref.chair, aim), turns: (dir, far) => lay.chairTurnsAt(ref.item, ref.chair, dir, far) }
-    : { own: lay.occupied(ref) };
-  return lay.pushed(move, delta, { aim, magnet, bare, step, ...turns });
+    : { own: turn ? lay.turnedAs(ref.item, turn) : lay.occupied(ref) };
+  return { ...lay.pushed(move, delta, { aim, magnet, bare, step, lined, ...turns }), turn };
 }
 
 // furnish is where new furniture stands, each piece of it as Layout.newItem has it: for a point of the floor
 // (fine: on the fine grid), with none where there is room; null when there is nowhere. A bench may bring a table. A small
 // appliance ({kind, model} and sizes of its own) goes on what there is at the point (Layout.smallTo), or where there is
-// room for it, on the thing selected (near) first (Layout.smallSpot).
+// room for it, on the thing selected (near) first (Layout.smallSpot). A thing of furniture.yaml says itself where it was
+// dropped (hands.js, offer).
 export function furnish(lay, { name, table, ...what }, point = null, fine = false, near = null) {
   const { kind, model } = what;
   if (kind === "small") {
     const placed = point ? lay.smallTo(what, point) : lay.smallSpot(what, near);
     return placed && [placed];
   }
+  if (kind === "piece") return [lay.stoodAs(what)];
   const set = (placed, there) => [placed, ...(table ? [there.atBench(placed.item, table)] : [])];
   return point ? lay.itemAt(kind, model, point, fine, set) : lay.itemSpot(kind, model, set);
 }
@@ -156,11 +167,14 @@ export class Edits {
 
   // step moves a thing by a key: delta is its step over the floor, along(line) that along a line (0: not at all). A unit
   // at a wall or of an island goes along it, an opening along its wall, all else over the floor; a corner unit of two
-  // walls stays in its corner.
+  // walls stays in its corner. A corner of the room goes as the floor does, a wall in or out.
   step(ref, delta, along, blocked) {
     if (ref.type === "opening") return this.opening(ref, (opening, spec, at, lay) => { opening.offset = clamp(opening.offset + along(lay.walls[opening.wall]), lay.offsets(opening)); });
+    if (ref.type === "corner") return this.reshape(ref, ({ outline }, { index }) => cornerTo(outline, index, { x: outline[index].x + delta.x, y: outline[index].y + delta.y }), { blocked });
+    if (ref.type === "wall") return this.reshape(ref, ({ outline, walls }, { index }) => wallBy(outline, index, across(walls[index], delta)), { blocked });
     return this.run([ref], (spec, lay, from) => {
       const { type, run } = from;
+      if (lay.hangs(from)) return this.hung(spec, lay.hungMoved(from.item, along), from, blocked);
       if (type !== "module") return this.moved(spec, lay, from, delta, blocked, true);
       if (lay.alone(run)) return this.moved(spec, lay, { type: "run", run }, delta, blocked, true);
       if (lay.placedAt(from).unit.kind.two_walls) throw new Refusal(IN_CORNER);
@@ -170,11 +184,12 @@ export class Edits {
     });
   }
 
-  // raise hangs a unit that may hang at a height of its own a step higher or lower (Layout.raised), and a socket or a
-  // switch; nothing for any other.
+  // raise hangs a unit that may hang at a height of its own a step higher or lower (Layout.raised), a thing on a wall, and a
+  // socket or a switch; nothing for any other.
   raise(ref, step, blocked) {
     if (ref.type === "opening") return this.opening(ref, (opening, spec, at, lay) => { if (lay.plate(opening)) opening.sill = clamp(opening.sill + step, [0, spec.room.height - opening.height]); });
     return this.run([ref], (spec, lay, from) => {
+      if (lay.hangs(from)) return this.hung(spec, lay.hungMoved(from.item, () => 0, step), from, blocked);
       if (!lay.placedAt(from).unit.kind.lowest) return null;
       return put(spec, lay.raised(from, step), from, { blocked });
     });
@@ -190,8 +205,11 @@ export class Edits {
   // add puts a new unit where there is room: where Layout.spot says, for the unit selected.
   add(module, near) { return this.run([], (spec, lay, beside) => put(spec, lay.spot(module, beside), null, { none: "There is no free wall long enough for it" }), { near: [near] }); }
 
-  // duplicate puts another unit like one beside it, another small appliance like one on what that stands on.
+  // duplicate puts another unit like one beside it, another small appliance like one on what that stands on, another thing
+  // of furniture, as this one is, where there is room for it, the nearest to this one.
   duplicate(ref) {
+    const thing = this.session.layout.thingOf(ref);
+    if (thing) return this.addThing(({ x, y, ...own }) => own, ref, [ref]);
     return this.run([ref], (spec, lay, from) => {
       if (from.type !== "item") return put(spec, lay.spot(lay.moduleAt(from), from), null, { none: "There is no free wall for another" });
       const { x, y, angle, level, ...what } = spec.items[from.item];
@@ -213,8 +231,8 @@ export class Edits {
   // ---- Anything ------------------------------------------------------------------------------------------------
 
   // turn turns what stands on the floor a quarter round its middle: a unit (with the whole island it is of), a
-  // table with its chairs, a bench, a chair; a small appliance on what it stands on.
-  turn(ref, blocked) {
+  // table with its chairs, a bench, a chair; a small appliance on what it stands on; a thing of furniture by any angle (by).
+  turn(ref, blocked, by = 90) {
     return this.run([ref], (spec, lay, from) => {
       if (from.type === "module") {
         const placed = lay.quarter(from);
@@ -224,7 +242,7 @@ export class Edits {
         else Object.assign(spec.runs[placed.run], { origin: placed.origin, angle: placed.angle });
         return;
       }
-      const placed = from.type === "item" ? lay.quarterItem(from.item) : lay.quarterChair(from.item, from.chair);
+      const placed = from.type === "item" ? lay.quarterItem(from.item, by) : lay.quarterChair(from.item, from.chair);
       check(placed, blocked);
       if (from.type === "item") become(spec.items[from.item], placed.item);
       else this.seat(spec, lay, from, placed.seat);
@@ -232,22 +250,34 @@ export class Edits {
   }
 
   // shift moves what stands on the floor by delta, as far as it goes (floorMove): a table with its chairs, a bench, a
-  // chair, an island; a small appliance over what there is to stand on.
-  shift(ref, delta) { return this.run([ref], (spec, lay, from) => this.moved(spec, lay, from, delta)); }
-  moved(spec, lay, from, delta, blocked, step = false) {
+  // chair, an island; a small appliance over what there is to stand on; a thing of furniture turned by turn degrees too.
+  shift(ref, delta, turn = 0) { return this.run([ref], (spec, lay, from) => this.moved(spec, lay, from, delta, undefined, false, turn)); }
+  moved(spec, lay, from, delta, blocked, step = false, turn = 0) {
     if (lay.small(from)) {
       const { x, y, level } = spec.items[from.item];
       return this.stood(spec, lay, from, { x: x + delta.x, y: y + delta.y, level }, blocked);
     }
-    const placed = floorMove(lay, from, delta, { step }), { by } = placed;
+    const placed = floorMove(lay, from, delta, { step, turn }), { by } = placed;
     check(placed, blocked);
     if (from.type === "run") {
       Object.assign(spec.runs[from.run], islandMoved(spec.runs[from.run], by));
       for (const move of placed.moves || []) spec.runs[move.run].modules[move.index].at = move.at; // the hoods over its hobs (Layout.trailed)
     }
     else if (from.type === "chair") this.seat(spec, lay, from, placed.seat);
-    else { const item = spec.items[from.item]; item.x += by.x; item.y += by.y; }
+    else { const item = spec.items[from.item]; item.x += by.x; item.y += by.y; if (turn) item.angle = turned((item.angle || 0) + turn); }
   }
+
+  // hang puts a thing that hangs where a drag left it ({x, y, angle, level}: Layout.hangAt); hung makes such a placement.
+  hang(ref, { x, y, angle, level = null }) { return this.run([ref], (spec, lay, from) => this.hung(spec, lay.stoodAs(given({ ...spec.items[from.item], x, y, angle, level }), from.item), from)); }
+  hung(spec, placed, { item }, blocked) {
+    check(placed, blocked);
+    become(spec.items[item], placed.item);
+  }
+
+  // wallTo puts a thing at a wall elsewhere along it, off it or up it (Layout.wallTo).
+  wallTo(ref, to, blocked) { return this.run([ref], (spec, lay, from) => this.hung(spec, lay.wallTo(from.item, to), from, blocked)); }
+  // mirror gives a thing its other hand: a corner sofa its arm at the other end, a quadrant shower its round corner.
+  mirror(ref, blocked) { return this.size(ref, (lay, { item }) => ({ mirror: lay.spec.items[item].mirror ? null : true }), blocked); }
 
   // stand puts a small appliance somewhere else ({x, y, level}, what is not said as it is: Layout.smallTo).
   stand(ref, to, blocked) { return this.run([ref], (spec, lay, from) => this.stood(spec, lay, from, to, blocked)); }
@@ -260,6 +290,8 @@ export class Edits {
   // remove takes a thing away, whatever that leaves: a hood whose hob is gone may hang lower, in front of a window.
   remove(ref) {
     const done = `${this.name(ref)} deleted`;
+    if (ref.type === "wall") return Promise.resolve("A wall goes with a corner of it: delete that");
+    if (ref.type === "corner") return this.reshape(ref, ({ outline }, { index }) => cornerGone(outline, index), { done });
     if (ref.type === "opening") return this.opening(ref, (_, spec, { index }) => { spec.room.openings.splice(index, 1); }, done);
     return this.run([ref], (spec, lay, { type, run, index, item, chair }) => {
       if (type === "item") spec.items.splice(item, 1);
@@ -274,6 +306,15 @@ export class Edits {
   // addItems puts new furniture in the plan: what and near are as furnish has them, point and fine where it was dropped.
   addItems(what, point, fine, near = null) {
     return this.run([], (spec, lay, beside) => this.furnished(spec, lay, what, { point, fine, near: beside }), { near: [near] });
+  }
+  // addThing puts one more thing of furniture where the server finds the best place for it (plan.Place), near another; made is
+  // what it is, of the one it is near by then; of is what has to be there still for it (Session.run, refs).
+  addThing(made, near = null, of = []) {
+    return this.run(of, (spec, lay, ...refs) => {
+      const thing = { ...made(lay.thingOf(refs.at(-1))), x: 0, y: 0 };
+      spec.items.push(thing);
+      return thing;
+    }, { near: [near], asks: (spec, beside) => ({ path: "/api/place", body: { spec, near: beside?.type === "item" ? beside.item : -1 } }) });
   }
   furnished(spec, lay, what, { point, fine, near }) {
     const all = furnish(lay, what, point, fine, near);
@@ -329,7 +370,44 @@ export class Edits {
   // ---- The room ------------------------------------------------------------------------------------------------
 
   // room changes the room, the layout or the name: change(spec); an arranged kitchen is laid out anew for it.
-  room(change, more) { return this.session.run({ arrange: true, change: (spec) => { change(spec); }, ...more }); }
+  room(change, more) { return this.session.run({ arrange: true, change: (spec, lay) => { change(spec, lay); }, ...more }); }
+
+  // shape gives the room one of the ready shapes of its kind, in the sizes and with the openings a new one has; one of that
+  // shape by then stays as it is.
+  shape(id) {
+    return this.room((spec, lay) => {
+      if (spec.room.shape === id) return;
+      const { params, openings } = lay.space.shapes.find((shape) => shape.id === id);
+      Object.assign(spec, { runs: [], items: [], edited: false });
+      delete spec.room.outline; // a shape of its own had it
+      Object.assign(spec.room, { shape: id, sizes: Object.fromEntries(params.map(({ key, value }) => [key, value.default])), openings: openings.map((o) => ({ ...this.openingOf(o.kind), ...o })) });
+    });
+  }
+
+  // reshape gives the room another outline: how(lay, ref) is what outline.js makes of the one it has, for what is changed (ref:
+  // a wall, a corner; none: the outline as a whole). The room is of a shape of its own from then on. picked is what to select
+  // of it; blocked marks what in a wall is in the way.
+  reshape(ref, how, { arrange = true, done, blocked, picked = null } = {}) {
+    let made = null;
+    return this.session.run({ refs: ref ? [ref] : [], arrange, done, reshaped: () => made, change: (spec, lay, at) => {
+      made = how(lay, at, spec);
+      check(hindered(lay, made) || { ok: true, blockers: [] }, blocked);
+      Object.assign(spec.room, { shape: lay.free.id, sizes: {}, outline: made.outline });
+      return picked && picked(at);
+    } });
+  }
+
+  // split gives a wall one more corner, the nearest to a place along it (s, none: its middle) it takes one at
+  // (Layout.splitSpot), pulled to a point (to) at once. What is at the wall past it is at the wall that starts there.
+  split(ref, s, to = null) {
+    return this.reshape(ref, (lay, { index }, spec) => {
+      const at = lay.splitSpot(index, s ?? lay.walls[index].length / 2);
+      if (at === null) throw new Refusal(`${lay.name({ type: "wall", index })} has no place for a corner: what is in it and at it takes all of it`);
+      const made = split(lay, index, at, to);
+      divide(spec, index, at);
+      return made;
+    }, { arrange: !!to, picked: ({ index }) => ({ type: "corner", index: index + 1 }) });
+  }
 
   // rename gives the plan another name: its files are named after it.
   rename(name) { return this.room((spec) => { spec.name = name; }, { arrange: false }); }

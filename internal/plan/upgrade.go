@@ -34,8 +34,18 @@ func Read(cat *catalog.Catalog, data []byte) (*Spec, error) {
 	return spec, spec.Check(cat)
 }
 
-// FileSuffix ends the name of a plan file: the export's and the page's Save as name theirs so.
-const FileSuffix = ".kitchen.json"
+// FileSuffix ends the name of a plan file of a kind of room: the export's and the page's Save as name theirs so. A file
+// opens by what it says, whatever its name.
+func FileSuffix(space string) string { return "." + space + ".json" }
+
+// Folder is the folder a plan's files are saved to: its name, and for a room that is no kitchen what it is, so that a
+// kitchen and a bedroom of one name do not write over each other's drawings.
+func Folder(spec *Spec) string {
+	if spec.kitchen() {
+		return spec.Name
+	}
+	return spec.Name + "." + spec.Space
+}
 
 // Write writes the text of a plan file, as Read reads it back: the one writer of plan files.
 func Write(w io.Writer, spec *Spec) error {
@@ -74,8 +84,8 @@ func upgrade(cat *catalog.Catalog, file map[string]any) {
 		file["space"] = defaultSpace
 	}
 	// A bar counter's end panels were in its worktop's finish before they had their own: theirs is that, where it suits
-	// them (a catalog may give them textures of another use), else a new plan's (fillFinishes).
-	if finishes, ok := file["finishes"].(map[string]any); ok && !given(finishes, "panels") && given(finishes, "worktop") {
+	// them (a catalog may give them textures of another use), else a new plan's (fillFinishes). A room of furniture has none.
+	if finishes, ok := file["finishes"].(map[string]any); ok && file["space"] == catalog.SpaceKitchen && !given(finishes, "panels") && given(finishes, "worktop") {
 		top, _ := finishes["worktop"].(map[string]any)
 		texture, _ := top["texture"].(string)
 		colour, _ := top["colour"].(string)

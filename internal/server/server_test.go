@@ -183,6 +183,71 @@ func TestAPI(t *testing.T) {
 	}
 }
 
+// Every kind of room goes the page's way through the API in the shape it comes in and in one of its own: a corner moved, a
+// thing of its tray put in, its files saved, the plan's named after the room and opening as it was.
+func TestRooms(t *testing.T) {
+	server, out := start(t)
+	type reply struct {
+		Spec   map[string]any `json:"spec"`
+		Checks []struct{ Severity, Message string }
+	}
+	ask := func(path string, body any) (got reply) {
+		t.Helper()
+		status, data := post(t, server, path, body)
+		if err := json.Unmarshal(data, &got); err != nil || status != http.StatusOK {
+			t.Fatalf("%s: %d %.300s", path, status, data)
+		}
+		return got
+	}
+	for space, thing := range map[string]string{"kitchen": "", "bathroom": "plant", "living_room": "pouf", "bedroom": "plant"} {
+		for _, shape := range []string{"rectangle", catalog.ShapeCustom} {
+			name := space + " " + shape
+			spec := ask("/api/new", map[string]string{"space": space, "shape": shape}).Spec
+			if shape == catalog.ShapeCustom {
+				var was map[string]any
+				spec = with(spec, func(s map[string]any) { was = with(s, func(map[string]any) {})["room"].(map[string]any) })
+				corner := spec["room"].(map[string]any)["outline"].([]any)[2].(map[string]any)
+				corner["x"], corner["y"] = corner["x"].(float64)+0.7, corner["y"].(float64)+0.4
+				spec = ask("/api/refit", map[string]any{"spec": spec, "was": was, "arrange": true}).Spec
+			}
+			body := map[string]any{"near": -1, "spec": with(spec, func(s map[string]any) {
+				if thing != "" {
+					s["items"] = append(s["items"].([]any), map[string]any{"kind": "piece", "model": thing, "x": 0, "y": 0, "angle": 0})
+				}
+			})}
+			if thing == "" { // a kitchen's furniture is not of that kind
+				if status, data := post(t, server, "/api/place", body); status != http.StatusBadRequest {
+					t.Errorf("%s: placed nothing: %d %.200s", name, status, data)
+				}
+			} else {
+				placed := ask("/api/place", body)
+				for _, check := range placed.Checks {
+					if check.Severity == "error" {
+						t.Errorf("%s: %s", name, check.Message)
+					}
+				}
+				spec = placed.Spec
+			}
+			spec["name"] = name
+			ask("/api/model", spec)
+			ask("/api/save", map[string]any{"spec": spec, "formats": []string{"json", "pdf", "svg", "glb"}})
+			folder := name // a room that is no kitchen has its own, beside a kitchen's of its name
+			if space != "kitchen" {
+				folder += "." + space
+			}
+			file, err := os.ReadFile(filepath.Join(out, folder, name+"."+space+".json"))
+			if err != nil {
+				t.Error(err)
+				continue
+			}
+			opened := ask("/api/open", json.RawMessage(file)).Spec
+			if missing := lacks(opened, spec, "") + lacks(spec, opened, ""); missing != "" {
+				t.Errorf("%s: opened again otherwise: %s", name, missing)
+			}
+		}
+	}
+}
+
 // TestOldPlans: a plan file of an earlier version opens as it was saved, with what is wrong in it as issues of the plan
 // and what its version did not write filled in, and one that says something wrong is refused; session.test.mjs works on
 // them.

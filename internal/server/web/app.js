@@ -2,7 +2,7 @@
 // The plan and its changes are session.js and edits.js; what is done with the pointer, hands.js; the panel, the
 // inspector, the finish board and the export have a module each.
 import { $, download, el, group, mm, seg } from "./dom.js";
-import { at, keyOf, refOf } from "./edit.js";
+import { at, keyOf, ofRoom, refOf, spaceOf } from "./edit.js";
 import { Edits, SEATS } from "./edits.js";
 import { Exporter, PlanFile } from "./export.js";
 import { Finishes } from "./finishes.js";
@@ -17,6 +17,18 @@ import { Viewer } from "./viewer.js";
 // nothing; remember keeps it, and says whether it could: the page works without it.
 function remembered(key) { try { return localStorage.getItem(key); } catch { return null; } }
 function remember(key, value) { try { localStorage.setItem(key, value); return true; } catch { return false; } }
+
+// The plans kept in this browser, one for each kind of room, the last it had here, in this tab or another: in the page
+// itself only those the browser does not keep. The kitchen's is where it was before there were other rooms.
+const drafts = new Map();
+const draftKey = (space) => (space === KITCHEN ? "draft" : `draft:${space}`);
+const drafted = (space) => drafts.get(space) ?? remembered(draftKey(space));
+function keep(spec) {
+  const { space } = spec, text = JSON.stringify(spec), kept = remember(draftKey(space), text);
+  if (kept) drafts.delete(space);
+  else drafts.set(space, text);
+  return kept;
+}
 
 // post asks the server, a text as it is, and reads its answer as JSON, an arrayBuffer or text: a Refusal is what it will
 // not take, another error that it does not answer.
@@ -34,13 +46,15 @@ async function post(path, body, as = "json") {
 const spacingOptions = () => [0.005, 0.01, 0.02].map((spacing) => el("option", { value: spacing, textContent: `${mm(spacing)} mm` }));
 
 const MESSAGE_MS = 5000;
+const KITCHEN = "kitchen"; // the room there always is (catalog.SpaceKitchen)
 
 // The page, as its modules see it. pickId is a number of its own for each thing selected, turn for each selection
 // made; cloud is the point cloud shown ({of: its plan, count, spacing}), modelOf the plan whose model is.
 const app = {
-  post, tell, addOpening, toast, dragFeedback, select, setLevel, sizeView, viewAt, still, refuse, spacingOptions,
+  post, tell, goTo, addOpening, toast, dragFeedback, select, setLevel, showTab, sizeView, viewAt, still, refuse, spacingOptions,
   moves: new MoveFeedback(highlight, MESSAGE_MS),
-  selection: null, pickId: 0, turn: 0, tab: "3d", cloud: null, modelOf: null, checksOpen: false,
+  selection: null, pickId: 0, turn: 0, tab: "3d", opened: null, cloud: null, modelOf: null, checksOpen: false,
+  refused: new Map(), // the plans kept of a kind of room that the planner does not take any more (lost), {kept, why} each
   view: { display: "model", colour: "finishes", cel: false, cutaway: true, pointSize: 2.5, spacing: 0.01, locked: remembered("locked") === "true" },
 };
 
@@ -70,12 +84,19 @@ function accepted({ moved, picked, change, anew, replaced }) {
   app.viewer.setRoom(session.layout, edit.grid);
   app.viewer.follow(moved, frameAt, anew);
   app.plan.follow(moved, frameAt);
-  app.plan.setResult(session.result, edit);
+  app.plan.setResult(session.result, edit, session.project);
   warn("");
-  if (!change.unkept && !remember("draft", JSON.stringify(session.spec)) && !app.forgetful) {
+  const { space } = session.spec;
+  remember("space", space);
+  // A plan the planner does not take stays kept, and offered, whatever plan of its kind of room comes in its place (a new
+  // one, a file's, an undo to one), until something is done to that one, or until one is kept that it does take.
+  if (!change.plan || change.draft) app.refused.delete(space);
+  if (app.refused.has(space)) lost(space);
+  else if (!keep(session.spec) && !app.forgetful) {
     app.forgetful = true;
     warn("This browser does not keep the plan for the next visit: export it to keep it");
   }
+  showSpace();
   showStats();
   showChecks();
   showCorner();
@@ -92,6 +113,14 @@ function accepted({ moved, picked, change, anew, replaced }) {
 }
 
 const frameAt = (ref) => app.session.layout.frameAt(ref);
+
+// planner is how the room of the plan is planned (spaces.yaml): "kitchen", in units along the walls, or "furniture", in
+// things placed freely. The page shows what is for that one alone ([data-planner]).
+const planner = () => app.session.result ? app.session.layout.space.planner : KITCHEN;
+function showSpace() {
+  for (const node of document.querySelectorAll("[data-planner]")) node.hidden = node.dataset.planner !== planner();
+  sayHints();
+}
 
 // tell says why a change was not made, when the server did say.
 async function tell(asked) {
@@ -166,7 +195,7 @@ function dragFeedback(placed) {
 let toastTimer = 0;
 function toast(message, action = null) {
   const node = $("toast");
-  node.replaceChildren(el("span", { textContent: message }), ...(action ? [el("button", { type: "button", textContent: action.label, onclick: () => { node.hidden = true; action.act(); } })] : []));
+  node.replaceChildren(el("span", { textContent: message[0].toUpperCase() + message.slice(1) }), ...(action ? [el("button", { type: "button", textContent: action.label, onclick: () => { node.hidden = true; action.act(); } })] : []));
   node.hidden = false;
   clearTimeout(toastTimer);
   const hide = () => { if (toastTimer === timer) node.hidden = true; };
@@ -175,27 +204,55 @@ function toast(message, action = null) {
   return hide;
 }
 
-// fresh is a new plan in a room of the same shape, the one before it an undo away.
-const fresh = () => ({ path: "/api/new", body: { shape: app.session.result ? app.session.spec.room.shape : app.catalog.shapes[0].id } });
+// fresh is a new plan of the same kind of room in the same shape, the one before it an undo away; anew one of another kind.
+const fresh = () => { const { space, room: { shape } } = app.session.spec; return { path: "/api/new", body: { space, shape } }; };
+const anew = (space) => ({ path: "/api/new", body: { space, shape: spaceOf(app.catalog, space).shapes[0].id } });
+const reopened = (text) => ({ path: "/api/open", body: text });
+const isOf = (space) => !!app.session.result && app.session.spec.space === space;
 
-// openFile opens a plan file in its turn: what is asked after it comes after it, however long it takes to read.
+// openFile opens a plan file in its turn: what is asked after it comes after it, however long it takes to read. One of
+// another kind of room than the plan open takes the place of the plan kept of that kind: that one is opened first, for an
+// undo to bring back, once the planner has taken the file; one it does not take any more is offered as a file (lost).
 async function openFile(e) {
-  const [file] = e.target.files;
+  const [file] = e.target.files, { session } = app;
   if (!file) return;
   e.target.value = "";
-  const why = await app.session.run({ done: `Opened ${file.name}`, plan: async () => ({ path: "/api/open", body: await file.text() }) });
+  const text = file.text(), space = async () => { try { return JSON.parse(await text).space || KITCHEN; } catch { return null; } };
+  const asked = async () => reopened(await text);
+  let of = null, kept = null;
+  session.run({ draft: true, plan: async () => {
+    of = await space();
+    const own = !isOf(of) && drafted(of);
+    if (!own) return null;
+    const { path, body } = await asked();
+    await post(path, body);
+    return reopened(kept = own);
+  } }).then((why) => refusedOf(of, kept, why));
+  const why = await session.run({ done: `Opened ${file.name}`, plan: asked });
   if (why && why !== NO_ANSWER) warn(`${file.name} cannot be opened: ${why}`);
 }
 
-// restore brings back the plan made in this browser last time, or else a new one. One the planner does not take any
-// more is kept until something is done to the new one, and offered as a file.
-async function restore() {
-  const kept = remembered("draft"), why = kept && await app.session.run({ plan: () => ({ path: "/api/open", body: kept }) });
-  if (why === NO_ANSWER || kept && !why) return;
-  const none = await app.session.run({ plan: fresh, unkept: !!kept });
-  if (none && none !== NO_ANSWER) unstarted(`A new plan cannot be made: ${none}`);
-  if (none || !kept) return;
-  warn(`The plan made here last time cannot be opened: ${why}`, { label: "Save it as a file", act: () => download(`last${app.served.file}`, kept) });
+// refusedOf takes down that the planner does not take the plan kept of a kind of room any more, when it said why; lost
+// offers that plan as a file while another is open in its place (accepted).
+function refusedOf(space, kept, why) { if (kept && why && why !== NO_ANSWER) app.refused.set(space, { kept, why }); }
+function lost(space) {
+  const { kept, why } = app.refused.get(space);
+  warn(`The plan made here last time cannot be opened: ${why}`, { label: "Save it as a file", act: () => download(`last${app.served.files[space]}`, kept) });
+}
+
+// goTo brings the plan kept of a kind of room, or else a new one, the one before it an undo away: a new one too in place of
+// one kept that the planner does not take any more (refusedOf).
+let going = null;
+async function goTo(space) {
+  const { session } = app, own = going = {}, to = (plan, draft = false) => session.run({ draft, plan: () => (own !== going || isOf(space) ? null : plan()) });
+  let kept = null;
+  const why = await to(() => { kept = drafted(space); return kept ? reopened(kept) : anew(space); }, true);
+  if (!why || why === NO_ANSWER) return;
+  refusedOf(space, kept, why);
+  const none = kept ? await to(() => anew(space)) : why;
+  if (!none || none === NO_ANSWER) return;
+  if (session.result) toast(none);
+  else unstarted(`A new plan cannot be made: ${none}`);
 }
 
 // ---- What is selected --------------------------------------------------------------------------------------------
@@ -215,9 +272,9 @@ function select(ref) {
 function showSelection() {
   const { selection: ref, session: { layout }, viewer } = app;
   app.plan.select(ref);
-  if (ref && ref.type !== "opening" && app.levelled !== app.pickId) setLevel(ref.type === "module" ? layout.levelOf(layout.moduleAt(ref)) : "floor");
+  if (ref && !ofRoom(ref) && app.levelled !== app.pickId) setLevel(ref.type === "module" ? layout.levelOf(layout.moduleAt(ref)) : "floor");
   app.levelled = app.pickId;
-  viewer.select(ref);
+  viewer.select(ref, ref?.type === "wall" ? layout.wallShape(ref.index) : ref?.type === "corner" ? layout.cornerShape(ref.index) : null);
   const island = islandOf(ref);
   viewer.setHandle(island && { type: "run", run: ref.run }, island && { ...island, z: layout.islandTop(ref.run) + 0.03 });
   markDrawn($("elevations"), ref);
@@ -240,6 +297,23 @@ function grips(ref, level) {
   return { width: at(line, layout.grows(ref) > 0 ? s1 : s0, island ? unit.front : (unit.gap + unit.front) / 2), edge: line.normal, island };
 }
 
+// form is the outline of the room as the plan has it to be changed by hand: each wall with its box and the place on it one
+// more corner goes (split; none where it takes none), each corner; null in a catalog without such rooms (Layout.free).
+function form() {
+  const { layout } = app.session, { free, outline, walls } = layout;
+  if (!free) return null;
+  return {
+    corners: outline.map((at, index) => ({ at, name: layout.name({ type: "corner", index }) })),
+    walls: walls.map((line, index) => {
+      const s = outline.length < free.corners[1] ? layout.splitSpot(index, line.length / 2) : null;
+      return { name: layout.name({ type: "wall", index }), corners: layout.wallShape(index).corners, length: line.length, normal: line.normal, split: s === null ? null : at(line, s) };
+    }),
+  };
+}
+
+// shapes says whether the room itself is what is worked on: the Room tab is open, and its walls and corners can be changed.
+const shapes = () => app.opened === "room" && !!app.session.result && !!app.session.layout.free;
+
 function setLevel(level) {
   if (app.plan.level !== level) app.plan.setLevel(level);
   for (const button of document.querySelectorAll("button[data-level]")) button.setAttribute("aria-pressed", String(button.dataset.level === level));
@@ -248,10 +322,14 @@ function setLevel(level) {
 // ---- The top bar ------------------------------------------------------------------------------------------------
 
 function showStats() {
-  const { area, worktop, base, upper, tall, triangle } = app.session.result.analysis.summary;
+  const { spec: { items }, result: { analysis: { summary: { area, free, worktop, base, upper, tall, triangle } } } } = app.session;
   const stat = (key, label, value, title) => el("span", { title, "data-stat": key }, el("span", { className: "label", textContent: label }), el("b", { textContent: value }));
-  $("stats").replaceChildren(
-    ...(area ? [stat("room", "Room", `${area.toFixed(1)} m²`, "Floor area")] : []), stat("worktop", "Worktop", `${worktop.toFixed(2)} m`, "Length of worktop"),
+  const floor = area ? [stat("room", "Room", `${area.toFixed(1)} m²`, "Floor area")] : [];
+  if (planner() !== KITCHEN) {
+    return $("stats").replaceChildren(...floor, ...(area ? [stat("free", "Free", `${free.toFixed(1)} m²`, "The floor nothing stands on")] : []),
+      stat("things", "Furniture", String(items.length), "Everything in the room that is not in its walls"));
+  }
+  $("stats").replaceChildren(...floor, stat("worktop", "Worktop", `${worktop.toFixed(2)} m`, "Length of worktop"),
     stat("units", "Units", `${base} · ${upper} · ${tall}`, "Base units · wall cabinets and shelves · tall units and freestanding appliances"),
     ...(triangle ? [stat("triangle", "Triangle", `${triangle.toFixed(2)} m`, "Sink, hob and fridge: the work triangle's legs together")] : []));
 }
@@ -266,11 +344,11 @@ function showChecks() {
   panel.replaceChildren(el("h3", { textContent: "Planning rules" }), ...(checks.length
     ? checks.map((check, i) => el(...(leads(check) ? ["button", { type: "button", className: `finding ${check.severity}`, onclick: () => showCheck(i) }] : ["div", { className: `finding ${check.severity}` }]),
       el("span", { className: "dot" }), el("span", { textContent: check.message })))
-    : [el("p", { textContent: "The layout keeps every rule: work triangle, landings, aisles, clearances." })]));
+    : [el("p", { textContent: planner() === KITCHEN ? "The layout keeps every rule: work triangle, landings, aisles, clearances." : "The room keeps every rule: nothing in the way of anything, room to use each thing, doors and windows clear." })]));
 }
 
 // leads says whether an issue leads anywhere: to the thing it is about, or to the work triangle, drawn on the plan. One
-// of what the kitchen has not got yet does not.
+// of what the room has not got yet does not.
 const leads = (check) => !!refOf(check) || check.rule === "triangle";
 
 // showCheck shows what an issue is about in the place of the list: a thing selected, with the issue in its inspector, or
@@ -308,10 +386,15 @@ function showCorner() { for (const node of app.corners) node.show(app.session.la
 
 const HINTS = {
   "3d": ({ display, locked }) => (display === "points" ? "As a scanner would see it · drag to turn it, scroll to zoom" :
-    locked ? "Drag anywhere to turn the room · click to select" : "Drag a unit to move it · drag the room to turn it · double-click a surface for its finish"),
-  plan: () => `Drag anything to move it · Alt for ${mm(app.catalog.kitchen.edit.fine)} mm steps · drag the sheet to pan, scroll to zoom`,
-  elevations: () => "Each wall as seen from the room · click a unit to select it",
+    locked ? "Drag anywhere to turn the room · click to select" : `Drag ${planner() === KITCHEN ? "a unit" : "a thing"} to move it · drag the room to turn it · double-click a surface for its finish`),
+  plan: () => shapes() ? `Drag a wall or a corner to change the room, + for one more corner · Alt for ${mm(app.catalog.kitchen.edit.fine)} mm steps` : `Drag anything to move it · Alt for ${mm(app.catalog.kitchen.edit.fine)} mm steps · drag the sheet to pan, scroll to zoom`,
+  elevations: () => "Each wall as seen from the room · click anything to select it",
 };
+// sayHints says what the pointer does in the view on screen.
+function sayHints() {
+  $("tabHint").textContent = HINTS[app.tab](app.view);
+  $("gl").setAttribute("aria-label", `The room in 3D. ${HINTS["3d"](app.view)}`);
+}
 
 function showTab(tab) {
   if (tab !== app.tab) dragFeedback();
@@ -320,7 +403,7 @@ function showTab(tab) {
   $("view3d").hidden = tab !== "3d";
   $("viewPlan").hidden = tab !== "plan";
   $("viewElevations").hidden = tab !== "elevations";
-  $("tabHint").textContent = HINTS[tab](app.view);
+  sayHints();
   if (app.session.result) app.inspector.show(); // what its keys do is the view's
   if (tab === "3d") { app.viewer.resize(); load3D(); }
   if (tab === "plan") app.plan.mark(); // its handles are sized on screen
@@ -332,6 +415,9 @@ function showTab(tab) {
 function showPanel(panel) {
   app.panels.show(panel);
   for (const body of document.querySelectorAll(".panel-body")) body.hidden = body.dataset.panel !== panel;
+  app.opened = panel;
+  app.plan.setShaping(panel === "room");
+  sayHints();
   $("panel").scrollTop = 0; // where the tab before was scrolled to is nothing to this one
   remember("panel", panel);
 }
@@ -343,7 +429,7 @@ function viewAt(x, y) {
   return over?.closest("#viewPlan") ? app.plan : null;
 }
 
-// setView changes how the 3D view shows the kitchen.
+// setView changes how the 3D view shows the room.
 function setView(change) {
   const { view, viewer } = app, points = Object.assign(view, change).display === "points", lock = $("lock");
   for (const button of document.querySelectorAll("[data-display]")) button.setAttribute("aria-pressed", String(button.dataset.display === view.display));
@@ -353,9 +439,8 @@ function setView(change) {
   for (const key of ["pointSize", "spacing"]) $(key).value = view[key];
   lock.disabled = points;
   lock.setAttribute("aria-pressed", String(view.locked));
-  lock.title = points ? still(viewer).why : view.locked ? "Moving is locked: a drag only turns the room. Click to unlock" : "Lock moving, to turn the room without catching a unit";
-  $("tabHint").textContent = HINTS[app.tab](view);
-  $("gl").setAttribute("aria-label", `The kitchen in 3D. ${HINTS["3d"](view)}`);
+  lock.title = points ? still(viewer).why : view.locked ? "Moving is locked: a drag only turns the room. Click to unlock" : "Lock moving, to turn the room without catching anything in it";
+  sayHints();
   viewer.set(view);
   if (app.session.result) app.inspector.show();
   showLegend();
@@ -412,7 +497,7 @@ function showLegend() {
   legend.replaceChildren(...app.catalog.classes.filter((c) => present.has(c.key)).map((c) => el("span", {}, el("i", { style: `background:${c.colour}` }), c.name)));
 }
 
-// showElevations draws the walls' elevations, those with units first: when their tab is shown, not on every change.
+// showElevations draws the walls' elevations, those with units or furniture first: when their tab is shown, not on every change.
 function showElevations() {
   app.elevationsStale = false;
   const sheets = [...app.session.result.elevations].sort((a, b) => Number(b.runs) - Number(a.runs) || a.wall - b.wall);
@@ -449,14 +534,15 @@ function along({ dir }, { x, y }, tab) {
 function keyed(e, ref) {
   const { edits, tab, session: { spec, layout } } = app, arrow = ARROWS[e.key], step = layout.cellSize(e.altKey);
   if (e.key === "Delete" || e.key === "Backspace") return () => edits.remove(ref);
-  if (e.code === "KeyR") return ref.type === "opening" ? null : (blocked) => edits.turn(ref, blocked);
-  if (e.code === "KeyD") return ref.type === "module" || layout.small(ref) ? () => edits.duplicate(ref) : ref.item >= 0 && spec.items[ref.item].kind in SEATS ? () => edits.addChair(ref.item) : null;
-  if (!arrow) return null;
-  const raised = ref.type === "module" ? layout.placedAt(ref).unit.kind.lowest : ref.type === "opening" && layout.plate(spec.room.openings[ref.index]);
+  const thing = layout.thingOf(ref);
+  if (e.code === "KeyR") return ofRoom(ref) ? null : (blocked) => edits.turn(ref, blocked, thing && e.shiftKey ? app.catalog.rules.turn : undefined);
+  if (e.code === "KeyD") return ref.type === "module" || layout.small(ref) || thing ? () => edits.duplicate(ref) : ref.item >= 0 && spec.items[ref.item].kind in SEATS ? () => edits.addChair(ref.item) : null;
+  if (!arrow || tab === "elevations" && (ref.type === "wall" || ref.type === "corner")) return null;
+  const raised = ref.type === "module" ? layout.placedAt(ref).unit.kind.lowest : ref.type === "opening" ? layout.plate(spec.room.openings[ref.index]) : layout.hangs(ref);
   if (arrow.y && raised && (e.shiftKey || tab === "elevations")) return (blocked) => edits.raise(ref, arrow.y * step, blocked);
   if (ref.type === "module" && e.shiftKey) return (blocked) => edits.unit(ref, (module, lay) => ({ ...module, width: lay.nextWidth(module, arrow.x + arrow.y) }), blocked);
-  // On an elevation a small appliance goes along the wall that is of.
-  const wall = tab === "elevations" && layout.small(ref) ? layout.walls[sheetOf(ref)] : null, by = wall && along(wall, arrow, tab) * step;
+  // On an elevation what stands anywhere goes along the wall that is of.
+  const wall = tab === "elevations" && (layout.small(ref) || thing) ? layout.walls[sheetOf(ref)] : null, by = wall && along(wall, arrow, tab) * step;
   const delta = wall ? { x: wall.dir.x * by, y: wall.dir.y * by } : { x: arrow.x * step, y: arrow.y * step };
   return (blocked) => edits.step(ref, delta, (line) => along(line, arrow, tab) * step, blocked);
 }
@@ -530,11 +616,14 @@ function tip(over) {
   const node = $("pick");
   node.hidden = !over;
   if (!over) return;
-  node.textContent = [over.label, over.ref ? (still() ? "click to select" : "drag to move") : over.surface && "click to change the finish"].filter(Boolean).join(" · ");
+  node.textContent = [over.label, over.ref ? (still() ? "click to select" : "drag to move") : wallOver(over) ? "click to change its length and corners" : over.surface && "click to change the finish"].filter(Boolean).join(" · ");
   // Beside the pointer, and all of it in the view.
   const { left, top, width, height } = $("view3d").getBoundingClientRect(), { x, y } = beside(over), { offsetWidth: w, offsetHeight: h } = node;
   Object.assign(node.style, { left: `${Math.max(8, Math.min(x - left, width - w - 8))}px`, top: `${y - top + h > height ? over.clientY - top - h - 8 : y - top}px` });
 }
+
+// wallOver is the wall of the room the pointer is over in 3D while the room itself is worked on, null for none.
+const wallOver = (over) => (shapes() && !over.ref && over.class === "wall" && over.wall >= 0 ? { type: "wall", index: over.wall } : null);
 
 const beside = ({ clientX, clientY }) => ({ x: clientX + 12, y: clientY + 12 });
 
@@ -546,17 +635,19 @@ async function start() {
   app.hands = new Hands(app);
   app.viewer = new Viewer($("gl"), {
     onPress: (e, ref, point) => app.hands.press(e, app.viewer, ref, point),
-    // A click on the room itself opens its finish; on a unit while moving is locked it selects it.
+    // A click on the room itself opens its finish, or selects the wall while the room is worked on; on a unit while moving
+    // is locked it selects it.
     onPick: (over) => {
-      select(over.ref);
-      if (!over.ref && over.surface) app.finishes.open(over.surface, beside(over));
+      const ref = over.ref || wallOver(over);
+      select(ref);
+      if (!ref && over.surface) app.finishes.open(over.surface, beside(over));
     },
     onFinish: (over) => { const target = over.surface && app.finishes.target(over.surface, over.ref); if (target) app.finishes.open(target, beside(over)); },
     onHover: tip,
     still: () => !!still(app.viewer),
   }, app.view);
   app.viewer.setClasses(app.catalog.classes);
-  app.plan = new PlanView($("planWrap"), { onPress: (e, ref, point) => app.hands.press(e, app.plan, ref, point), onCheck: showCheck, onClear: () => select(null), grips });
+  app.plan = new PlanView($("planWrap"), { onPress: (e, ref, point) => app.hands.press(e, app.plan, ref, point), onCheck: showCheck, onClear: () => select(null), onPick: select, grips, form });
   app.finishes = new Finishes({ catalog: app.catalog, session: app.session, viewer: app.viewer, toast, change: (surface, finish) => tell(app.edits.finish(surface, finish)), modelled: () => app.modelOf });
   $("spacing").replaceChildren(...spacingOptions());
   app.tabs = group(document.querySelector(".tabs"), "aria-selected", "tab");
@@ -569,13 +660,14 @@ async function start() {
   cornerSwitch();
   wire();
   // A link may open a view: #plan (&wall: the wall units), #elevations, #3d with &cel, &points, &classes;
-  // and a panel: &room, &units, &finishes.
+  // a panel: &room, &units, &finishes; and a kind of room, by its id in spaces.yaml: &bathroom.
   const link = new Set(location.hash.slice(1).split("&").filter(Boolean));
   showPanel(["room", "units", "finishes"].find((p) => link.has(p)) || remembered("panel") || "units");
   showTab(["plan", "elevations"].find((tab) => link.has(tab)) || "3d");
   if (link.has("wall")) setLevel("wall");
   setView({ cel: link.has("cel"), display: link.has("points") ? "points" : "model", colour: link.has("classes") ? "classes" : "finishes" });
-  await restore();
+  const planned = app.catalog.spaces.filter((space) => space.ready).map(({ id }) => id);
+  await goTo(planned.find((id) => link.has(id)) || planned.find((id) => id === remembered("space")) || KITCHEN);
 }
 
 // unstarted says why there is no plan to show: the page is opened again to try once more.

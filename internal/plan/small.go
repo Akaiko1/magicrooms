@@ -56,7 +56,7 @@ func (a *Analysis) level(z float64) [][]geom.Vec2 {
 }
 
 // surfaces are the tops there are: a unit's on the floor and an open shelf's, not that of a wall cabinet or a hood, out
-// of reach under the ceiling.
+// of reach under the ceiling; and the furniture's things stand on (furniture.yaml, top).
 func (a *Analysis) surfaces(cat *catalog.Catalog) []Surface {
 	out := []Surface{}
 	for _, p := range a.units() {
@@ -70,7 +70,7 @@ func (a *Analysis) surfaces(cat *catalog.Catalog) []Surface {
 		out = append(out, surface(refUnit(p), p.Parts(top.Back, top.Front), top.Z1, p.Line.Dir))
 	}
 	for _, p := range a.furniture {
-		if p.name == "table" || p.name == barPiece {
+		if p.is(tablePiece) || p.bar() || p.stood != nil && p.stood.Made.Top {
 			out = append(out, surface(refItem(p.item), p.outlines(0), p.height, p.rect.Dir))
 		}
 	}
@@ -82,8 +82,8 @@ func (a *Analysis) surfaces(cat *catalog.Catalog) []Surface {
 const flush = 0.001
 
 // solids are what a small appliance may not stand in: the units (solid), the pipes under a boiler, what stands on their worktops and the water
-// risers (Fixtures), the sinks' cut-outs, the radiators, the tables, the benches and the bar counters. A chair or a stool
-// is moved away.
+// risers (Fixtures), the sinks' cut-outs, the radiators, the tables, the benches, the bar counters and the things of
+// furniture.yaml, the bowl of a basin in its top too (Stood.Bowl). A chair or a stool is moved away.
 func (a *Analysis) solids(cat *catalog.Catalog, spec *Spec) []Fixture {
 	out := []Fixture{}
 	add := func(name string, ref *Ref, bodies []body) {
@@ -113,6 +113,12 @@ func (a *Analysis) solids(cat *catalog.Catalog, spec *Spec) []Fixture {
 	for _, p := range a.furniture {
 		if p.chair < 0 {
 			add("the "+p.name, refItem(p.item), p.bodies(cat))
+		}
+		if p.stood == nil {
+			continue
+		}
+		if along, out, ok := p.stood.Bowl(); ok {
+			add("the basin of the "+p.name, refItem(p.item), []body{rectBody(p.stood.line().Rect(along.Lo, along.Hi, out.Lo, out.Hi), p.stood.Z1, p.stood.Z1+flush)})
 		}
 	}
 	return out

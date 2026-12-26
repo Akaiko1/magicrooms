@@ -1,15 +1,17 @@
 // The inspector: what is selected, its sizes, its place, its model and finish, what can be done with it. Its parts
 // stay the same elements while the same thing is selected, whatever the plan does: what is being typed is kept.
-import { $, check, choice, el, fieldNote, keyed, measure, mm, seg, svgIcon } from "./dom.js";
-import { IN_CORNER, SHOWN, keyOf, ownerIn, partOf, refsOf, stays } from "./edit.js";
+import { $, ANGLE, check, choice, el, fieldNote, keyed, measure, mm, seg, svgIcon } from "./dom.js";
+import { HANGS, IN_CORNER, SHOWN, keyOf, ownerIn, partOf, refsOf, soldIn, stays } from "./edit.js";
 import { SEATS } from "./edits.js";
-import { BAR_GLYPHS, CORNER_GLYPHS, TABLE_GLYPHS, legGlyph } from "./glyphs.js";
+import { BAR_GLYPHS, CORNER_GLYPHS, PIECE_SHAPES, TABLE_GLYPHS, legGlyph } from "./glyphs.js";
 import { fromCorner, openingFields } from "./openings.js";
+import { acrossAt, acrossRange, angleAt, cornerAcross, cornerReach, cornerTurned, level, reachRange, wallLong } from "./outline.js";
 
 const FREE = "It stands free: drag it, or move it with the arrow keys";
 const PLACED = "It stands where you put it, lined up with no wall and no other unit: drag it, or move it with the arrow keys";
 const PLACING = "Off the walls where you put it, lined up with nothing, its worktop no deeper than the unit: by a radiator or a window";
 const SHAPE_NAMES = { rectangle: "With sides", oval: "Oval", round: "Round" };
+const PIECE_NAMES = { rectangle: "Rectangular", oval: "Oval", round: "Round", quadrant: "Quadrant" };
 const BAR_NAMES = { straight: "Straight", rounded: "Rounded", l: "L-shaped", arc: "Half-moon" };
 
 const RAISES = " · <kbd>⇧</kbd><kbd>↑</kbd><kbd>↓</kbd> height"; // the keys of what hangs at a height of its own
@@ -51,7 +53,7 @@ export class Inspector {
   show() {
     const { ref } = this;
     this.box.hidden = !ref;
-    const own = { module: () => this.unitParts(), item: () => this.itemParts(), chair: () => this.chairParts(), opening: () => this.openingParts() };
+    const own = { module: () => this.unitParts(), item: () => this.itemParts(), chair: () => this.chairParts(), opening: () => this.openingParts(), wall: () => this.wallParts(), corner: () => this.cornerParts() };
     const parts = ref ? [this.head(), ...own[ref.type](), this.issues(), this.hints()] : [];
     keyed(this.box, parts.filter(Boolean).map(({ name, make, show }) => ({ key: `${this.app.pickId}:${name}`, make, show })));
   }
@@ -76,10 +78,16 @@ export class Inspector {
   where() {
     const { ref, lay, spec } = this;
     if (ref.type === "opening") return `Wall ${lay.walls[this.opening.wall].name}`;
+    if (ref.type === "wall") return `From ${this.cornersOf(ref.index).map((corner) => lay.name(corner).toLowerCase().replace(/\w+$/, (name) => name.toUpperCase())).join(" to ")}`;
+    if (ref.type === "corner") return `Walls ${this.sidesOf(ref.index).map((i) => lay.walls[i].name).join(" and ")}${level(lay.outline, ref.index) ? " go straight on here" : " meet here"}`;
     if (ref.type === "chair") return `${ref.chair + 1} of ${lay.seats(ref.item).length} at the ${SEATS[this.item.kind].at}`;
     if (lay.small(ref)) {
       const { on, base } = lay.smalls.find((s) => s.item === ref.item);
       return on ? `On the ${this.topName({ ref: on, z: base }).toLowerCase()}` : "On nothing";
+    }
+    if (lay.thingOf(ref)) {
+      const at = lay.atWall(ref.item);
+      return at ? `${lay.hangs(ref) ? "On" : "At"} wall ${at.line.name}` : lay.furniture(this.item).stand === "flat" ? "On the floor" : "In the open";
     }
     if (ref.type === "item") {
       const called = SEATS[this.item.kind], { length } = called ? lay.seats(ref.item) : [];
@@ -93,24 +101,25 @@ export class Inspector {
   // topName is a top a small appliance stands on (Layout.surfaces) as the inspector has it: what it is of and how high.
   topName({ ref, z }) { return `${this.lay.name(ref)}, ${mm(z)} mm up`; }
 
-  // actions are the buttons of what can be done with the thing: {label, title, act(edits, ref, blocked), danger, off: why not}.
+  // actions are the buttons of what can be done with the thing: {label, title, act(edits, ref, blocked), danger, off: why not};
+  // others once there are others to it (a shower of another shape can be mirrored).
   actions(list, name = "actions") {
-    return { name, make: () => el("div", { className: "actions" }, list.map(({ label, act, danger }) => el("button", { type: "button", className: danger ? "danger" : "", textContent: label, onclick: () => this.ask(act) }))),
+    return { name: `${name} ${list.map(({ label }) => label)}`, make: () => el("div", { className: "actions" }, list.map(({ label, act, danger }) => el("button", { type: "button", className: danger ? "danger" : "", textContent: label, onclick: () => this.ask(act) }))),
       show: (node) => list.forEach(({ title, off }, i) => Object.assign(node.children[i], { disabled: !!off, title: off || title })) };
   }
 
   // finish is the finishes of a thing's surfaces, each a button that opens the board: of this one, its own over the
-  // kitchen's, or of every one, the plan's (Finishes.scope, the same for every thing); and a way back to the kitchen's
-  // finishes for one that has its own.
+  // room's, or of every one, the plan's (Finishes.scope, the same for every thing); and a way back to the room's finishes
+  // for one that has its own.
   finish(surfaces) {
     const { finishes } = this.app, { scope } = finishes;
     return surfaces.length > 0 && { name: `finish ${surfaces} ${scope} ${keyOf(this.ref)}`, make: () => {
       const whose = seg({ label: "Whose finish", pick: (to) => { finishes.close(); finishes.scope = to; this.show(); }, options: [
         { value: "one", name: "This one", title: "Its own finish: the others stay as they are" },
-        { value: "all", name: "All", title: "The kitchen's finish, for every one: their own ones go" },
+        { value: "all", name: "All", title: "The room's finish, for every one: their own ones go" },
       ] });
       const chips = surfaces.map((surface) => finishes.chip(finishes.target(surface, this.ref), "finish-chip", ({ left, top }) => ({ before: left, y: top - 8 })));
-      const plain = el("div", { className: "add-row" }, el("button", { type: "button", textContent: "Use the kitchen's finishes", title: "Take its own finishes away", onclick: () => this.ask((edits, ref) => edits.plain(ref)) }));
+      const plain = el("div", { className: "add-row" }, el("button", { type: "button", textContent: "Use the room's finishes", title: "Take its own finishes away", onclick: () => this.ask((edits, ref) => edits.plain(ref)) }));
       return Object.assign(el("div", { className: "row", role: "group", "aria-label": "Finish" }, el("div", { className: "finish-head" }, el("span", { className: "caption", textContent: "Finish" }), whose),
         el("div", { className: "finish-chips" }, chips), plain), { whose, plain });
     }, show: ({ whose, plain }) => {
@@ -133,9 +142,13 @@ export class Inspector {
       module: () => (this.lay.kind(this.unit.kind).two_walls ? ["Drag it into another corner of the room", "", `<kbd>⇧</kbd>${line} width`]
         : [this.lay.placedFreely(ref.run) ? "Drag it over the floor" : this.lay.kind(this.unit.kind).floor ? "Drag it along the walls or onto the floor" : `Drag it along the walls${this.lay.kind(this.unit.kind).lowest && app.tab === "3d" ? ", up or down" : ""}`,
           this.lay.alone(ref.run) ? floor : line, ` · <kbd>⇧</kbd>${line} width${this.lay.kind(this.unit.kind).lowest ? RAISES : ""}`]),
-      item: () => (this.lay.small(ref) ? ["Drag it over the worktops, the tables and the shelves", app.tab === "elevations" ? line : floor, ""] : ["Drag it over the floor", floor, ""]),
+      item: () => (this.lay.hangs(ref) ? [app.tab === "3d" ? "Drag it over the walls" : "Drag it along the walls", line, RAISES]
+        : this.lay.thingOf(ref) ? [`Drag it over the floor${this.lay.furniture(this.item).back ? ", to a wall to stand it there" : ""}`, app.tab === "elevations" ? line : floor, ` · <kbd>⇧</kbd><kbd>R</kbd> turns it ${app.catalog.rules.turn}°`]
+        : this.lay.small(ref) ? ["Drag it over the worktops, the tables and the shelves", app.tab === "elevations" ? line : floor, ""] : ["Drag it over the floor", floor, ""]),
       chair: () => [`Beside the ${SEATS[this.item.kind].at} it turns to face it`, floor, ""],
       opening: () => (this.lay.plate(this.opening) ? [app.tab === "3d" ? "Drag it over the walls" : "Drag it along its wall", line, RAISES] : ["Drag it along its wall", line, ""]),
+      wall: () => [`${app.tab === "3d" ? "On the plan, drag" : "Drag"} it in or out of the room`, floor, ""],
+      corner: () => [`${app.tab === "3d" ? "On the plan, drag" : "Drag"} it anywhere: it lines up with its neighbours`, floor, ""],
     }[ref.type]();
     return { name: "keys", make: () => el("p", { className: "keys" }), show: (node) => {
       const steps = arrows ? `${arrows} ${mm(grid)} mm, with <kbd>Alt</kbd> ${mm(fine)}` : ""; // none for what the keys do not move
@@ -162,13 +175,15 @@ export class Inspector {
     ];
   }
 
+  // live is a measure shown in the view while it is typed (preview), why it is not taken said beside the page.
+  live({ preview, ...field }) {
+    return measure({ ...field, preview: (value) => { this.hideRefusal?.(); return preview(value); }, rejected: (why) => { this.hideRefusal = this.app.toast(why); } });
+  }
+
   // A size previews and commits the same change, including both axes of a diameter.
   sizeField(note, label, key, range, title = "", change = (value) => ({ [key]: value })) {
     const { app } = this;
-    return measure({ label, name: key, title, note, range,
-      preview: (value) => { this.hideRefusal?.(); return app.hands.size(app.sizeView(), this.ref, change(value)); },
-      commit: (value) => app.edits.size(this.ref, change(value)),
-      rejected: (why) => { this.hideRefusal = app.toast(why); } });
+    return this.live({ label, name: key, title, note, range, preview: (value) => app.hands.size(app.sizeView(), this.ref, change(value)), commit: (value) => app.edits.size(this.ref, change(value)) });
   }
 
   // unitSize is a unit's width, depth and height, any within its limits, and the widths it comes in.
@@ -278,6 +293,7 @@ export class Inspector {
         this.itemModel(),
       ];
     }
+    if (item.kind === "piece") return this.thingParts();
     if (item.kind === "bar") {
       return [
         this.actions([rotate("Turn it with its stools a quarter"), addSeat(SEATS.bar), remove("Delete it with its stools")]),
@@ -305,7 +321,7 @@ export class Inspector {
   // itemShape is the shape of a table or a bar counter, the others it comes in to choose from (served: {shape, name}),
   // each drawn as the plan draws it (glyphs) and called by its short name (names).
   itemShape(served, names, glyphs) {
-    return { name: "shape", make: () => {
+    return { name: `shape ${served.map(({ shape }) => shape)}`, make: () => {
       const shapes = seg({ label: "Shape", className: "wide shapes-seg", options: served.map(({ shape: value, name }) => ({ value, name: names[value], title: name, icon: [svgIcon(glyphs[value], "0 0 24 18"), names[value]] })),
         pick: (shape) => this.ask((edits, ref, blocked) => edits.size(ref, (lay, { item }) => lay.reshaped(item, shape), blocked)) });
       return Object.assign(section(shapes.label, shapes), { shapes });
@@ -389,14 +405,145 @@ export class Inspector {
     } };
   }
 
-  itemModel() {
+  // itemModel is the model of a piece of furniture, the others the room offers (models) to put in its place.
+  itemModel(label = "Model", models = () => this.lay.offered(this.item.kind, this.item.model)) {
     return { name: "model", make: () => {
-      const model = choice({ label: "Model", pick: (id) => this.ask((edits, ref, blocked) => edits.itemModel(ref, id, blocked)) });
+      const model = choice({ label, pick: (id) => this.ask((edits, ref, blocked) => edits.itemModel(ref, id, blocked)) });
       return Object.assign(section(model.label, model), { model });
-    }, show: ({ model }) => model.show(named(this.lay.options(this.item.kind)), this.item.model) };
+    }, show: ({ model }) => model.show(named(models()), this.item.model) };
+  }
+
+  // ---- A thing of furniture.yaml -------------------------------------------------------------------------------
+
+  thingParts() {
+    const { lay, item, ref } = this, made = lay.furniture(item), hangs = lay.hangs(ref), { turn } = this.app.catalog.rules, off = hangs ? HANGS : "";
+    // What can stand in its place: the things of its group that stand as it does, those the room offers and its own.
+    const others = lay.offered("piece", item.model).filter((o) => o.id === item.model || o.group === made.group && o.stand === made.stand);
+    return [
+      this.actions([
+        rotate("Turn it a quarter round its middle", off),
+        { label: `${turn}°`, title: `Turn it ${turn}° round its middle (⇧R)`, off, act: (edits, at, blocked) => edits.turn(at, blocked, turn) },
+        ...(["l", "quadrant"].includes(made.shape) ? [{ label: "Mirror", title: made.shape === "l" ? "Its other arm at the other end" : "Its round corner on the other side", act: (edits, at, blocked) => edits.mirror(at, blocked) }] : []),
+        { label: "Duplicate", title: "Another of it, where there is room (D)", act: (edits, at) => edits.duplicate(at) },
+        remove(),
+      ]),
+      made.shapes?.length > 1 && this.itemShape(made.shapes.map((shape) => ({ shape, name: PIECE_NAMES[shape] })), PIECE_NAMES, PIECE_SHAPES),
+      this.thingSize(made),
+      this.thingPlace(hangs),
+      others.length > 1 && this.itemModel("Kind", () => others),
+      this.finish(lay.surfacesOf(ref)),
+    ];
+  }
+
+  // thingSize are the sizes of a thing that can be changed, each within its own limits (furniture.yaml), one across for a
+  // round one, and those it is sold in.
+  thingSize({ limits = {}, shape, stand, sizes = [] }) {
+    const now = () => this.lay.furniture(this.item), hangs = stand === "wall", round = shape === "round", across = hangs ? "height" : "depth", of = (key) => () => this.lay.furniture(this.item).limits[key];
+    const both = () => { const { limits: { width, [across]: other = width } } = now(); return [Math.max(width[0], other[0]), Math.min(width[1], other[1])]; };
+    const keys = ["width", "depth", "height", "side"].filter((key) => limits[key] && !(round && key === across));
+    const called = { width: round ? "Diameter" : "Width", depth: "Depth", height: "Height", side: "Other arm" }, titles = { side: "Its second arm, from its back to the arm's end" };
+    const picks = round ? [] : soldIn({ sizes, limits });
+    const same = (a, b) => Object.entries(a).every(([key, value]) => Math.abs(value - b[key]) < SHOWN);
+    return keys.length > 0 && { name: `size ${this.item.model} ${shape}`, make: () => {
+      const note = fieldNote(this.app.toast), node = section("Size");
+      node.fields = Object.fromEntries(keys.map((key) => [key, round && key === "width" ? this.sizeField(note, called.width, key, both, "", (value) => ({ width: value, [across]: value }))
+        : this.sizeField(note, called[key], key, of(key), titles[key])]));
+      node.picks = el("div", { className: "widths", role: "group", "aria-label": "Sizes it is sold in" }, picks.map((size) => {
+        const text = `${mm(size.width)}×${mm(hangs && size.height ? size.height : size.depth)}`;
+        return Object.assign(el("button", { type: "button", textContent: text, title: `${Object.values(size).map(mm).join(" × ")} mm`, onclick: () => this.ask((edits, ref, blocked) => edits.size(ref, size, blocked)) }), { size });
+      }));
+      const { side, ...three } = node.fields;
+      node.append(el("div", { className: keys.length === 2 ? "two" : "three" }, Object.values(three)), ...(side ? [el("div", { className: "two" }, side)] : []), note, node.picks);
+      return node;
+    }, show: ({ fields, picks: { children } }) => {
+      const made = now();
+      for (const [key, field] of Object.entries(fields)) field.show(made[key]);
+      for (const button of children) button.setAttribute("aria-pressed", String(same(button.size, made)));
+    } };
+  }
+
+  // thingPlace is where a thing is at its wall: how far from the corner the plan measures from, and how far off the wall or,
+  // for one that hangs, how high its bottom is. One in the open has no wall to say it by.
+  thingPlace(hangs) {
+    const at = () => this.lay.atWall(this.ref.item), made = () => this.lay.furniture(this.item);
+    const put = (to) => this.app.edits.wallTo(this.ref, to, this.app.moves.request());
+    return { name: "place", make: () => {
+      const note = fieldNote(this.app.toast), node = section("At the wall");
+      node.along = measure({ label: () => fromCorner(this.lay).label, name: "at", title: () => fromCorner(this.lay).title, note,
+        range: () => { const now = at(); return now ? this.lay.nearLimits(now.line, this.lay.startLimits(now.line, now.width), now.width) : [0, 0]; },
+        commit: (value) => { const { line, width } = at(); return put({ s: this.lay.startAt(line, value, width) }); } });
+      node.off = hangs ? measure({ label: "From the floor", name: "level", title: "From the floor up to its bottom", note, range: () => this.lay.hangsAt(made()), commit: (level) => put({ level }) })
+        : measure({ label: "Off the wall", name: "gap", title: "Between its back and the wall: for a radiator or a pipe behind it", note, range: () => [0, this.app.catalog.rules.to_wall], commit: (gap) => put({ gap }) });
+      node.append(el("div", { className: "two" }, node.along, node.off), note);
+      return node;
+    }, show: (node) => {
+      const now = at();
+      node.hidden = !now;
+      if (!now) return [node.along, node.off].forEach((field) => field.reset());
+      node.along.show(this.lay.near(now.line, now.s, now.s + now.width));
+      node.off.show(hangs ? made().level : now.gap);
+    } };
   }
 
   chairParts() { return [this.actions([rotate("Turn it a quarter"), addSeat(SEATS[this.item.kind]), remove()])]; }
+
+  // ---- The room's walls and corners ------------------------------------------------------------------------------
+
+  // cornersOf are the corners a wall is between, sidesOf the walls a corner is of.
+  cornersOf(index) { return [index, (index + 1) % this.lay.outline.length].map((i) => ({ type: "corner", index: i })); }
+  sidesOf(index) { const { length } = this.lay.outline; return [(index + length - 1) % length, index]; }
+
+  // outlineField is a length or an angle (unit) of the room's outline: range(outline, index) is what it may be, how(outline,
+  // index, value) the outline with it (outline.js).
+  outlineField(note, label, name, title, range, how, unit) {
+    const { app } = this, change = (value) => (lay, { index }) => how(lay.outline, index, value);
+    return this.live({ label, name, title, note, unit, range: () => range(this.lay.outline, this.ref.index),
+      preview: (value) => app.hands.reshape(app.sizeView(), this.ref, change(value)), commit: (value) => app.edits.reshape(this.ref, change(value)) });
+  }
+
+  // wallParts are a wall's length, the corners it is between, to go on to, and one more corner on it.
+  wallParts() {
+    const { lay } = this, { corners: [, most], wall, longest } = lay.free;
+    return [
+      this.actions([{ label: "Add a corner", title: "In its middle, or in the nearest place nothing stands in: drag it from there", off: lay.outline.length < most ? "" : `A room has ${most} corners at most`, act: (edits, ref) => edits.split(ref) }]),
+      { name: "length", make: () => {
+        const note = fieldNote(this.app.toast), length = this.outlineField(note, "Length", "length", "The wall after it goes along as it is turned, the corners keep their angles", () => [wall, longest], wallLong);
+        return Object.assign(section("Size", el("div", { className: "two" }, length), note), { length });
+      }, show: ({ length }) => length.show(this.lay.walls[this.ref.index].length) },
+      { name: "corners", make: () => {
+        const buttons = [0, 1].map((end) => el("button", { type: "button", onclick: () => this.app.select(this.cornersOf(this.ref.index)[end]) }));
+        return Object.assign(section("Its corners", el("div", { className: "add-row" }, buttons)), { buttons });
+      }, show: ({ buttons }) => this.cornersOf(this.ref.index).forEach((corner, end) => {
+        const name = this.lay.name(corner), angle = Math.round(angleAt(this.lay.outline, corner.index) * 10) / 10;
+        Object.assign(buttons[end], { textContent: `${name.split(" ")[1]} ${angle}°`, title: `${name}: its angle and how far it is from the others` });
+      }) },
+    ];
+  }
+
+  // cornerParts are a corner's angle, the lengths of its two walls and how far apart their other ends are: what a tape
+  // measures of a corner that is not square. A length moves this corner alone.
+  cornerParts() {
+    const { lay } = this, { corners: [fewest], angle, longest } = lay.free, own = [0, longest];
+    const within = (range) => (outline, k) => { const [lo, hi] = range(outline, k); return [Math.max(lo, own[0]), Math.min(hi, own[1])]; };
+    return [
+      this.actions([{ ...remove("Delete it: the walls either side of it become one"), off: lay.outline.length > fewest ? "" : `A room has ${fewest} corners at least` }]),
+      { name: "corner", make: () => {
+        const note = fieldNote(this.app.toast), only = "This corner alone moves";
+        const node = section("Angle and lengths"), reach = [-1, 1].map((side, i) => this.outlineField(note, () => this.lay.name({ type: "wall", index: this.sidesOf(this.ref.index)[i] }), i ? "after" : "before", only,
+          within((outline, k) => reachRange(outline, k, side)), (outline, k, value) => cornerReach(outline, k, side, value)));
+        node.angle = this.outlineField(note, "Angle", "angle", "Inside the room. The wall that starts here turns, as long as it is", () => [angle, 360 - angle], cornerTurned, ANGLE);
+        node.across = this.outlineField(note, "Across", "across", "Between the far ends of its two walls, the diagonal a tape measures of a corner out of square. The wall that starts here turns", within(acrossRange), cornerAcross);
+        node.reach = reach;
+        node.append(el("div", { className: "two" }, node.angle, node.across), el("div", { className: "two" }, reach), note);
+        return node;
+      }, show: (node) => {
+        const { lay: { outline, walls }, ref: { index } } = this;
+        node.angle.show(angleAt(outline, index));
+        node.across.show(acrossAt(outline, index));
+        this.sidesOf(index).forEach((wall, i) => node.reach[i].show(walls[wall].length));
+      } },
+    ];
+  }
 
   // ---- What stands in a wall -----------------------------------------------------------------------------------
 

@@ -34,7 +34,11 @@ func itemRect(piece catalog.Appliance, item Item) geom.Rect {
 // furnish places the plan's items, but the small appliances (appliances): they stand on what else there is.
 func (a *Analysis) furnish(cat *catalog.Catalog, spec *Spec) {
 	for i, item := range spec.Items {
-		if item.Kind == ItemSmall {
+		switch item.Kind {
+		case ItemSmall:
+			continue
+		case ItemPiece:
+			a.Pieces = append(a.Pieces, stand(cat, i, item))
 			continue
 		}
 		piece := Furniture(cat, item)
@@ -167,28 +171,38 @@ func CheckSeats(cat *catalog.Catalog) error {
 	return nil
 }
 
-// The pieces of furniture a bar counter is: the counter with its legs, and each of its stools.
+// The pieces of furniture there are besides the things of furniture.yaml, as they are called (piece.is): a table, a bench's
+// seat, a bar counter with its legs, each of its stools.
 const (
+	tablePiece = "table"
+	benchPiece = "bench"
 	barPiece   = "bar counter"
 	stoolPiece = "stool"
 )
 
 // piece is a piece of furniture that takes its own floor: a table, one of its chairs, a bench's seat, a bar counter
-// with its legs, one of its stools.
+// with its legs, one of its stools, a thing of furniture.yaml.
 type piece struct {
 	name        string
 	rect        geom.Rect // a bar counter's: the box round it
 	oval        bool      // its outline is the ellipse in rect: a round table's too, a stool's
 	height      float64
-	item, chair int // chair is -1 but for a chair or a stool
-	// A bar counter's: its top's edge, its top in convex parts from under to height, and its legs.
-	outline []geom.Vec2
-	parts   [][]geom.Vec2
-	under   float64
-	legs    []body
+	item, chair int         // chair is -1 but for a chair or a stool
+	outline     []geom.Vec2 // of one of its own shape: its edge, parts its convex parts
+	parts       [][]geom.Vec2
+	// A bar counter's: its top goes from under to height, over its legs.
+	under float64
+	legs  []body
+	stood *Stood // a thing of furniture.yaml, as it stands
 }
 
-// outlines are the floor the piece takes in convex parts, less a margin all round: a bar counter's top's.
+// is says whether it is one of the kitchen's (tablePiece and so on): never a thing of furniture.yaml, whatever it is called.
+func (p piece) is(name string) bool { return p.stood == nil && p.name == name }
+
+// bar says whether it is a bar counter: held up by its legs, its top reaching over what is lower.
+func (p piece) bar() bool { return p.is(barPiece) }
+
+// outlines are the floor the piece takes in convex parts, less a margin all round: of a bar counter its top's.
 func (p piece) outlines(margin float64) [][]geom.Vec2 {
 	if p.parts != nil {
 		out := make([][]geom.Vec2, len(p.parts))
@@ -217,11 +231,14 @@ func (p piece) top() []body {
 // bodies are what the piece takes of the room: all its height; a table its top and, in from its edge, the room its legs
 // stand round; a bar counter its top and its legs.
 func (p piece) bodies(cat *catalog.Catalog) []body {
-	if p.parts != nil {
+	switch {
+	case p.stood != nil:
+		return p.stood.bodies(cat)
+	case p.bar():
 		return append(p.top(), p.legs...)
 	}
 	outline := p.outlines(0)[0]
-	if p.name != "table" {
+	if !p.is(tablePiece) {
 		return []body{{outline, 0, p.height}}
 	}
 	table := cat.Kitchen.Table
@@ -233,7 +250,7 @@ func (a *Analysis) pieces(cat *catalog.Catalog, spec *Spec) []piece {
 	var out []piece
 	for _, d := range a.Dining {
 		height := Furniture(cat, spec.Items[d.Item]).Height
-		out = append(out, piece{name: "table", rect: d.Table, oval: d.Shape != catalog.ShapeRectangle, height: height, item: d.Item, chair: -1})
+		out = append(out, piece{name: tablePiece, rect: d.Table, oval: d.Shape != catalog.ShapeRectangle, height: height, item: d.Item, chair: -1})
 		for c, chair := range d.Chairs {
 			out = append(out, piece{name: "chair", rect: chair, height: cat.Kitchen.Chair.Back, item: d.Item, chair: c})
 		}
@@ -241,7 +258,7 @@ func (a *Analysis) pieces(cat *catalog.Catalog, spec *Spec) []piece {
 	for _, bench := range a.Benches {
 		height := Furniture(cat, spec.Items[bench.Item]).Height
 		for _, seat := range bench.Seats {
-			out = append(out, piece{name: "bench", rect: seat, height: height, item: bench.Item, chair: -1})
+			out = append(out, piece{name: benchPiece, rect: seat, height: height, item: bench.Item, chair: -1})
 		}
 	}
 	for _, bar := range a.Bars {
@@ -254,13 +271,24 @@ func (a *Analysis) pieces(cat *catalog.Catalog, spec *Spec) []piece {
 			out = append(out, piece{name: stoolPiece, rect: stool, oval: true, height: bar.Seat, item: bar.Item, chair: c})
 		}
 	}
+	for i := range a.Pieces {
+		out = append(out, pieceOf(&a.Pieces[i]))
+	}
 	slices.SortStableFunc(out, func(x, y piece) int { return cmp.Compare(x.item, y.item) })
 	return out
+}
+
+// pieceOf is a thing of furniture.yaml as a piece of furniture.
+func pieceOf(s *Stood) piece {
+	return piece{name: lower(s.Made.Name), rect: s.Box, height: s.Z1, item: s.Item, chair: -1, outline: s.Outline, parts: s.Parts, stood: s}
 }
 
 // clash says whether two pieces of furniture stand in one place. A table's top may reach over a bench's
 // seat; its own chairs, a counter's own stools, may stand under its top as far as their middles, never in its legs.
 func clash(cat *catalog.Catalog, one, other piece) bool {
+	if one.rect.Centre().Dist(other.rect.Centre()) > (math.Hypot(one.rect.Length, one.rect.Depth)+math.Hypot(other.rect.Length, other.rect.Depth))/2 {
+		return false // the boxes round them do not meet, whatever their shapes
+	}
 	if one.chair < 0 {
 		one, other = other, one
 	}
@@ -268,7 +296,7 @@ func clash(cat *catalog.Catalog, one, other piece) bool {
 		return one.chair >= 0 && (onTop(other, one.rect.Centre()) || collide(one.bodies(cat), other.legs))
 	}
 	for _, pair := range [][2]*piece{{&one, &other}, {&other, &one}} {
-		if pair[0].name == "bench" && pair[1].name == "table" {
+		if pair[0].is(benchPiece) && pair[1].is(tablePiece) {
 			pair[0].rect.Depth -= cat.Kitchen.Bench.TableOver
 		}
 	}
@@ -290,8 +318,10 @@ func onTop(table piece, point geom.Vec2) bool {
 }
 
 // checkFurniture: every piece in the room, off the units, what the openings keep clear and the other pieces, a bar
-// counter off a water riser and a sink's tap too, and with room behind each chair or stool to pull it out and sit; each
-// bar counter held up (checkBars). One error names a piece, the first that holds.
+// counter and a thing of furniture.yaml off a water riser and a sink's tap too, that thing under the ceiling and, where it
+// hangs, on a wall (hung), and with room behind each chair or stool to pull it out and sit; each bar counter held up
+// (checkBars), each thing with the floor it wants free round it (checkPieces). One error names a piece, the first that
+// holds.
 func (a *Analysis) checkFurniture(cat *catalog.Catalog, spec *Spec) {
 	var units []body
 	for _, placed := range a.units() {
@@ -302,26 +332,22 @@ func (a *Analysis) checkFurniture(cat *catalog.Catalog, spec *Spec) {
 	pieces := a.furniture
 	wrong := make([]bool, len(pieces))
 	for i, p := range pieces {
-		what, count, own := "", 0, p.bodies(cat)
-		switch {
-		case slices.ContainsFunc(p.outlines(InsideFurniture), func(part []geom.Vec2) bool { return !a.Outline.ContainsOutline(part) }):
-			what = "outside the room"
-		case collide(own, units):
-			what = "on the units"
-		default:
-			if keep := a.inWayOfPiece(cat, p); keep != nil {
-				what = "in the way of " + a.theOpening(cat, spec, keep.Opening)
-			} else if fixture := slices.IndexFunc(fixtures, func(f Fixture) bool { return p.parts != nil && collide(own, f.body()) }); fixture >= 0 {
-				what = "in the way of " + fixtures[fixture].Name
-			}
+		count, rule := 0, "dining"
+		if p.stood != nil {
+			rule = ruleFurniture
 		}
+		stands, what := a.misplaced(cat, spec, p, units)
 		for j, other := range pieces[:i] {
 			if !clash(cat, p, other) {
 				continue
 			}
 			wrong[i], wrong[j] = true, true
 			count++
-			if what == "" {
+			switch {
+			case what != "":
+			case p.stood != nil || other.stood != nil:
+				what = "where the " + other.name + " does"
+			default:
 				what = "on a " + other.name
 			}
 		}
@@ -330,7 +356,7 @@ func (a *Analysis) checkFurniture(cat *catalog.Catalog, spec *Spec) {
 			continue
 		}
 		// A bench's two seats are one thing to move.
-		if p.name == "bench" && i > 0 && pieces[i-1].item == p.item && wrong[i-1] {
+		if p.is(benchPiece) && i > 0 && pieces[i-1].item == p.item && wrong[i-1] {
 			a.Checks[len(a.Checks)-1].Count += max(1, count)
 			continue
 		}
@@ -338,8 +364,13 @@ func (a *Analysis) checkFurniture(cat *catalog.Catalog, spec *Spec) {
 		if p.chair >= 0 {
 			article = "A "
 		}
-		a.notePiece(Error, "dining", p, 1, "%s%s stands %s", article, p.name, what).Count = max(1, count)
+		a.notePiece(Error, rule, p, 1, "%s%s %s %s", article, p.name, stands, what).Count = max(1, count)
 	}
+	standing := map[int]bool{}
+	for i, p := range pieces {
+		standing[p.item] = standing[p.item] || wrong[i]
+	}
+	a.checkPieces(cat, spec, standing)
 	a.checkBars(cat, spec, units, fixtures, wrong)
 	// The tightest chair of each table and stool of each counter, of those that stand right: the room behind it, and
 	// before a stool the room for the knees under the counter.
@@ -367,7 +398,7 @@ func (a *Analysis) checkFurniture(cat *catalog.Catalog, spec *Spec) {
 	for item := range spec.Items {
 		if s, ok := behind[item]; ok {
 			parent := "table"
-			if s.p.name == stoolPiece {
+			if s.p.is(stoolPiece) {
 				parent = "counter"
 			}
 			a.notePiece(Warning, "dining", s.p, s.by, "Behind a %s: %s from the %s to a wall or a unit, %s wanted to pull it out and sit", s.p.name, mm(s.have), parent, mm(s.want))
@@ -378,13 +409,56 @@ func (a *Analysis) checkFurniture(cat *catalog.Catalog, spec *Spec) {
 	}
 }
 
+// misplaced says what is wrong with where a piece of furniture is, whatever other furniture there is, and how it is there:
+// stands, hangs or is; "" for nothing.
+func (a *Analysis) misplaced(cat *catalog.Catalog, spec *Spec, p piece, units []body) (stands, what string) {
+	stands = "stands"
+	if p.stood != nil {
+		if p.stood.Hangs() {
+			stands, what = "hangs", a.hung(cat, spec.Room, *p.stood)
+		}
+		if over := p.height - a.ceiling; over > 1e-6 {
+			stands, what = "is", mm(over)+" too high for the ceiling"
+		}
+	}
+	if what != "" {
+		return stands, what
+	}
+	if slices.ContainsFunc(p.outlines(InsideFurniture), func(part []geom.Vec2) bool { return !a.Outline.ContainsOutline(part) }) {
+		return stands, "outside the room"
+	}
+	own := p.bodies(cat)
+	if collide(own, units) {
+		return stands, "on the units"
+	}
+	if keep := a.inWayOfPiece(cat, spec, p); keep != nil {
+		return stands, "in the way of " + a.theOpening(cat, spec, keep.Opening)
+	}
+	if i := slices.IndexFunc(a.Fixtures, func(f Fixture) bool { return (p.bar() || p.stood != nil) && collide(own, f.body()) }); i >= 0 {
+		return stands, "in the way of " + a.Fixtures[i].Name
+	}
+	return stands, ""
+}
+
+// holds says whether a room of furniture (a, the plan as it is without it) has room for one more of its things where it is
+// said to be: what is not wrong there by the first of the checks, and in no other furniture. It is far quicker than
+// Analyse, which has the rest of the rules.
+func (a *Analysis) holds(cat *catalog.Catalog, spec *Spec, item Item) bool {
+	stood := stand(cat, -1, item)
+	p := pieceOf(&stood)
+	if _, what := a.misplaced(cat, spec, p, nil); what != "" {
+		return false
+	}
+	return !slices.ContainsFunc(a.furniture, func(other piece) bool { return clash(cat, p, other) })
+}
+
 // notePiece adds a check of a rule about a piece of furniture, marked on it: a chair or a stool in its middle, anything
 // else (whose middle is where it is picked up) on a corner of it. A bar counter's own (checkBars) are of "bar", so that
 // one of them is not taken for a collision the counter had before (the page's fresh).
 func (a *Analysis) notePiece(severity, rule string, p piece, excess float64, format string, args ...any) *Check {
 	at := p.rect.Centre()
 	switch {
-	case p.parts != nil:
+	case p.bar():
 		at = geom.Mean(p.parts[len(p.parts)-1]) // on its top: of a convex part
 	case p.chair < 0:
 		at = p.rect.Corners()[2]
@@ -395,15 +469,32 @@ func (a *Analysis) notePiece(severity, rule string, p piece, excess float64, for
 }
 
 // inWayOfPiece is the keepout a piece of furniture stands in, nil when none. A bar counter's top may go before a window,
-// as a worktop may (checkBars warns of it), never its legs.
-func (a *Analysis) inWayOfPiece(cat *catalog.Catalog, p piece) *Keepout {
-	if p.parts == nil {
+// as a worktop may (checkBars warns of it), never its legs. A thing of furniture.yaml may stand in more (letsThing).
+func (a *Analysis) inWayOfPiece(cat *catalog.Catalog, spec *Spec, p piece) *Keepout {
+	if p.stood != nil {
+		return a.blocks(p.bodies(cat), func(k Keepout) bool { return letsThing(spec, k, p.stood.Z0) })
+	}
+	if !p.bar() {
 		return a.blocks(p.bodies(cat), nil)
 	}
 	if keep := a.blocks(p.legs, nil); keep != nil {
 		return keep
 	}
 	return a.blocks(p.top(), func(k Keepout) bool { return k.Clear == catalog.ClearLight })
+}
+
+// letsThing says whether a keepout lets a thing of furniture.yaml there that is so far up from the floor: before a window
+// (checkPieces warns of it), a recess or an arch, and over a door (hung says what is wrong with one hanging on a hole in
+// its wall).
+func letsThing(spec *Spec, k Keepout, from float64) bool {
+	switch k.Clear {
+	case catalog.ClearLight, catalog.ClearRecess, catalog.ClearOpen:
+		return true
+	case catalog.ClearPassage:
+		door := spec.Room.Openings[k.Opening]
+		return from >= door.Sill+door.Height-1e-6
+	}
+	return false
 }
 
 // Fixture is what stands in the kitchen that a bar counter's top could run into though a unit's body is clear of it: a
@@ -441,7 +532,21 @@ func (a *Analysis) fixtures(cat *catalog.Catalog, spec *Spec) []Fixture {
 // faces its table or its counter at all.
 func (a *Analysis) behindSeat(p piece) (float64, bool) {
 	if d := slices.IndexFunc(a.Dining, func(d Dining) bool { return d.Item == p.item }); d >= 0 {
-		return a.behindChair(a.Dining[d], p.rect)
+		room, ok := a.behindChair(a.Dining[d], p.rect)
+		if back := p.rect.Dir.Left().Scale(-1); ok {
+			far, _ := a.ray(p.rect.Centre(), back, -1)
+			for _, s := range a.Pieces { // furniture behind it stops it as a wall does, but what is moved aside
+				if s.Lies() || s.Made.Moves || s.Z0 >= p.height {
+					continue
+				}
+				for _, part := range s.Parts {
+					if d := rayTo(p.rect.Centre(), back, part); d < far {
+						room, far = room-(far-d), d
+					}
+				}
+			}
+		}
+		return room, ok
 	}
 	edge, ok := a.toCounter(p)
 	if !ok {
@@ -483,7 +588,7 @@ func (a *Analysis) toCounter(p piece) (float64, bool) {
 // is no higher than the seat the knees pass over. Whether it is a stool that faces its counter, too; infinite when
 // nothing is that way.
 func (a *Analysis) kneeRoom(p piece, units []body) (float64, bool) {
-	if p.name != stoolPiece {
+	if !p.is(stoolPiece) {
 		return 0, false
 	}
 	edge, ok := a.toCounter(p)
@@ -500,7 +605,7 @@ func (a *Analysis) kneeRoom(p piece, units []body) (float64, bool) {
 	for _, b := range units {
 		stopAt(b)
 	}
-	if own := slices.IndexFunc(a.furniture, func(o piece) bool { return o.item == p.item && o.parts != nil }); own >= 0 {
+	if own := slices.IndexFunc(a.furniture, func(o piece) bool { return o.item == p.item && o.bar() }); own >= 0 {
 		for _, leg := range a.furniture[own].legs {
 			stopAt(leg)
 		}
@@ -541,7 +646,7 @@ const RestOn = 0.005
 func (a *Analysis) checkBars(cat *catalog.Catalog, spec *Spec, units []body, fixtures []Fixture, wrong []bool) {
 	rules := cat.Kitchen.Rules
 	for i, p := range a.furniture {
-		if p.parts == nil {
+		if !p.bar() {
 			continue
 		}
 		bar := a.barOf(p.item)

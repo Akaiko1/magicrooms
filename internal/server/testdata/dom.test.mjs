@@ -89,6 +89,11 @@ test("inspector rotation and typed distance mark obstacles until another attempt
   };
   const app = { moves, session, edits, tell: (answer) => answer, selection: { type: "chair", item: 0, chair: 0 } };
   const inspector = new Inspector(app), settle = () => new Promise((done) => setTimeout(done));
+  // What can be done with a thing, or the shapes it comes in, changed: its buttons are others, not the ones there were.
+  const actions = (...labels) => inspector.actions(labels.map((label) => ({ label, title: label }))), box = new Element();
+  for (const part of [actions("Rotate", "Delete"), actions("Rotate", "Mirror", "Delete"), actions("Delete")]) keyed(box, [{ ...part, key: part.name }]);
+  assert.deepEqual(box.children.map((row) => row.children.map(({ textContent, title }) => [textContent, title])), [[["Delete", "Delete"]]]);
+  assert.notEqual(inspector.itemShape([{ shape: "oval" }], {}, {}).name, inspector.itemShape([{ shape: "quadrant" }], {}, {}).name);
   const rotate = inspector.chairParts()[0].make().children.find((button) => button.textContent === "Rotate");
   rotate.onclick();
   assert.deepEqual(marks, ["door"], "Rotate marks the obstruction");
@@ -224,7 +229,7 @@ test("what is typed in a size is taken or stays with the reason", async () => {
   // what is in its place now.
   const unit = (index) => ({ type: "module", run: 0, index }), taken = [], same = (ref) => ref, own = (index) => ownTarget("fronts", unit(index));
   const board = Object.assign(Object.create(Finishes.prototype), { asked: [], note: { left() {} }, from: { focus() {} }, preview() {}, show() {},
-    session: { layout: { ownTargetOf: (surface, ref) => ref && ref.index < 2 ? ownTarget(surface, ref) : null } } }); // unit 2 has no fronts: a washer
+    session: { spec: { finishes: { fronts: {} } }, layout: { ownTargetOf: (surface, ref) => ref && ref.index < 2 ? ownTarget(surface, ref) : null } } }); // unit 2 has no fronts: a washer
   board.code = entry(code, { read: (value) => ({ value }), commit: async (value) => { taken.push([board.surface, value]); } });
   for (const [target, now, project, want] of [[own(0), () => null, 1, []], [own(2), same, 1, []], ["fronts", same, 2, []],
     [own(1), () => unit(0), 1, [[own(0), "#112233"]]], ["fronts", same, 1, [["fronts", "#112233"]]]]) {
@@ -275,4 +280,15 @@ test("finishes chosen and not answered yet show at once, in the order made", () 
   board.asked = [...board.asked, { target: own, how: () => ({ texture: "oak" }) }]; // its own as the model has them all
   assert.deepEqual(seen(), [{ texture: "oak" }, true, { colour: "#aa0000" }, { fronts: { colour: "#aa0000" }, [own]: { texture: "oak" } }]);
   assert.deepEqual(spec.runs[0].modules[0], { kind: "drawers" }); // the plan itself waits for the answers
+  // Another kind of room comes: what is on screen of the one before, its model and the inspector's buttons, has surfaces
+  // this one has not.
+  const stale = Object.assign(new Element("button"), { dataset: { surface: own } }), had = layers.length;
+  Object.assign(board, { session: { spec: { space: "bathroom", finishes: { floor: { colour: "#ffffff" } }, items: [], runs: [], room: { openings: [] } } }, chips: new Set([stale]), asked: [] });
+  board.show();
+  assert.equal(layers.length, had);
+  // A thing goes that kept a finish of a surface neither it nor its room shows: its model is on screen still.
+  const kept = { space: "bathroom", finishes: {}, items: [{ kind: "piece", finishes: { worktop: { colour: "#112233" } } }], runs: [], room: { openings: [] } };
+  Object.assign(board, { session: { spec: { ...kept, items: [] } }, modelled: () => ({ spec: kept }), chips: new Set() });
+  board.show();
+  assert.deepEqual(layers.at(-1), {});
 });

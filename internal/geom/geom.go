@@ -158,6 +158,22 @@ func (p Polygon) ContainsOutline(outline []Vec2) bool {
 	return true
 }
 
+// Meets says whether a convex outline shares any of the polygon's floor (touching does not count).
+func (p Polygon) Meets(outline []Vec2) bool {
+	for i, corner := range outline {
+		next := outline[(i+1)%len(outline)]
+		if p.StrictlyContains(corner) || p.StrictlyContains(corner.Lerp(next, 0.5)) {
+			return true
+		}
+		for k := range p {
+			if SegmentsCross(corner, next, p[k], p[(k+1)%len(p)]) {
+				return true
+			}
+		}
+	}
+	return slices.ContainsFunc(p, func(corner Vec2) bool { return StrictlyInside(outline, corner) })
+}
+
 // StrictlyInside says whether a point is inside a convex outline (counter-clockwise), off its edges.
 func StrictlyInside(outline []Vec2, point Vec2) bool {
 	for i, a := range outline {
@@ -226,6 +242,13 @@ func RectsOverlap(a, b Rect) bool {
 // Overlap says whether two convex outlines share area (touching does not count): how far they reach across each of
 // their edges shares a stretch.
 func Overlap(a, b []Vec2) bool {
+	for _, axis := range []Vec2{{X: 1}, {Y: 1}} { // most are nowhere near one another
+		alow, ahigh := Extent(a, axis)
+		blow, bhigh := Extent(b, axis)
+		if !Shares(alow, ahigh, blow, bhigh) {
+			return false
+		}
+	}
 	for _, outline := range [][]Vec2{a, b} {
 		for i, p := range outline {
 			axis := outline[(i+1)%len(outline)].Sub(p).Unit().Left()

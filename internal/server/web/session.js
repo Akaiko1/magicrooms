@@ -2,7 +2,7 @@
 // on a copy of it and sent, and only what the server sends back replaces it. A change the server or a rule
 // refuses leaves the plan as it was and says why. Changes wait in line, one at a time, each made on the plan
 // the one before it left; what they are about is followed there (edit.js, Layout.follow).
-import { Layout, find, keyOf, refsOf } from "./edit.js";
+import { Layout, find, keyOf, ofRoom, refsOf } from "./edit.js";
 
 // Refusal is why a change cannot be made, in words for the person asking for it. The server's are thrown by
 // post as well.
@@ -44,14 +44,17 @@ export class Session {
 
   // run puts a change in line; the promise is of null once it is made, or of why it is not. A change is
   //   change(spec, layout, ...refs, ...near)   changes the plan in place, or throws a Refusal; returns the
-  //                                            thing of it to select, or nothing
+  //                                            thing of it to select (or a reference to it), or nothing
   //   refs      what it is about: with one of them gone it is refused
   //   near      what it goes by besides, each null when it is gone
   //   strict    refused when it brings an error of the planning rules; any other when it brings one of the room itself
   //   edited    made to the units or the furniture by hand: the room's changes then keep them
   //   arrange   of the room: lays an arranged kitchen out anew, but where only its sockets and switches change
   //             (Layout.arranged); force: an edited one too, and for no change
-  // or, for another plan in place of this one, plan(): {path, body} to ask for it, or a promise of it, null for none.
+  //   reshaped()   of the outline of the room, once changed: where its walls and corners went (outline.js; Layout.refits)
+  //   asks(spec, ...near)   {path, body} to ask for the plan it makes, where the server has more to do than to build it
+  // or, for another plan in place of this one, plan(): {path, body} to ask for it, or a promise of it, null for none;
+  // draft: it is the one the page keeps for the next visit (app.js, accepted).
   // A change is made to the plan it was asked of: one asked before another plan came in its place (an undo or a redo
   // to another, one opened or started) is refused when its turn comes, unless it would change nothing.
   run(change) {
@@ -106,12 +109,15 @@ export class Session {
     if (change.project !== this.project) return OTHER; // another plan came in place of the one it was asked of
     if (change.edited) spec.edited = true;
     const arrange = change.force || change.arrange && !spec.edited && layout.arranged(spec) !== layout.arranged(this.spec);
-    let result = await this.post(arrange ? "/api/arrange" : "/api/build", spec);
+    // What is at the walls goes with them, before an arrangement too; a kitchen's takes a room in other sizes as it is.
+    const reshaped = change.reshaped?.() ?? null, refit = layout.refits(this.spec, spec, reshaped);
+    const { path, body } = change.asks?.(spec, ...change.near) || (refit ? { path: "/api/refit", body: { ...refit, arrange } } : { path: arrange ? "/api/arrange" : "/api/build", body: spec });
+    let result = await this.post(path, body);
     if (JSON.stringify({ ...result.spec, edited: change.edited ? this.spec.edited : result.spec.edited }) === as) return null; // it is just as it was
-    const followed = layout.follow();
+    const followed = layout.follow(reshaped, result.analysis.walls.length);
     // An arrangement puts other units and furniture in place of all there were, unless it comes out as it was.
     const set = ({ runs, items }) => JSON.stringify([runs, items]), other = set(result.spec) !== set(this.spec), anew = arrange && other;
-    const moved = (ref) => (anew && ref?.type !== "opening" ? null : followed(ref));
+    const moved = (ref) => (anew && !ofRoom(ref) ? null : followed(ref));
     // What was said of the arrangement holds while it stands.
     if (!arrange && !other) result.notes = this.result.notes;
     // The small appliances go with what they stand on, to where the planner has it now (Layout.brought).
@@ -124,7 +130,7 @@ export class Session {
     const error = this.fresh(result, moved, change.strict);
     if (error) return error;
     while (this.holds.size) await this.held;
-    this.accept(change, result, moved, made && find(spec, made), anew);
+    this.accept(change, result, moved, made && (made.type ? made : find(spec, made)), anew);
     return null;
   }
 

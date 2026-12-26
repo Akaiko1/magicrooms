@@ -52,6 +52,8 @@ export class Finishes {
     return this.made.out;
   }
   shown(surface) { return finishIn(this.planned(), surface); }
+  // has says whether the plan has the surface of a target: another kind of room has others.
+  has(target) { return parseTarget(target).surface in this.session.spec.finishes; }
   texture(id) { return this.catalog.textures.find((t) => t.id === id); }
   // colourOf is the colour a finish shows: its own, else its texture's (every one has one: catalog.go).
   colourOf({ texture, colour }) { return colour || this.texture(texture).colour; }
@@ -73,7 +75,7 @@ export class Finishes {
   // title is what the board calls a target: its surface, and whose where it is one's own; label what its button does,
   // whose it shows.
   title(target) { return parseTarget(target).owner ? `${this.surfaceName(target)} · this one` : this.surfaceName(target); }
-  label(target) { return parseTarget(target).owner ? `${this.surfaceName(target)} · ${this.owned(target) ? "its own" : "the kitchen's"}` : this.surfaceName(target); }
+  label(target) { return parseTarget(target).owner ? `${this.surfaceName(target)} · ${this.owned(target) ? "its own" : "the room's"}` : this.surfaceName(target); }
 
   name({ texture, colour }) {
     const shade = colour && (this.catalog.colours.find((c) => same(c.colour, colour))?.name || colour.toUpperCase());
@@ -112,6 +114,7 @@ export class Finishes {
   show() {
     this.ahead();
     for (const button of this.chips) {
+      if (!this.has(button.dataset.surface)) continue; // of the room before, about to go from the inspector
       if (button.isConnected || button.closest("#panel")) this.showChip(button);
       else this.chips.delete(button);
     }
@@ -131,7 +134,7 @@ export class Finishes {
     const lay = this.session.layout;
     const now = (target) => {
       const { surface, owner } = parseTarget(target);
-      return owner ? lay.ownTargetOf(surface, moved(ownerRef(owner))) : target;
+      return owner ? lay.ownTargetOf(surface, moved(ownerRef(owner))) : this.has(target) ? target : null;
     };
     this.asked = this.asked.flatMap(({ target, how }) => (now(target) ? [{ target: now(target), how }] : []));
     if (this.surface && (this.project !== this.session.project || !now(this.surface))) this.close({ gone: true });
@@ -145,11 +148,12 @@ export class Finishes {
   // comes, has the plan's.
   ahead() {
     const modelled = this.modelled()?.spec;
-    if (!modelled) return;
+    if (modelled?.space !== this.session.spec.space) return; // none, or of a room with other surfaces: its own is coming
     const ahead = {}, own = (spec) => owners(spec).flatMap(([ref, thing]) => Object.keys(thing.finishes || {}).map((surface) => ownTarget(surface, ref)));
     const targets = [...new Set([...Object.keys(this.session.spec.finishes), ...own(this.planned()), ...own(modelled)])];
     for (const target of targets.sort((a, b) => !!parseTarget(a).owner - !!parseTarget(b).owner)) { // for all first
       const shown = this.shown(target), { surface, owner } = parseTarget(target);
+      if (!shown) continue; // one kept of a surface nothing here shows, and what it was of is gone
       if (!alike(shown, owner && surface in ahead ? this.shown(surface) : finishIn(modelled, target))) ahead[target] = this.material(shown);
     }
     this.viewer.aheadFinishes(ahead);
@@ -159,12 +163,13 @@ export class Finishes {
 
   // open shows the board for a surface at a point of the window: anchor is {x or before (what it stands left of), y}.
   open(surface, anchor) {
+    if (!this.has(surface)) return; // of a room there was, its model still on screen
     this.leave();
     this.surface = surface;
     this.project = this.session.project;
     this.trying = this.textured = null;
-    const node = $("finishBoard"), { use } = this.catalog.finishes.find((f) => f.key === parseTarget(surface).surface).value;
-    const textures = this.catalog.textures.filter((t) => t.use === use);
+    const node = $("finishBoard"), { use, also = [] } = this.catalog.finishes.find((f) => f.key === parseTarget(surface).surface).value;
+    const textures = this.catalog.textures.filter((t) => t.use === use || also.includes(t.use));
     this.name_ = el("span");
     this.hover = el("div", { className: "board-hover" });
     this.tiles = [];

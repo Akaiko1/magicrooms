@@ -117,25 +117,18 @@ func (a *Analysis) Against(p Placed) []Placed {
 	if p.Line.Wall != Island {
 		return p.Arms()
 	}
-	var arm []Placed
-	near := math.Inf(1)
-	for _, w := range a.Walls {
-		// To a nanometre: what the sums leave of a position the page put the unit's line at from a place on the wall
-		// (0.4 coming back as 0.3999999999999999) goes, and it stands at the wall as it would in the wall's run.
-		local := p.Line.At(p.S0, 0).Sub(w.A)
-		s, t, width := math.Round(local.Dot(w.Dir)*1e9)/1e9, math.Round(local.Dot(w.Normal)*1e9)/1e9, p.S1-p.S0
-		if w.Dir.Dot(p.Line.Dir) < 1-1e-6 || t < -p.Depth/2 || t > a.wallGap+1e-6 || t >= near || s+width/2 < 0 || s+width/2 > w.Length || w.Length < width-1e-6 {
-			continue
-		}
-		at := p
-		at.Line, at.S0, at.S1 = wallLine(w), s, s+width
-		at.Back, at.Gap, at.Depth = p.Back+t, p.Gap+t, p.Depth+t
-		if p.Kind.Row == catalog.RowBase {
-			at.slab.Back, at.slab.Front = p.slab.Back+t, p.slab.Front+t
-		}
-		arm, near = []Placed{at}, t
+	width := p.S1 - p.S0
+	w, s, t, ok := a.Behind(p.Line.At(p.S0, 0), p.Line.Dir, width, p.Depth, a.wallGap)
+	if !ok {
+		return nil
 	}
-	return arm
+	at := p
+	at.Line, at.S0, at.S1 = wallLine(w), s, s+width
+	at.Back, at.Gap, at.Depth = p.Back+t, p.Gap+t, p.Depth+t
+	if p.Kind.Row == catalog.RowBase {
+		at.slab.Back, at.slab.Front = p.slab.Back+t, p.slab.Front+t
+	}
+	return []Placed{at}
 }
 
 // alongside is how far another unit is from this one along a line both stand on, from the end of the one to the start
@@ -871,7 +864,19 @@ func (a *Analysis) Free(p Placed) []geom.Interval {
 			cuts = append(cuts, cut)
 		}
 	}
-	return geom.Subtract(geom.Interval{Lo: 0, Hi: a.Walls[p.Line.Wall].Length}, cuts)
+	return geom.Subtract(geom.Interval{Lo: 0, Hi: a.Walls[p.Line.Wall].Length}, append(cuts, a.wallsBefore(p.Line, p.Depth)...))
+}
+
+// wallsBefore are the stretches of a wall another wall of the room comes before, no further out than something stands: by a
+// corner sharper than a right angle, or where the room is narrower than that.
+func (a *Analysis) wallsBefore(on Line, front float64) []geom.Interval {
+	var out []geom.Interval
+	for _, wall := range a.Walls {
+		if cut, ok := on.within([]geom.Vec2{wall.A, wall.B}, 1e-6, front-1e-6); ok && wall.Index != on.Wall && cut.Len() > 1e-6 {
+			out = append(out, cut)
+		}
+	}
+	return out
 }
 
 // inWayOf is the keepout a module is in the way of, nil when none: one at a wall with the clearance along it, one

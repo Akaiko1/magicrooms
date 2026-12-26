@@ -142,31 +142,37 @@ export function entry(input, { read, commit, say = () => {}, again = true, previ
   };
 }
 
-// measure is a size in millimetres (entry): range is what the field takes now ([least, most] in metres), commit asks
-// the plan for it. Its show(metres, off) is what the plan has; off is why the size cannot be set here; reset() gives up
+// What a measure is typed in: how the field (text) and a sentence (after) name it, how many to the plan's own (metres,
+// degrees), to how many places, the arrow keys' step.
+const LENGTH = { text: "mm", after: " mm", per: 1000, places: 0, step: 10, whole: "whole millimetres" };
+export const ANGLE = { text: "°", after: "°", per: 1, places: 1, step: 5, whole: "a tenth of a degree is as fine as it goes" };
+
+// measure is a size in millimetres, or in another unit (entry): range is what the field takes now ([least, most] in metres),
+// commit asks the plan for it. Its show(metres, off) is what the plan has; off is why the size cannot be set here; reset() gives up
 // what is typed or refused in it, for a field that does not apply now. Its label and title
 // may be functions, read again each time it is shown: of a size measured from what the plan says (Layout.corner).
-export function measure({ label, name, title = "", range, commit, note, preview, rejected }) {
+export function measure({ label, name, title = "", range, commit, note, preview, rejected, unit = LENGTH }) {
   const now = (text) => (typeof text === "function" ? text() : text);
-  const input = el("input", { type: "number", inputMode: "numeric", step: 1, name }), caption = el("span", { textContent: now(label) });
-  const field = el("label", { className: "field", title: now(title) }, caption, el("span", { className: "measure" }, input));
-  const bounds = () => { const [least, most] = range(); return [Math.ceil(least * 1000 - 1e-6), Math.floor(most * 1000 + 1e-6)]; };
+  const fine = 10 ** unit.places, shown = (v) => Math.round(v * unit.per * fine) / fine;
+  const input = el("input", { type: "number", inputMode: unit.places ? "decimal" : "numeric", step: 1 / fine, name }), caption = el("span", { textContent: now(label) });
+  const field = el("label", { className: "field", title: now(title) }, caption, el("span", { className: "measure", "data-unit": unit.text }, input));
+  const bounds = () => { const [least, most] = range().map((v) => v * unit.per * fine); return [Math.ceil(least - 1e-6) / fine, Math.floor(most + 1e-6) / fine]; };
   const typed = entry(input, {
     read(text) {
       const [least, most] = bounds(), value = Number(text);
-      if (text === "" || value < least || value > most) return { why: `from ${least} to ${most} mm` };
-      return Number.isInteger(value) ? { value: value / 1000 } : { why: "whole millimetres" };
+      if (text === "" || value < least || value > most) return { why: `from ${least} to ${most}${unit.after}` };
+      return Math.abs(value * fine - Math.round(value * fine)) < 1e-6 ? { value: value / unit.per } : { why: unit.whole };
     },
     commit, preview, rejected, again: false, say: (why) => note.say(field, why && `${caption.textContent} ${input.value || "left empty"}: ${why[0].toLowerCase()}${why.slice(1)}`),
   });
   input.addEventListener("wheel", () => input.blur(), { passive: true });
-  // The arrows go to the next whole centimetre, the size taken once the key is let go.
+  // The arrows go to the next whole centimetre (unit: step), the size taken once the key is let go.
   input.addEventListener("keydown", (e) => {
     const step = { ArrowUp: 1, ArrowDown: -1 }[e.key];
     if (!step) return;
     e.preventDefault();
-    const [least, most] = bounds(), from = input.value / 10;
-    typed.type(Math.min(Math.max(10 * (step > 0 ? Math.floor(from) + 1 : Math.ceil(from) - 1), least), most));
+    const [least, most] = bounds(), from = input.value / unit.step;
+    typed.type(Math.min(Math.max(unit.step * (step > 0 ? Math.floor(from) + 1 : Math.ceil(from) - 1), least), most));
   });
   input.addEventListener("keyup", (e) => { if (e.key === "ArrowUp" || e.key === "ArrowDown") typed.take(); });
   field.show = (metres, off = "") => {
@@ -176,7 +182,7 @@ export function measure({ label, name, title = "", range, commit, note, preview,
     field.title = tip;
     input.setAttribute("aria-description", tip);
     [input.min, input.max] = bounds();
-    typed.show(mm(metres));
+    typed.show(shown(metres));
     if (off) typed.reset();
   };
   field.reset = typed.reset;

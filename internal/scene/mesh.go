@@ -156,6 +156,40 @@ func (m *Mesh) Column(f Frame, ru, rv, z0, z1 float64, segments int, skip int) {
 	}
 }
 
+// well adds the inside of an oval tub: its wall facing its middle, and its bottom.
+func (m *Mesh) well(f Frame, ru, rv, z0, z1 float64, segments int) {
+	at := func(i int) (geom.Vec2, Vec3) {
+		c, s := math.Cos(2*math.Pi*float64(i)/float64(segments)), math.Sin(2*math.Pi*float64(i)/float64(segments))
+		return f.Plan(ru*c, rv*s), f.u().Scale(-c / ru).Add(f.v().Scale(-s / rv)).Unit()
+	}
+	for i := range segments {
+		a, na := at(i)
+		b, nb := at(i + 1)
+		m.quad(flat(b, z0), flat(a, z0), flat(a, z1), flat(b, z1), na.Add(nb).Unit(), 0, z0)
+	}
+	m.ring(f, 0, 0, ru, rv, z0, segments, true)
+}
+
+// Ball adds a ball drawn out to its radii along a frame and across it, from z0 to z1.
+func (m *Mesh) Ball(f Frame, ru, rv, z0, z1 float64, segments int) {
+	middle, rz := (z0+z1)/2, (z1-z0)/2
+	at := func(i, j int) (Vec3, Vec3) {
+		round, up := 2*math.Pi*float64(i)/float64(segments), math.Pi*(float64(j)/float64(segments/2)-0.5)
+		c, s, h := math.Cos(up)*math.Cos(round), math.Cos(up)*math.Sin(round), math.Sin(up)
+		return f.At(ru*c, rv*s, middle+rz*h), f.u().Scale(c / ru).Add(f.v().Scale(s / rv)).Add(Vec3{Z: h / rz}).Unit()
+	}
+	for j := range segments / 2 {
+		for i := range segments {
+			var corner [4]uint32
+			for k, of := range [4][2]int{{i, j}, {i + 1, j}, {i + 1, j + 1}, {i, j + 1}} {
+				p, n := at(of[0], of[1])
+				corner[k] = m.vertex(p, n, 0, 0)
+			}
+			m.Indices = append(m.Indices, corner[0], corner[1], corner[2], corner[0], corner[2], corner[3])
+		}
+	}
+}
+
 // Rod adds a round bar of radius r along the frame from s0 to s1, its middle t from the wall at height z, with its ends.
 func (m *Mesh) Rod(f Frame, s0, s1, t, z, r float64, segments int) {
 	at := func(s float64, i int) (Vec3, Vec3) {

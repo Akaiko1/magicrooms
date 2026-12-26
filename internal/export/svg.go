@@ -37,6 +37,8 @@ const drawingStyle = `<style>
 .drawing .blind{stroke:#9a948a;stroke-width:4}
 .drawing .table{fill:#f3ece0;stroke:#3a3734;stroke-width:8}
 .drawing .small{fill:#fbfaf6;stroke:#3a3734;stroke-width:6}
+.drawing .rug{fill:#e4dccd;stroke:#7a746c;stroke-width:6}
+.drawing .piece-dark{fill:#a29d97;stroke:#3a3734;stroke-width:8}
 .drawing .chair{fill:#fbfaf6;stroke:#3a3734;stroke-width:6}
 .drawing .chair-back{fill:none;stroke:#3a3734;stroke-width:28;stroke-linecap:butt}
 .drawing .dim{stroke:#6b665f;stroke-width:4;fill:none}
@@ -112,19 +114,26 @@ func (sh sheet) poly(points ...geom.Vec2) string {
 	return strings.Join(parts, " ")
 }
 
-// outer is the room's outline grown outwards by the walls' thickness.
+// outer is the room's outline grown outwards by the walls' thickness, a corner so sharp that its two edges would meet
+// further out than miter times that cut off square.
 func outer(outline geom.Polygon, walls []plan.Wall, thick float64) geom.Polygon {
-	out := make(geom.Polygon, len(outline))
-	for i := range outline {
+	const miter = 3
+	var out geom.Polygon
+	for i, corner := range outline {
 		prev, next := walls[(i+len(walls)-1)%len(walls)], walls[i]
-		p1, p2 := prev.A.Sub(prev.Normal.Scale(thick)), next.A.Sub(next.Normal.Scale(thick))
+		p1, p2 := corner.Sub(prev.Normal.Scale(thick)), corner.Sub(next.Normal.Scale(thick))
 		denominator := prev.Dir.Cross(next.Dir)
 		if math.Abs(denominator) < 1e-9 {
-			out[i] = p2
+			out = append(out, p2)
 			continue
 		}
-		t := p2.Sub(p1).Cross(next.Dir) / denominator
-		out[i] = p1.Add(prev.Dir.Scale(t))
+		meet := p1.Add(prev.Dir.Scale(p2.Sub(p1).Cross(next.Dir) / denominator))
+		if meet.Dist(corner) <= miter*thick {
+			out = append(out, meet)
+			continue
+		}
+		reach := math.Copysign(miter*thick, denominator) // on past an outer corner, back from an inner one
+		out = append(out, p1.Add(prev.Dir.Scale(reach)), p2.Sub(next.Dir.Scale(reach)))
 	}
 	return out
 }
@@ -208,6 +217,7 @@ func Plan(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, page bool) st
 		s.add(`</g>`)
 	}
 	named := func(class string) string { return html.EscapeString(cat.Class(class).Name) }
+	pieces(s, sh, cat, a)
 	for _, bench := range a.Benches {
 		s.add(`<g class="item" data-item="%d"><title>%s</title>`, bench.Item, named("bench"))
 		for _, seat := range bench.Seats {
@@ -674,6 +684,16 @@ func dimensions(s *svg, sh sheet, cat *catalog.Catalog, spec *plan.Spec, a *plan
 			}
 		}
 		line := t - letterBeyond - ring - 0.1
+		// toEnds is how far what stands at the wall from one place to another is from its ends, for the page to show.
+		toEnds := func(dims string, from, to float64) {
+			if !page {
+				return
+			}
+			ends := []float64{0, from * 1000, to * 1000, wall.Length * 1000}
+			s.add(`<g class="unit-dims" data-dims="%s">`, dims)
+			row(s, uniq(slices.Clone(ends)), spans(ends), outFrom(line), angle, &s.extent)
+			s.add(`</g>`)
+		}
 		var edges []float64
 		for _, opening := range spec.Room.Openings {
 			if opening.Wall == i {
@@ -685,11 +705,12 @@ func dimensions(s *svg, sh sheet, cat *catalog.Catalog, spec *plan.Spec, a *plan
 				continue
 			}
 			edges = append(edges, unit.S0*1000, unit.S1*1000)
-			if page {
-				ends := []float64{0, unit.S0 * 1000, unit.S1 * 1000, wall.Length * 1000}
-				s.add(`<g class="unit-dims" data-dims="%d:%d">`, unit.Run, unit.Index)
-				row(s, uniq(slices.Clone(ends)), spans(ends), outFrom(line), angle, &s.extent)
-				s.add(`</g>`)
+			toEnds(fmt.Sprintf("%d:%d", unit.Run, unit.Index), unit.S0, unit.S1)
+		}
+		for _, p := range a.Pieces {
+			if at, from, ok := a.StandsAt(p); ok && at.Index == i {
+				edges = append(edges, from*1000, (from+p.Box.Length)*1000)
+				toEnds(fmt.Sprintf("item:%d", p.Item), from, from+p.Box.Length)
 			}
 		}
 		into := &s.extent
@@ -733,18 +754,27 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 	}
 	// A bar counter at the wall (plan.AtWall) is seen at it, its top, legs and brackets, and measured: how high its top is
 	// and where along the wall it runs. Its stools stand free in the room.
-	bars, barTops, barEnds := map[int]*plan.Bar{}, []float64{}, []float64{}
+	bars, tops, barEnds := map[int]*plan.Bar{}, []float64{}, []float64{}
 	for k, bar := range a.Bars {
 		for _, stretch := range plan.AtWall(cat, w, &bar) {
 			bars[bar.Item] = &a.Bars[k]
-			barTops = append(barTops, bar.Height*1000)
+			tops = append(tops, bar.Height*1000)
 			barEnds = append(barEnds, (w.Length-stretch.Lo)*1000, (w.Length-stretch.Hi)*1000)
 		}
 	}
-	// So is a small appliance on a unit or a counter of this wall.
+	// So is a thing of furniture.yaml that stands or hangs at the wall (plan.StandsAt).
+	pieces, pieceEnds := map[int]bool{}, map[bool][]float64{} // by whether it hangs
+	for _, p := range a.Pieces {
+		if at, from, ok := a.StandsAt(p); ok && at.Index == wall {
+			pieces[p.Item] = true
+			tops = append(tops, p.Z0*1000, p.Z1*1000)
+			pieceEnds[p.Hangs()] = append(pieceEnds[p.Hangs()], (w.Length-from)*1000, (w.Length-from-p.Box.Length)*1000)
+		}
+	}
+	// So is a small appliance on a unit, a counter or a thing of this wall.
 	smalls := map[int]bool{}
 	for _, small := range a.Smalls {
-		if on := small.On; on != nil && (on.Item >= 0 && bars[on.Item] != nil || on.Run >= 0 && (onWall[on.Run] || against[[2]int{on.Run, on.Index}])) {
+		if on := small.On; on != nil && (on.Item >= 0 && (bars[on.Item] != nil || pieces[on.Item]) || on.Run >= 0 && (onWall[on.Run] || against[[2]int{on.Run, on.Index}])) {
 			smalls[small.Item] = true
 		}
 	}
@@ -758,14 +788,15 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 		if o.Class != "bar" {
 			bar = nil
 		}
-		if !(o.Wall == wall && o.ID != fmt.Sprintf("wall:%d", wall) && o.ID != fmt.Sprintf("shell:%d", wall) || o.Run >= 0 && (onWall[o.Run] || against[unit]) || bar != nil || o.Class == "small" && smalls[o.Item]) {
+		loose := bar != nil || pieces[o.Item] || smalls[o.Item] // of the furniture
+		if !(o.Wall == wall && o.ID != fmt.Sprintf("wall:%d", wall) && o.ID != fmt.Sprintf("shell:%d", wall) || o.Run >= 0 && (onWall[o.Run] || against[unit]) || loose) {
 			continue
 		}
 		facing := 0.98 // a face of the wall's units faces the room, one of a corner unit's slant at a slant
 		if bent[unit] {
 			facing = 0.5
 		}
-		if bar != nil || o.Class == "small" {
+		if loose {
 			facing = 0.01 // a counter's top at any angle to the wall, round its curve too, and its round legs; an appliance turned any way
 		}
 		if o.Opening >= 0 && cat.Openings[spec.Room.Openings[o.Opening].Kind].Clear == catalog.ClearRecess {
@@ -852,7 +883,7 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 	s.add(`<line class="line ground" x1="0" y1="%.0f" x2="%.0f" y2="%.0f"/>`, height*1000, w.Length*1000, height*1000)
 	// The units' widths along the floor, and at the side the heights they reach.
 	var widths, upper []float64
-	heights := append([]float64{0, height * 1000}, barTops...)
+	heights := append([]float64{0, height * 1000}, tops...)
 	for _, p := range arms(a, a.Placed) {
 		if p.Line.Wall != wall {
 			continue
@@ -879,6 +910,7 @@ func Elevation(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis, sc *scen
 		}
 		upper = append(upper, (w.Length-unit.S0)*1000, (w.Length-unit.S1)*1000)
 	}
+	widths, upper = append(widths, pieceEnds[false]...), append(upper, pieceEnds[true]...)
 	below := height*1000 + 260 + chain(s, widths, height*1000+260, height*1000, true) + 140
 	// Under the widths, how far each edge along the wall is from the corner the plan measures from.
 	edges := slices.Concat(widths, upper, barEnds)
@@ -921,8 +953,24 @@ func facet(m *scene.Mesh, v int) scene.Vec3 {
 // (cos 30°): a round leg's, a rounded counter's end; flat faces side by side, and corners, stay faces of their own.
 const smooth = 0.866
 
+// wedge says whether a quad of a mesh is a piece of a disc or a ring: its sides are not square to one another.
+func wedge(m *scene.Mesh, v int) bool {
+	at := func(k int) scene.Vec3 {
+		k = 3 * (v + k%4)
+		return scene.Vec3{X: float64(m.Positions[k]), Y: float64(m.Positions[k+1]), Z: float64(m.Positions[k+2])}
+	}
+	for k := range 4 {
+		one, next := at(k+1).Sub(at(k)), at(k+2).Sub(at(k+1))
+		if math.Abs(one.Dot(next)) > 1e-3*one.Len()*next.Len() {
+			return true
+		}
+	}
+	return false
+}
+
 // surfaces are the quads of a mesh (by their first vertices) gathered into the surfaces they make: each quad its own,
-// but strips of a round surface, that meet along an edge and turn a little from one another (smooth), one.
+// but strips of a round surface, that meet along an edge and turn a little from one another (smooth), and the pieces of
+// a flat round (wedge), one.
 func surfaces(m *scene.Mesh, quads []int) [][]int {
 	corner := func(v, k int) scene.Vec3 {
 		return scene.Vec3{X: float64(m.Positions[3*(v+k)]), Y: float64(m.Positions[3*(v+k)+1]), Z: float64(m.Positions[3*(v+k)+2])}
@@ -937,7 +985,7 @@ func surfaces(m *scene.Mesh, quads []int) [][]int {
 			}
 		}
 		turn := facet(m, a).Dot(facet(m, b))
-		return shared >= 2 && turn >= smooth && turn < 1-1e-9
+		return shared >= 2 && turn >= smooth && (turn < 1-1e-9 || wedge(m, a) && wedge(m, b))
 	}
 	group := make([]int, len(quads)) // each quad's surface, by the first quad of it
 	for i := range quads {

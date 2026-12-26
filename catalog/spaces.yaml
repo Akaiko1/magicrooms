@@ -1,11 +1,114 @@
 # The kinds of room the planner plans, in the order of the switcher at the top of the page. A space that
 # is not ready shows in the switcher as coming next and does not open.
 #
-#   id      what a plan file calls it
-#   name    shown in the switcher
-#   ready   true: it plans; false: shown as next
+#   id          what a plan file calls it, and the end of its plan files' names (.bedroom.json)
+#   name        shown in the switcher
+#   ready       true: it plans; false: shown as next
+#   planner     kitchen (left out for the kitchen): units along the walls, laid out by kitchen.yaml's rules | furniture:
+#               the things of furniture.yaml, each placed freely
+# and of one with planner: furniture:
+#   rooms       what a new room of each shape of rooms.yaml is like, where it differs from a kitchen: sizes, by the shape's
+#               params; least, sizes smaller than the shape's own least; and openings, in place of the shape's own (a door with swing: out opens out of the room)
+#   finishes    what a new plan is finished in, where it differs from materials.yaml
+#   offers      kinds of appliances.yaml its tray offers besides: dining
+#   wants       what the room is not itself without: the plan says so while it has none of `things`
+#   furnish     what Arrange puts in, in this order, each where it breaks the fewest rules; one with no place left for it
+#               is left out, and the plan says so
+#     things      the first of these that fits, each an id of furniture.yaml or {id, width, depth} in other sizes
+#     as          what a later line calls it
+#     at          wall (against one, near its middle) | corner (against a wall, by a corner) | and by another, `to`:
+#                 beside (at its side, both against one wall) | before (in front of it, a gap away) | facing (against the
+#                 wall it looks at) | over (hanging above it) | under (a rug, beneath it)
+#     gap         before: how far in front of it, 0.4 when left out; under: how far out past its front the rug reaches,
+#                 left out: its middle under the other's
 spaces:
   - {id: kitchen, name: Kitchen, ready: true}
-  - {id: bathroom, name: Bathroom, ready: false}
-  - {id: living_room, name: Living room, ready: false}
-  - {id: bedroom, name: Bedroom, ready: false}
+  - id: bathroom
+    name: Bathroom
+    ready: true
+    planner: furniture
+    rooms:
+      rectangle:
+        sizes: {width: 2.60, depth: 2.00}
+        least: {width: 1.00, depth: 0.90}
+        openings: [{kind: door, wall: 0, offset: 0.15, swing: out}]
+      l_shape:
+        sizes: {width: 2.80, depth: 2.60, cut_width: 1.10, cut_depth: 0.80}
+        openings: [{kind: door, wall: 0, offset: 0.15, swing: out}]
+      niche:
+        sizes: {width: 2.70, depth: 2.10, cut_width: 1.00, cut_depth: 0.35, cut_offset: 0.85}
+        openings: [{kind: door, wall: 0, offset: 0.15, swing: out}]
+      chamfer:
+        sizes: {width: 2.60, depth: 2.40, cut_width: 0.60}
+        openings: [{kind: door, wall: 0, offset: 0.15, swing: out}]
+    finishes:
+      walls: {texture: backsplash_subway_white}
+      floor: {texture: floor_tiles_beige_large}
+      fronts: {texture: front_oak_light}
+    wants:
+      - {things: [bathtub, bathtub_freestanding, shower], say: no bath and no shower yet}
+      - {things: [vanity, vanity_wall, washbasin], say: no washbasin yet}
+    furnish:
+      - {as: bath, things: [bathtub, {id: bathtub, width: 1.50}, shower, {id: shower, width: 0.80, depth: 0.80}], at: corner}
+      - {as: toilet, things: [toilet], at: corner}
+      - {as: basin, things: [vanity, {id: vanity, width: 0.60}, {id: washbasin, width: 0.50, depth: 0.40}], at: wall}
+      - {as: washer, things: [washing_machine, {id: washing_machine, depth: 0.45}], at: corner}
+      - {things: [wall_mirror, {id: wall_mirror, width: 0.50}], at: over, to: basin}
+      - {things: [towel_rail], at: wall}
+  - id: living_room
+    name: Living room
+    ready: true
+    planner: furniture
+    rooms:
+      rectangle:
+        sizes: {width: 5.20, depth: 3.80}
+        openings: [{kind: door, wall: 0, offset: 0.30}, {kind: window, wall: 2, offset: 2.00}, {kind: radiator, wall: 2, offset: 2.20}]
+      l_shape:
+        sizes: {width: 5.60, depth: 4.60, cut_width: 1.80, cut_depth: 1.40}
+        openings: [{kind: door, wall: 0, offset: 0.30}, {kind: window, wall: 5, offset: 1.60}, {kind: radiator, wall: 5, offset: 1.80}]
+      niche:
+        sizes: {width: 4.80, depth: 3.60, cut_width: 2.20, cut_depth: 0.60, cut_offset: 1.30}
+        openings: [{kind: door, wall: 0, offset: 0.30}, {kind: window, wall: 4, offset: 0.50}, {kind: radiator, wall: 4, offset: 0.70}]
+      chamfer:
+        sizes: {width: 5.00, depth: 4.00, cut_width: 1.20}
+        openings: [{kind: door, wall: 0, offset: 0.30}, {kind: window, wall: 4, offset: 1.40}, {kind: radiator, wall: 4, offset: 1.60}]
+    offers: [dining]
+    wants:
+      - {things: [sofa, corner_sofa, armchair], say: nothing to sit on yet}
+    furnish:
+      - {as: sofa, things: [sofa, {id: sofa, width: 1.60, depth: 0.90}], at: wall}
+      - {as: stand, things: [tv_stand, {id: tv_stand, width: 1.20}], at: facing, to: sofa}
+      - {things: [tv, {id: tv, width: 0.96, height: 0.56}], at: over, to: stand}
+      - {as: coffee, things: [coffee_table, {id: coffee_table, width: 0.90, depth: 0.50}], at: before, to: sofa, gap: 0.40}
+      - {things: [rug, {id: rug, width: 1.50, depth: 0.80}], at: under, to: coffee}
+      - {things: [bookcase], at: corner}
+      - {things: [armchair], at: corner}
+      - {things: [floor_lamp], at: beside, to: sofa}
+      - {things: [plant], at: corner}
+  - id: bedroom
+    name: Bedroom
+    ready: true
+    planner: furniture
+    rooms:
+      rectangle:
+        sizes: {width: 4.20, depth: 3.40}
+        openings: [{kind: door, wall: 0, offset: 0.20}, {kind: window, wall: 1, offset: 1.00}, {kind: radiator, wall: 1, offset: 1.20}]
+      l_shape:
+        sizes: {width: 4.60, depth: 4.00, cut_width: 1.40, cut_depth: 1.20}
+        openings: [{kind: door, wall: 0, offset: 0.20}, {kind: window, wall: 1, offset: 0.80}, {kind: radiator, wall: 1, offset: 1.00}]
+      niche:
+        sizes: {width: 4.00, depth: 3.20, cut_width: 2.20, cut_depth: 0.65, cut_offset: 0.90}
+        openings: [{kind: door, wall: 0, offset: 0.20}, {kind: window, wall: 1, offset: 0.90}, {kind: radiator, wall: 1, offset: 1.10}]
+      chamfer:
+        sizes: {width: 4.20, depth: 3.60, cut_width: 1.00}
+        openings: [{kind: door, wall: 0, offset: 0.20}, {kind: window, wall: 1, offset: 0.70}, {kind: radiator, wall: 1, offset: 0.90}]
+    wants:
+      - {things: [double_bed, single_bed, cot], say: no bed yet}
+    furnish:
+      - {as: bed, things: [double_bed, {id: double_bed, width: 1.48}, single_bed], at: wall}
+      - {things: [bedside_table], at: beside, to: bed}
+      - {things: [bedside_table], at: beside, to: bed}
+      - {as: wardrobe, things: [wardrobe, sliding_wardrobe, {id: wardrobe, width: 1.00}], at: corner}
+      - {as: chest, things: [chest, {id: chest, width: 0.60}], at: wall}
+      - {things: [wall_mirror], at: over, to: chest}
+      - {things: [rug], at: under, to: bed, gap: 0.45}

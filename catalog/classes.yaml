@@ -2,7 +2,7 @@
 # by them in "Classes". Ids are what the cloud files store: change one and old clouds mean other things.
 #
 #   id      a number from 0 to 255, unique
-#   key     what the catalog and the code call the class (modules.yaml and appliances.yaml name it)
+#   key     what the catalog and the code call the class (modules.yaml, appliances.yaml and furniture.yaml name it)
 #   name    shown in the legend
 #   colour  the class colour of the legend and the "Classes" view
 classes:
@@ -37,3 +37,25 @@ classes:
   - {id: 28, key: switch, name: Light switch, colour: "#d6d0c4"}
   - {id: 29, key: rail, name: Utensil rail, colour: "#a9b0b5"}
   - {id: 30, key: small, name: Small appliance, colour: "#d46a8c"}
+  # The furniture of the other rooms (furniture.yaml).
+  - {id: 31, key: bath, name: Bath, colour: "#5aa9c4"}
+  - {id: 32, key: shower, name: Shower, colour: "#7cc3d6"}
+  - {id: 33, key: washbasin, name: Washbasin, colour: "#3f8fb0"}
+  - {id: 34, key: toilet, name: Toilet, colour: "#8fb8c9"}
+  - {id: 35, key: bidet, name: Bidet, colour: "#a9c9d6"}
+  - {id: 36, key: dryer, name: Tumble dryer, colour: "#9a86d6"}
+  - {id: 37, key: basket, name: Basket, colour: "#b7a27c"}
+  - {id: 38, key: heater, name: Water heater, colour: "#d99a4a"}
+  - {id: 39, key: towel_rail, name: Towel rail, colour: "#b3b8bc"}
+  - {id: 40, key: mirror, name: Mirror, colour: "#a7c4cf"}
+  - {id: 41, key: cabinet, name: Cabinet, colour: "#c98f55"}
+  - {id: 42, key: wardrobe, name: Wardrobe, colour: "#a86a3d"}
+  - {id: 43, key: shelf, name: Shelves, colour: "#caa06a"}
+  - {id: 44, key: bed, name: Bed, colour: "#7f8fc4"}
+  - {id: 45, key: sofa, name: Sofa, colour: "#5f7fa8"}
+  - {id: 46, key: armchair, name: Armchair and pouffe, colour: "#7799bd"}
+  - {id: 47, key: tv, name: TV, colour: "#2f3a48"}
+  - {id: 48, key: lamp, name: Lamp, colour: "#e5c65a"}
+  - {id: 49, key: rug, name: Rug, colour: "#b98f9f"}
+  - {id: 50, key: plant, name: Plant, colour: "#6d9a5b"}
+  - {id: 51, key: picture, name: Picture, colour: "#c47f8c"}

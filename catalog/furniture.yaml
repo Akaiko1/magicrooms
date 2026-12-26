@@ -1,0 +1,198 @@
+# Furniture of the rooms that are no kitchen (spaces.yaml, planner: furniture): each thing stands, hangs or lies where
+# it is put. Without this file the planner plans kitchens alone. All sizes in metres.
+#
+#   groups        the tray's headings, in its order: an id and the name it shows
+#   rules         distances the plan warns by, how near a wall draws a dragged thing to it, how far one turns at a time
+#   things        what the tray offers:
+#     id, name      what the plan file calls it, and what the page shows
+#     class         a point class of classes.yaml
+#     group         the heading of the tray it is under
+#     spaces        the rooms of spaces.yaml it is offered in
+#     form          how it is drawn: basin | basket | bath | bed | bidet | cabinet | chair | cot | dryer | heater | lamp |
+#                   mirror | picture | plant | pouf | rug | shelf | shelves | shower | sofa | table | toilet |
+#                   towel_rail | tv | vanity | washer
+#     stand         floor (left out) | wall: it hangs, its back on a wall | flat: it lies on the floor, a rug: what
+#                   else there is stands on it and over it
+#     back          true: its back goes to a wall it is brought near (what hangs always does)
+#     shape         its outline: rectangle (left out) | oval | round, as deep as it is wide | quadrant, its square corner
+#                   at its back on the left, its front round | l, a second arm coming forward at its right end, as
+#                   wide as the first is deep and `side` long from its back. A quadrant and an l can be mirrored
+#     shapes        the shapes it can be given (left out: its own alone)
+#     width, depth, height   as it comes: along its back, out from it and up
+#     side          an l: how far its second arm reaches from its back
+#     level         what hangs: how high its bottom is
+#     limits        the least and the most of each size that can be changed; one left out stays as it comes. What can be
+#                   round has them for both ways across (depth, or height of what hangs), or for neither
+#     sizes         sizes sold ready-made: the inspector offers them, [width, depth] or [width, depth, height]
+#     shows         the finished surfaces it shows (materials.yaml): each can be given a finish of its own. All its form
+#                   is drawn in are wanted
+#     body          a material of materials.yaml, for the parts no finish is picked for: what is drawn with such parts
+#                   (a bath, a lamp, a TV, a vanity's basin) needs it
+#     front         a cabinet or a vanity: doors | drawers | sliding | mirror | open
+#     drawers       how many it has over one another
+#     top           true: small things stand on it (appliances.yaml, small)
+#     under         a table: how thick its top is; between its legs a chair is pushed in, or knees go
+#     seat          a chair: how high its seat is
+#     moves         true: a hand moves it aside: nothing keeps clear of it
+#     hides         true: a socket or a switch behind it is out of reach
+#     wet           true: sockets and switches keep rules.socket_to_wet from it
+#     clear         the floor wanted free to use it: front before it; beside at its sides, along the half of it away
+#                   from its back; both_from: from this width on at both sides, narrower at one (left out: at both)
+#
+# Sizes are the common ones of shops. The free floor is planning advice, given as a warning:
+#   bathroom      a toilet 0.38 from its middle to what is beside it and 0.53 before it, 0.76 better (NKBA)
+#                 https://supplyht.com/articles/92491-nkba-placement-of-bath-fixtures
+#                 https://www.jlconline.com/how-to/interiors/baths/baths-field-guide
+#                 sockets 0.6 from a bath or a shower (GOST R 50571.7.701, zone 3)
+#                 https://meganorm.ru/Data1/6/6049/index.htm
+#   bedroom       0.6 round a bed, 0.8 before hinged doors, 0.6 before sliding ones, 0.7 before drawers
+#                 https://www.homesandgardens.com/interior-design/bedrooms/an-expert-guide-to-bedroom-clearances-measurements-and-spacing
+#                 https://www.houzz.com.sg/ideabooks/109239110
+#   living room   0.36 to 0.46 between a sofa and a coffee table
+#                 https://www.homesandgardens.com/interior-design/living-rooms/a-guide-to-living-room-clearances-measurements-and-spacing
+groups:
+  bath: Bath and shower
+  sanitary: Basins and toilets
+  laundry: Laundry
+  sleep: Beds
+  seating: Seating
+  tables: Tables
+  media: TV
+  storage: Storage
+  walls: On the walls
+  decor: Lamps, rugs, plants
+rules:
+  socket_to_wet: 0.60       # along the floor from a bath or a shower to a socket or a switch
+  wet_up_to: 2.25           # higher than this a socket is far enough from the water
+  to_wall: 0.30             # a dragged thing with back: true goes with its back to a wall this near behind it, and
+                            # leaves the wall when pulled further from it
+  turn: 15                  # degrees: how far Shift+R turns a thing on the floor (R: a quarter)
+things:
+  # Bathroom
+  - {id: bathtub, name: Bathtub, class: bath, group: bath, spaces: [bathroom], form: bath, back: true, wet: true, hides: true, body: enamel,
+     width: 1.70, depth: 0.70, height: 0.58, shapes: [rectangle, oval], limits: {width: [1.00, 2.20], depth: [0.60, 1.20], height: [0.40, 0.75]},
+     sizes: [[1.50, 0.70], [1.60, 0.70], [1.70, 0.70], [1.70, 0.75], [1.80, 0.80]], clear: {front: 0.55}}
+  - {id: bathtub_freestanding, name: Freestanding bathtub, class: bath, group: bath, spaces: [bathroom], form: bath, wet: true, body: enamel,
+     width: 1.60, depth: 0.75, height: 0.58, shape: oval, shapes: [oval, rectangle], limits: {width: [1.30, 2.00], depth: [0.65, 1.10], height: [0.45, 0.80]},
+     sizes: [[1.50, 0.75], [1.60, 0.75], [1.70, 0.80], [1.80, 0.80]], clear: {front: 0.55}}
+  - {id: shower, name: Shower, class: shower, group: bath, spaces: [bathroom], form: shower, back: true, wet: true, hides: true, body: enamel,
+     width: 0.90, depth: 0.90, height: 2.00, shapes: [rectangle, quadrant], limits: {width: [0.70, 2.00], depth: [0.70, 1.40], height: [1.80, 2.30]},
+     sizes: [[0.80, 0.80], [0.90, 0.90], [1.00, 1.00], [1.20, 0.80], [1.40, 0.90]], clear: {front: 0.55}}
+  - {id: vanity, name: Vanity unit, class: washbasin, group: sanitary, spaces: [bathroom], form: vanity, back: true, top: true, hides: true, body: enamel, front: doors,
+     width: 0.80, depth: 0.47, height: 0.85, shows: [fronts, worktop], limits: {width: [0.40, 2.00], depth: [0.30, 0.65], height: [0.70, 1.00]},
+     sizes: [[0.50, 0.40], [0.60, 0.47], [0.80, 0.47], [1.00, 0.47], [1.20, 0.47]], clear: {front: 0.60}}
+  - {id: vanity_wall, name: Wall-hung vanity unit, class: washbasin, group: sanitary, spaces: [bathroom], form: vanity, stand: wall, top: true, body: enamel, front: drawers, drawers: 2,
+     width: 0.80, depth: 0.47, height: 0.55, level: 0.30, shows: [fronts, worktop], limits: {width: [0.40, 2.00], depth: [0.30, 0.65], height: [0.30, 0.70], level: [0.15, 0.70]},
+     sizes: [[0.60, 0.47], [0.80, 0.47], [1.00, 0.47], [1.20, 0.47]], clear: {front: 0.60}}
+  - {id: washbasin, name: Washbasin, class: washbasin, group: sanitary, spaces: [bathroom], form: basin, back: true, body: enamel,
+     width: 0.55, depth: 0.45, height: 0.85, limits: {width: [0.35, 0.80], depth: [0.25, 0.60], height: [0.70, 1.00]},
+     sizes: [[0.40, 0.30], [0.50, 0.40], [0.55, 0.45], [0.60, 0.48]], clear: {front: 0.60}}
+  - {id: toilet, name: Toilet, class: toilet, group: sanitary, spaces: [bathroom], form: toilet, back: true, body: enamel,
+     width: 0.36, depth: 0.65, height: 0.80, limits: {width: [0.33, 0.45], depth: [0.50, 0.80], height: [0.70, 1.00]}, clear: {front: 0.55, beside: 0.20}}
+  - {id: toilet_wall, name: Wall-hung toilet, class: toilet, group: sanitary, spaces: [bathroom], form: toilet, stand: wall, body: enamel,
+     width: 0.36, depth: 0.53, height: 0.35, level: 0.08, limits: {width: [0.33, 0.45], depth: [0.45, 0.70], level: [0.04, 0.20]}, clear: {front: 0.55, beside: 0.20}}
+  - {id: bidet, name: Bidet, class: bidet, group: sanitary, spaces: [bathroom], form: bidet, back: true, body: enamel,
+     width: 0.36, depth: 0.55, height: 0.40, limits: {width: [0.33, 0.45], depth: [0.45, 0.70]}, clear: {front: 0.55, beside: 0.20}}
+  - {id: washing_machine, name: Washing machine, class: washer, group: laundry, spaces: [bathroom], form: washer, back: true, top: true, body: enamel,
+     width: 0.60, depth: 0.60, height: 0.85, limits: {width: [0.40, 0.70], depth: [0.33, 0.75], height: [0.65, 0.95]},
+     sizes: [[0.60, 0.40], [0.60, 0.45], [0.60, 0.60], [0.40, 0.60]], clear: {front: 0.60}}
+  - {id: tumble_dryer, name: Tumble dryer, class: dryer, group: laundry, spaces: [bathroom], form: dryer, back: true, top: true, body: enamel,
+     width: 0.60, depth: 0.60, height: 0.85, limits: {width: [0.45, 0.70], depth: [0.40, 0.75], height: [0.65, 0.95]}, sizes: [[0.60, 0.45], [0.60, 0.60]], clear: {front: 0.60}}
+  - {id: laundry_tower, name: Washer with dryer on top, class: washer, group: laundry, spaces: [bathroom], form: washer, back: true, hides: true, body: enamel,
+     width: 0.60, depth: 0.60, height: 1.72, limits: {width: [0.55, 0.70], depth: [0.40, 0.75], height: [1.60, 1.90]}, sizes: [[0.60, 0.45], [0.60, 0.60]], clear: {front: 0.60}}
+  - {id: laundry_basket, name: Laundry basket, class: basket, group: storage, spaces: [bathroom, bedroom], form: basket, moves: true, shows: [wood],
+     width: 0.40, depth: 0.35, height: 0.55, shapes: [rectangle, round, oval], limits: {width: [0.25, 0.70], depth: [0.25, 0.60], height: [0.30, 0.80]}}
+  - {id: water_heater, name: Water heater, class: heater, group: walls, spaces: [bathroom], form: heater, stand: wall, body: enamel,
+     width: 0.45, depth: 0.47, height: 0.80, level: 1.60, limits: {width: [0.30, 0.60], depth: [0.25, 0.60], height: [0.45, 1.50], level: [0.40, 2.20]},
+     sizes: [[0.45, 0.47, 0.57], [0.45, 0.47, 0.80], [0.45, 0.47, 0.94]]}
+  - {id: towel_rail, name: Heated towel rail, class: towel_rail, group: walls, spaces: [bathroom], form: towel_rail, stand: wall, body: steel,
+     width: 0.50, depth: 0.10, height: 0.80, level: 0.90, limits: {width: [0.30, 0.80], depth: [0.06, 0.20], height: [0.40, 1.80], level: [0.10, 1.80]},
+     sizes: [[0.50, 0.10, 0.60], [0.50, 0.10, 0.80], [0.50, 0.10, 1.20], [0.60, 0.10, 1.80]]}
+  - {id: mirror_cabinet, name: Mirror cabinet, class: mirror, group: walls, spaces: [bathroom], form: cabinet, stand: wall, front: mirror, shows: [fronts],
+     width: 0.80, depth: 0.15, height: 0.70, level: 1.20, limits: {width: [0.40, 1.80], depth: [0.10, 0.25], height: [0.40, 1.20], level: [0.90, 1.80]},
+     sizes: [[0.60, 0.15], [0.80, 0.15], [1.00, 0.15], [1.20, 0.15]]}
+  - {id: tall_cabinet, name: Tall cabinet, class: cabinet, group: storage, spaces: [bathroom], form: cabinet, back: true, hides: true, front: doors, shows: [fronts],
+     width: 0.40, depth: 0.35, height: 1.80, limits: {width: [0.25, 1.20], depth: [0.18, 0.65], height: [1.20, 2.40]}, sizes: [[0.30, 0.30], [0.35, 0.35], [0.40, 0.35], [0.60, 0.60]], clear: {front: 0.50}}
+  - {id: wall_cupboard, name: Wall cabinet, class: cabinet, group: walls, spaces: [bathroom, living_room, bedroom], form: cabinet, stand: wall, front: doors, top: true, shows: [fronts],
+     width: 0.60, depth: 0.30, height: 0.60, level: 1.40, limits: {width: [0.25, 2.40], depth: [0.12, 0.60], height: [0.25, 1.40], level: [0.30, 2.20]},
+     sizes: [[0.40, 0.30], [0.60, 0.30], [0.80, 0.30], [1.20, 0.35]]}
+
+  # Beds and what is beside them
+  - {id: double_bed, name: Double bed, class: bed, group: sleep, spaces: [bedroom], form: bed, back: true, shows: [wood, bedding, upholstery],
+     width: 1.68, depth: 2.10, height: 1.00, limits: {width: [1.20, 2.20], depth: [1.80, 2.30], height: [0.45, 1.50]},
+     sizes: [[1.28, 2.10], [1.48, 2.10], [1.68, 2.10], [1.88, 2.10], [2.08, 2.10]], clear: {front: 0.60, beside: 0.60, both_from: 1.40}}
+  - {id: single_bed, name: Single bed, class: bed, group: sleep, spaces: [bedroom], form: bed, back: true, shows: [wood, bedding, upholstery],
+     width: 0.98, depth: 2.10, height: 0.90, limits: {width: [0.70, 1.40], depth: [1.50, 2.30], height: [0.40, 1.50]},
+     sizes: [[0.88, 1.98], [0.98, 2.10], [1.28, 2.10]], clear: {front: 0.60, beside: 0.60, both_from: 1.40}}
+  - {id: cot, name: Cot, class: bed, group: sleep, spaces: [bedroom], form: cot, back: true, shows: [wood, bedding],
+     width: 0.66, depth: 1.26, height: 0.95, limits: {width: [0.50, 0.85], depth: [0.90, 1.50], height: [0.60, 1.20]}, clear: {beside: 0.60, both_from: 1.40}}
+  - {id: bedside_table, name: Bedside table, class: cabinet, group: sleep, spaces: [bedroom], form: cabinet, back: true, front: drawers, drawers: 2, top: true, shows: [fronts],
+     width: 0.45, depth: 0.40, height: 0.50, limits: {width: [0.25, 0.80], depth: [0.25, 0.60], height: [0.25, 0.80]}}
+
+  # Seating
+  - {id: sofa, name: Sofa, class: sofa, group: seating, spaces: [living_room, bedroom], form: sofa, back: true, shows: [upholstery],
+     width: 2.10, depth: 0.95, height: 0.85, limits: {width: [1.20, 3.40], depth: [0.75, 1.30], height: [0.65, 1.10]},
+     sizes: [[1.60, 0.90], [2.10, 0.95], [2.40, 0.95], [2.80, 1.00]], clear: {front: 0.35}}
+  - {id: corner_sofa, name: Corner sofa, class: sofa, group: seating, spaces: [living_room], form: sofa, back: true, shows: [upholstery], shape: l, side: 1.70,
+     width: 2.60, depth: 0.95, height: 0.85, limits: {width: [1.80, 4.00], depth: [0.75, 1.20], height: [0.65, 1.10], side: [1.30, 3.20]},
+     sizes: [[2.30, 0.95], [2.60, 0.95], [3.00, 1.00]], clear: {front: 0.35}}
+  - {id: armchair, name: Armchair, class: armchair, group: seating, spaces: [living_room, bedroom], form: sofa, shows: [upholstery],
+     width: 0.80, depth: 0.85, height: 0.85, limits: {width: [0.55, 1.20], depth: [0.60, 1.10], height: [0.65, 1.20]}, clear: {front: 0.35}}
+  - {id: pouf, name: Pouffe, class: armchair, group: seating, spaces: [living_room, bedroom], form: pouf, moves: true, shows: [upholstery],
+     width: 0.50, depth: 0.50, height: 0.42, shape: round, shapes: [round, rectangle, oval], limits: {width: [0.30, 1.20], depth: [0.30, 1.20], height: [0.25, 0.55]}}
+  - {id: bed_bench, name: Upholstered bench, class: armchair, group: seating, spaces: [bedroom], form: pouf, shows: [upholstery],
+     width: 1.20, depth: 0.42, height: 0.45, limits: {width: [0.60, 2.00], depth: [0.30, 0.60], height: [0.35, 0.60]}}
+  - {id: desk_chair, name: Desk chair, class: chair, group: seating, spaces: [living_room, bedroom], form: chair, moves: true, seat: 0.48, shows: [upholstery],
+     width: 0.55, depth: 0.55, height: 0.90, limits: {width: [0.40, 0.75], depth: [0.40, 0.75], height: [0.70, 1.30]}}
+
+  # Tables
+  - {id: coffee_table, name: Coffee table, class: table, group: tables, spaces: [living_room], form: table, under: 0.04, top: true, shows: [wood],
+     width: 1.10, depth: 0.60, height: 0.42, shapes: [rectangle, round, oval], limits: {width: [0.40, 1.80], depth: [0.40, 1.20], height: [0.25, 0.60]},
+     sizes: [[0.90, 0.50], [1.10, 0.60], [1.20, 0.70], [0.80, 0.80]]}
+  - {id: side_table, name: Side table, class: table, group: tables, spaces: [living_room, bedroom], form: table, under: 0.03, top: true, shows: [wood],
+     width: 0.45, depth: 0.45, height: 0.50, shape: round, shapes: [round, rectangle, oval], limits: {width: [0.25, 0.80], depth: [0.25, 0.80], height: [0.30, 0.80]}}
+  - {id: desk, name: Desk, class: table, group: tables, spaces: [living_room, bedroom], form: table, back: true, under: 0.04, top: true, shows: [wood],
+     width: 1.20, depth: 0.60, height: 0.75, limits: {width: [0.60, 2.40], depth: [0.40, 1.00], height: [0.60, 1.25]},
+     sizes: [[1.00, 0.50], [1.20, 0.60], [1.40, 0.70], [1.60, 0.80]], clear: {front: 0.75}}
+  - {id: dressing_table, name: Dressing table, class: table, group: tables, spaces: [bedroom], form: table, back: true, under: 0.12, top: true, shows: [wood],
+     width: 0.90, depth: 0.42, height: 0.76, limits: {width: [0.60, 1.60], depth: [0.30, 0.60], height: [0.65, 0.85]}, clear: {front: 0.70}}
+
+  # TV
+  - {id: tv_stand, name: TV stand, class: cabinet, group: media, spaces: [living_room, bedroom], form: cabinet, back: true, front: drawers, drawers: 1, top: true, shows: [fronts],
+     width: 1.60, depth: 0.40, height: 0.45, limits: {width: [0.60, 3.00], depth: [0.25, 0.60], height: [0.20, 0.80]}, sizes: [[1.20, 0.40], [1.60, 0.40], [1.80, 0.40], [2.40, 0.40]]}
+  - {id: tv, name: TV, class: tv, group: media, spaces: [living_room, bedroom], form: tv, stand: wall, body: dark_plastic,
+     width: 1.23, depth: 0.08, height: 0.71, level: 0.75, limits: {width: [0.50, 2.50], depth: [0.03, 0.30], height: [0.30, 1.45], level: [0.20, 2.00]},
+     sizes: [[0.96, 0.08, 0.56], [1.11, 0.08, 0.65], [1.23, 0.08, 0.71], [1.45, 0.08, 0.83], [1.67, 0.08, 0.96]]}
+
+  # Storage
+  - {id: wardrobe, name: Wardrobe, class: wardrobe, group: storage, spaces: [bedroom, living_room], form: cabinet, back: true, hides: true, front: doors, shows: [fronts],
+     width: 1.50, depth: 0.60, height: 2.20, limits: {width: [0.40, 4.00], depth: [0.35, 0.80], height: [1.40, 3.00]},
+     sizes: [[0.50, 0.60], [1.00, 0.60], [1.50, 0.60], [2.00, 0.60], [2.50, 0.60]], clear: {front: 0.80}}
+  - {id: sliding_wardrobe, name: Sliding wardrobe, class: wardrobe, group: storage, spaces: [bedroom, living_room], form: cabinet, back: true, hides: true, front: sliding, shows: [fronts],
+     width: 2.00, depth: 0.65, height: 2.30, limits: {width: [1.00, 5.00], depth: [0.45, 0.80], height: [1.80, 3.00]},
+     sizes: [[1.50, 0.65], [2.00, 0.65], [2.50, 0.65], [3.00, 0.65]], clear: {front: 0.60}}
+  - {id: chest, name: Chest of drawers, class: cabinet, group: storage, spaces: [bedroom, living_room], form: cabinet, back: true, front: drawers, drawers: 4, top: true, shows: [fronts],
+     width: 0.90, depth: 0.45, height: 0.95, limits: {width: [0.40, 2.00], depth: [0.30, 0.60], height: [0.50, 1.40]}, sizes: [[0.60, 0.45], [0.80, 0.45], [0.90, 0.45], [1.60, 0.45]], clear: {front: 0.70}}
+  - {id: sideboard, name: Sideboard, class: cabinet, group: storage, spaces: [living_room], form: cabinet, back: true, front: doors, top: true, shows: [fronts],
+     width: 1.60, depth: 0.42, height: 0.80, limits: {width: [0.80, 2.60], depth: [0.30, 0.60], height: [0.55, 1.20]}, sizes: [[1.20, 0.42], [1.60, 0.42], [1.80, 0.42]], clear: {front: 0.60}}
+  - {id: bookcase, name: Bookcase, class: shelf, group: storage, spaces: [living_room, bedroom], form: shelves, back: true, hides: true, top: true, shows: [wood],
+     width: 0.80, depth: 0.30, height: 2.00, limits: {width: [0.30, 3.00], depth: [0.18, 0.60], height: [0.60, 2.80]}, sizes: [[0.40, 0.30], [0.80, 0.30], [1.20, 0.30], [1.60, 0.30]], clear: {front: 0.50}}
+
+  # On the walls
+  - {id: wall_mirror, name: Mirror, class: mirror, group: walls, spaces: [bathroom, living_room, bedroom], form: mirror, stand: wall, shows: [wood], shapes: [rectangle, round],
+     width: 0.60, depth: 0.03, height: 0.80, level: 1.10, limits: {width: [0.20, 2.40], height: [0.20, 2.20], level: [0.05, 2.20]},
+     sizes: [[0.60, 0.03, 0.80], [0.80, 0.03, 0.80], [1.00, 0.03, 0.80], [0.50, 0.03, 1.60]]}
+  - {id: wall_shelf, name: Wall shelf, class: shelf, group: walls, spaces: [bathroom, living_room, bedroom], form: shelf, stand: wall, top: true, shows: [wood],
+     width: 0.80, depth: 0.20, height: 0.04, level: 1.50, limits: {width: [0.20, 2.60], depth: [0.08, 0.45], height: [0.015, 0.10], level: [0.20, 2.40]},
+     sizes: [[0.40, 0.15], [0.60, 0.20], [0.80, 0.20], [1.20, 0.25]]}
+  - {id: picture, name: Picture, class: picture, group: walls, spaces: [living_room, bedroom], form: picture, stand: wall, shows: [wood],
+     width: 0.70, depth: 0.03, height: 0.50, level: 1.35, limits: {width: [0.15, 2.40], height: [0.15, 2.00], level: [0.30, 2.40]},
+     sizes: [[0.30, 0.03, 0.40], [0.50, 0.03, 0.70], [0.70, 0.03, 0.50], [1.20, 0.03, 0.80]]}
+
+  # Lamps, rugs, plants
+  - {id: floor_lamp, name: Floor lamp, class: lamp, group: decor, spaces: [living_room, bedroom], form: lamp, moves: true, body: dark_plastic,
+     width: 0.36, depth: 0.36, height: 1.60, shape: round, limits: {width: [0.20, 0.70], depth: [0.20, 0.70], height: [1.10, 2.10]}}
+  - {id: rug, name: Rug, class: rug, group: decor, spaces: [bathroom, living_room, bedroom], form: rug, stand: flat, shows: [rug], shapes: [rectangle, round, oval],
+     width: 2.30, depth: 1.60, height: 0.01, limits: {width: [0.40, 5.00], depth: [0.40, 5.00]}, sizes: [[0.80, 0.50], [1.50, 0.80], [2.30, 1.60], [3.00, 2.00]]}
+  - {id: plant, name: Plant, class: plant, group: decor, spaces: [bathroom, living_room, bedroom], form: plant, moves: true, body: planter,
+     width: 0.40, depth: 0.40, height: 1.10, shape: round, limits: {width: [0.15, 1.20], depth: [0.15, 1.20], height: [0.25, 2.40]}}

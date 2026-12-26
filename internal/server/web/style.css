@@ -37,6 +37,7 @@
   --r-md: 6px;
   --r-lg: 10px;
   --aside: 328px;          /* the right of the stage the inspector takes: the drawings keep clear of it */
+  --tools: 64px;           /* the top of the stage the toolbar takes, likewise */
   --ease: cubic-bezier(0.23, 1, 0.32, 1);
   color-scheme: light;
 }
@@ -115,7 +116,7 @@ button:disabled { cursor: default; color: var(--graphite-4); }
 }
 @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
 
-/* Spaces: what is planned. One ready for now; the rest show what comes next. */
+/* Spaces: what is planned, a plan of each kept. One not ready shows what comes next. */
 .spaces { flex: none; display: inline-flex; padding: 2px; border-radius: var(--r-md); background: var(--well); }
 .space {
   display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; border-radius: var(--r-sm);
@@ -165,7 +166,9 @@ h3 { margin: 16px 0 8px; font-size: 12px; font-weight: 500; color: var(--graphit
 
 /* Shapes and layouts: pictogram chooser */
 .shapes, .layouts { display: grid; gap: 8px; }
-.shapes { grid-template-columns: repeat(4, 1fr); }
+.shapes { grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.shapes .glyph { font-size: 10.5px; }
+#shapeHint { margin: 12px 0 0; }
 .layouts { grid-template-columns: repeat(5, 1fr); }
 .glyph {
   display: grid; justify-items: center; gap: 4px; padding: 8px 0; border-radius: var(--r-md);
@@ -191,7 +194,7 @@ h3 { margin: 16px 0 8px; font-size: 12px; font-weight: 500; color: var(--graphit
 }
 .measure input { padding: 0 26px 0 8px; font: 12.5px var(--mono); font-variant-numeric: tabular-nums; appearance: textfield; }
 .measure input::-webkit-inner-spin-button, .measure input::-webkit-outer-spin-button { appearance: none; margin: 0; }
-.measure::after { content: "mm"; position: absolute; right: 8px; top: 0; line-height: 32px; font-family: var(--mono); font-size: 11px; color: var(--graphite-3); pointer-events: none; }
+.measure::after { content: attr(data-unit); position: absolute; right: 8px; top: 0; line-height: 32px; font-family: var(--mono); font-size: 11px; color: var(--graphite-3); pointer-events: none; }
 .measure:has(:disabled)::after, .measure input:disabled, select.input:disabled { color: var(--graphite-4); }
 .measure input:hover, select.input:hover, .file-name:hover { box-shadow: inset 0 0 0 1px var(--rule-strong); }
 .measure input:focus, select.input:focus, .file-name:focus-within { outline: none; box-shadow: inset 0 0 0 1.5px var(--copper); }
@@ -325,7 +328,7 @@ select.input { padding: 0 4px; font-size: 12.5px; }
 .shapes-seg button { display: grid; justify-items: center; gap: 4px; height: 48px; padding: 4px 0; font-size: 11.5px; }
 .shapes-seg svg { width: 24px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.4; }
 .shapes-seg button[aria-pressed="true"] svg { color: var(--copper); }
-.seg + .seg { margin-top: 8px; } /* a kind and how many of it, one under the other */
+.row .seg + .seg { margin-top: 8px; } /* a kind and how many of it, one under the other in the inspector */
 .check { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--graphite-2); padding: 0 4px; cursor: pointer; }
 .check input { accent-color: var(--copper); margin: 0; }
 .check.off { cursor: default; color: var(--graphite-4); }
@@ -356,12 +359,17 @@ select.input { padding: 0 4px; font-size: 12.5px; }
 
 /* Plan and elevations: paper sheets */
 .sheet-wrap { position: absolute; inset: 0; overflow: hidden; cursor: default; touch-action: none; background: var(--paper); user-select: none; -webkit-user-select: none; }
-.sheet-wrap > svg { width: calc(100% - var(--aside)); height: 100%; display: block; }
+.sheet-wrap > svg { width: calc(100% - var(--aside)); height: calc(100% - var(--tools)); margin-top: var(--tools); display: block; overflow: visible; }
 .sheet-wrap.panning { cursor: grabbing; }
 .module-group, .item, .opening { cursor: grab; }
 .opening .symbol, .opening .overhang { pointer-events: all; } /* a radiator and a riser are taken by their middle too */
-.module-group:hover .module, .item:hover:not(:has(.chair-group:hover)) :is(.table, .small), .chair-group:hover .chair { stroke: var(--copper); stroke-width: 14; }
+.module-group:hover .module, .item:hover:not(:has(.chair-group:hover)) :is(.table, .small, .rug, .module, .piece-dark), .chair-group:hover .chair { stroke: var(--copper); stroke-width: 14; }
 .module-group.selected .module { fill: rgba(181, 98, 54, 0.14); stroke: var(--copper); stroke-width: 16; }
+/* What hangs over the plan's cut is an outline: its whole box takes the pointer, over what stands under it. */
+.piece-over { pointer-events: all; }
+.item:hover .piece-over { stroke: var(--copper); stroke-width: 12; }
+.item.selected .piece-over { fill: rgba(181, 98, 54, 0.14); stroke-dasharray: none; }
+.item.selected .rug { fill: color-mix(in srgb, var(--copper) 14%, #e4dccd); }
 /* One level of units takes the pointer: the other is drawn back. */
 .level-floor .upper-group, .level-floor .upper-group * { pointer-events: none; }
 .level-wall .module-group:not(.upper-group) { pointer-events: none; opacity: 0.4; }
@@ -384,9 +392,21 @@ select.input { padding: 0 4px; font-size: 12.5px; }
 #view3d .island-grip::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
 #view3d .island-grip svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 #view3d .island-grip:hover { background: var(--copper); color: var(--paper); }
+/* The room's outline: a wall takes the pointer by its thickness and a little to either side; corners are squares, as on a
+   survey, one more goes at a plus. */
+.side { fill: transparent; stroke: transparent; stroke-width: 60; cursor: pointer; pointer-events: all; }
+.side:hover { fill: color-mix(in srgb, var(--copper) 45%, transparent); }
+.side.selected { fill: var(--copper); }
+.corner-grip { cursor: move; }
+.split-grip { cursor: copy; }
+:is(.corner-grip, .split-grip) .hit { fill: transparent; }
+:is(.corner-grip, .split-grip) .disc { fill: var(--paper); stroke: var(--copper); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+.split-grip path { fill: none; stroke: var(--copper); stroke-width: 1.5px; vector-effect: non-scaling-stroke; stroke-linecap: round; }
+:is(.corner-grip:hover, .corner-grip.selected, .split-grip:hover) .disc { fill: var(--copper); }
+.split-grip:hover path { stroke: var(--paper); }
 .grid { display: none; pointer-events: none; }
 .show-grid .grid { display: inline; }
-.item.selected :is(.table, .small, .chair), .chair-group.selected .chair { stroke: var(--copper); stroke-width: 14; }
+.item.selected :is(.table, .small, .rug, .module, .piece-dark, .piece-over, .chair), .chair-group.selected .chair { stroke: var(--copper); stroke-width: 14; }
 .item.selected .overhang { stroke: var(--copper); } /* a bar counter's legs and brackets, and its edge over units */
 .item.selected .chair-back, .chair-group.selected .chair-back, .chair-group:hover .chair-back { stroke: var(--copper); }
 .opening.selected :is(.line, .thin, .symbol, .overhang) { stroke: var(--copper); }
@@ -400,10 +420,10 @@ select.input { padding: 0 4px; font-size: 12.5px; }
 .sheet-wrap .unit-dims .dim-text { fill: var(--copper-press); }
 .ghost { fill: rgba(181, 98, 54, 0.18); stroke: var(--copper); stroke-width: 12; stroke-dasharray: 30 20; pointer-events: none; }
 .ghost.refused { fill: rgba(196, 69, 58, 0.16); stroke: var(--chili); }
-.refused :is(.module, .overhang, .upper, .table, .small, .chair, .chair-back, .line, .thin, .symbol), .refused.upper-group .upper { stroke: var(--chili); }
-.drawing g.blocked > :is(.module, .upper, .table, .small, .chair, .gap, .floor, polygon.symbol, circle.symbol),
+.refused :is(.module, .overhang, .upper, .table, .small, .rug, .piece-dark, .chair, .chair-back, .line, .thin, .symbol), .refused.upper-group .upper { stroke: var(--chili); }
+.drawing g.blocked > :is(.module, .upper, .table, .small, .rug, .piece-dark, .chair, .gap, .floor, polygon.symbol, circle.symbol),
 .drawing .face-group.blocked > polygon { fill: color-mix(in srgb, var(--violet) 35%, var(--paper)); }
-.drawing g.blocked > :is(.module, .upper, .table, .small, .chair, .chair-back, .line, .thin, .symbol, .overhang, .floor),
+.drawing g.blocked > :is(.module, .upper, .table, .small, .rug, .piece-dark, .chair, .chair-back, .line, .thin, .symbol, .overhang, .floor),
 .drawing .face-group.blocked > polygon { stroke: var(--violet); }
 .drawing .passage { pointer-events: none; fill: color-mix(in srgb, var(--violet) 15%, transparent); stroke: var(--violet); stroke-width: 8; stroke-dasharray: 24 16; }
 .drawing .blocked-wall { pointer-events: none; fill: var(--violet); opacity: 0.85; }
@@ -414,7 +434,7 @@ select.input { padding: 0 4px; font-size: 12.5px; }
 .grip .hit { fill: transparent; stroke: none; }
 .grip:hover circle:not(.hit) { fill: var(--copper); }
 /* The handles are of where the thing stood: none while it moves. */
-.overlay.busy :is(.grip, .island-grip) { display: none; }
+.overlay.busy :is(.grip, .island-grip, .corner-grip, .split-grip) { display: none; }
 .sheet-wrap .issue { cursor: pointer; }
 .drag-chip {
   position: fixed; z-index: 40; padding: 4px 8px; border-radius: var(--r-sm); background: var(--copper); color: #fff;
@@ -430,7 +450,7 @@ select.input { padding: 0 4px; font-size: 12.5px; }
   font: 600 11.5px var(--mono); font-variant-numeric: tabular-nums; box-shadow: 0 0 0 1px rgba(181, 98, 54, 0.35);
 }
 
-.elevations { position: absolute; inset: 0; overflow: auto; padding: 64px var(--aside) 24px 24px; scroll-padding-top: 64px; /* clear of its toolbar */ display: grid; gap: 24px; grid-template-columns: repeat(auto-fit, minmax(480px, 1fr)); align-content: start; align-items: start; }
+.elevations { position: absolute; inset: 0; overflow: auto; padding: var(--tools) var(--aside) 24px 24px; scroll-padding-top: var(--tools); display: grid; gap: 24px; grid-template-columns: repeat(auto-fit, minmax(480px, 1fr)); align-content: start; align-items: start; }
 .elevation { border-radius: var(--r-md); background: var(--paper); box-shadow: 0 0 0 1px var(--rule); padding: 12px; }
 .elevation svg { width: 100%; height: auto; display: block; }
 .elevation.bare { opacity: 0.7; }
@@ -454,8 +474,10 @@ select.input { padding: 0 4px; font-size: 12.5px; }
 .widths button { min-width: 44px; height: 32px; padding: 0 4px; font: 12px var(--mono); font-variant-numeric: tabular-nums; color: var(--graphite-2); box-shadow: inset 0 0 0 1px var(--rule); }
 .widths button:hover { color: var(--graphite); background: rgba(47, 44, 41, 0.04); }
 .widths button[aria-pressed="true"] { background: var(--graphite); color: #fff; box-shadow: none; }
-.inspector .actions { display: flex; gap: 8px; margin-top: 12px; }
+.inspector .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.inspector .actions:has(:nth-child(5)) { gap: 4px; } /* five in one row */
 .inspector .actions button { flex: 1 1 auto; height: 36px; padding: 0 8px; font-size: 12px; font-weight: 500; box-shadow: inset 0 0 0 1px var(--rule-strong); }
+.inspector .actions:has(:nth-child(5)) button { padding: 0 4px; }
 .inspector .actions button:hover:not(:disabled) { background: rgba(47, 44, 41, 0.05); }
 .inspector .actions .danger:hover { color: var(--chili); background: rgba(196, 69, 58, 0.08); }
 .inspector .keys { margin: 16px 0 0; font-size: 11px; line-height: 1.6; color: var(--graphite-3); text-wrap: pretty; }
@@ -517,11 +539,9 @@ dialog > form > .option { margin-top: 16px; }
 .file-name input { flex: 1; min-width: 0; height: 100%; border: 0; padding: 0 4px 0 8px; background: none; font: 13px var(--sans); color: var(--graphite); outline: none; }
 .file-name .suffix { padding-right: 8px; font: 11px var(--mono); color: var(--graphite-3); }
 
-/* A laptop's width: the spaces to come as icons (named in their titles), then the stats that matter
-   least go. */
+/* A laptop's width: the other spaces as icons (named in their titles), then the stats that matter least go. */
 @media (max-width: 1480px) {
-  .space:disabled { padding: 0 8px; }
-  .space:disabled span { display: none; }
+  .space:not([aria-checked="true"]) span { display: none; }
 }
 @media (max-width: 1360px) {
   .stats [data-stat="room"], .stats [data-stat="worktop"] { display: none; }

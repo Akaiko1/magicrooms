@@ -22,7 +22,7 @@
     <button class="icon" id="redo" title="Redo (⇧⌘Z)" aria-label="Redo"><svg viewBox="0 0 20 20"><path d="m13 5 4 4-4 4M16.5 9H8a5 5 0 0 0 0 10h2"/></svg></button>
     <button class="checks-button" id="checksButton" aria-expanded="false" aria-controls="checksPanel"><span class="dot"></span><span id="checksCount">No issues</span></button>
     <button class="secondary" id="newPlan" title="Start a new plan: Undo brings this one back">New</button>
-    <button class="secondary" id="openPlan" title="Open a plan file (.kitchen.json)">Open</button>
+    <button class="secondary" id="openPlan" title="Open a plan file saved from here">Open</button>
     <input type="file" id="openFile" accept=".json,application/json" hidden>
     <button class="secondary" id="saveAs" title="Save the plan file under a name you choose (⇧⌘S)">Save as…</button>
     <button class="primary" id="exportButton">Export</button>
@@ -42,6 +42,7 @@
         <h2>Shape and size</h2>
         <div class="shapes" id="shapes" role="radiogroup" aria-label="Room shape"></div>
         <div class="three" id="sizes"></div>
+        <p class="hint" id="shapeHint" hidden>Any shape: drag a wall or a corner on the plan, + adds a corner. Click a wall or a corner for its length and angle.</p>
       </section>
       <section>
         <h2>In the walls</h2>
@@ -51,18 +52,18 @@
     </div>
     <div class="panel-body" data-panel="units" role="tabpanel" hidden>
       <section>
-        <h2>Start from a layout</h2>
-        <div class="layouts" id="layouts" role="radiogroup" aria-label="Kitchen layout"></div>
+        <h2>Layout</h2>
+        <div class="layouts" id="layouts" role="radiogroup" aria-label="Kitchen layout" data-planner="kitchen"></div>
         <div class="arrange-row">
-          <button class="secondary" id="arrange" title="Lay the kitchen out anew for the room and the layout">Arrange</button>
-          <button class="secondary" id="clear" title="Take every unit away, to put the kitchen together unit by unit. Tables, chairs and benches stay">Empty</button>
-          <p class="hint" id="arrangeHint">Arranged by the planner.</p>
+          <button class="secondary" id="arrange">Arrange</button>
+          <button class="secondary" id="clear">Empty</button>
+          <p class="hint" id="arrangeHint"></p>
         </div>
         <div class="notes" id="notes"></div>
       </section>
       <section>
-        <h2>Add units and furniture</h2>
-        <p class="hint">Drag one into the room, in 3D or on the plan, or click it. Its size is yours to change after.</p>
+        <h2>Add to the room</h2>
+        <p class="hint">Drag it into the room, in 3D or on the plan, or click it. Its size is yours to change after.</p>
         <div id="tray"></div>
       </section>
     </div>
@@ -85,11 +86,11 @@
     <div class="banner" id="banner" role="alert" hidden><span id="bannerText"></span><button class="secondary" id="bannerAct" hidden></button><button class="icon" id="bannerClose" title="Close" aria-label="Close">×</button></div>
 
     <div class="view" id="view3d" role="tabpanel" aria-labelledby="tab3d" inert>
-      <canvas id="gl" tabindex="0" aria-label="The kitchen in 3D"></canvas>
+      <canvas id="gl" tabindex="0" aria-label="The room in 3D"></canvas>
       <div class="toolbar">
         <div class="seg" role="group" aria-label="Display">
           <button data-display="model" title="Solid shapes with their materials">Model</button>
-          <button data-display="points" title="The kitchen as a point cloud, as a scanner would see it">Points</button>
+          <button data-display="points" title="The room as a point cloud, as a scanner would see it">Points</button>
         </div>
         <div class="seg" role="group" aria-label="Colour">
           <button data-colour="finishes">Finishes</button>
@@ -109,18 +110,18 @@
       </div>
       <div class="legend" id="legend" hidden></div>
       <div class="pick" id="pick" hidden></div>
-      <div class="empty" id="empty3d">Loading the kitchen…</div>
+      <div class="empty" id="empty3d">Loading the plan…</div>
     </div>
 
     <div class="view" id="viewPlan" role="tabpanel" aria-labelledby="tabPlan" hidden inert>
       <div class="sheet-wrap" id="planWrap" tabindex="0" aria-label="Plan: drag a unit or furniture to move it, a unit's handle to change its width, a door or a window along its wall"></div>
       <div class="toolbar">
         <button class="icon" id="planFit" title="Fit the plan" aria-label="Fit the plan"><svg viewBox="0 0 20 20"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/></svg></button>
-        <div class="seg" role="group" aria-label="Units the pointer takes">
+        <div class="seg" role="group" aria-label="Units the pointer takes" data-planner="kitchen">
           <button data-level="floor" aria-pressed="true" title="The units on the floor: base and tall units, appliances">Floor units</button>
           <button data-level="wall" aria-pressed="false" title="The units on the wall above the worktop: wall cabinets, shelves, rails, hoods">Wall units</button>
         </div>
-        <label class="check" title="The sink–hob–fridge triangle and its legs"><input type="checkbox" id="showTriangle" checked> Work triangle</label>
+        <label class="check" title="The sink–hob–fridge triangle and its legs" data-planner="kitchen"><input type="checkbox" id="showTriangle" checked> Work triangle</label>
         <label class="check" title="Outside each wall, how far every edge along it is from the corner sizes are measured from"><input type="checkbox" id="showRunning"> Corner sizes</label>
         <span class="sep"></span>
         <span data-corners></span>
@@ -162,7 +163,7 @@
       <label class="option"><input type="checkbox" name="format" value="xyz"><span><b>XYZ</b> text · x y z r g b class</span></label>
       <label class="spacing-row">Spacing <select class="input" name="spacing"></select><span class="hint" id="cloudEstimate"></span></label>
     </fieldset>
-    <label class="option"><input type="checkbox" name="format" value="json" checked><span><b>Plan file</b> .kitchen.json · opens again here</span></label>
+    <label class="option"><input type="checkbox" name="format" value="json" checked><span><b>Plan file</b> <span id="planEnding"></span> · opens again here</span></label>
     <div class="saved" id="savedFiles" hidden></div>
     <div class="dialog-actions">
       <button value="cancel" class="secondary" formnovalidate>Close</button>

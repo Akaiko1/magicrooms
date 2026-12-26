@@ -52,8 +52,12 @@ type arranged struct {
 
 // Arrange lays the plan's runs and dining table out anew for its room and layout with the units the
 // catalog names (kitchen.yaml, arrange.units), keeping the arrangement that breaks the planning rules
-// least: without an error where there is a way, else the fullest one. It returns what it could not do.
+// least: without an error where there is a way, else the fullest one. It returns what it could not do. A room that is no
+// kitchen it furnishes (furnishRoom).
 func Arrange(cat *catalog.Catalog, spec *Spec) []string {
+	if !spec.kitchen() {
+		return furnishRoom(cat, spec)
+	}
 	empty := spec.Clone()
 	empty.Runs, empty.Items = nil, nil
 	a := Analyse(cat, empty)
@@ -200,7 +204,7 @@ func stretchSets(cat *catalog.Catalog, spec *Spec, a *Analysis) ([][]stretch, []
 		for k := i + 1; k < len(a.Walls); k++ {
 			other := a.Walls[k]
 			gap := other.A.Sub(wall.A).Dot(wall.Normal)
-			if wall.Dir.Dot(other.Dir) > -0.999 || gap < 2*depth+cat.Kitchen.Rules.Aisle*0.8 {
+			if wall.Dir.Dot(other.Dir) > -0.999 || gap < 2*depth+cat.Kitchen.Rules.Aisle*0.8 || !a.seen(wall, other) {
 				continue
 			}
 			for _, one := range free[i] {
@@ -692,10 +696,10 @@ func placeTable(cat *catalog.Catalog, spec *Spec, walkway float64) (Item, bool) 
 		chairs = k.Chair.Depth * (1 - k.Chair.Tuck)
 	}
 	best, bestClear := Item{}, -1.0
-	step := k.Arrange.Grid
+	step, turns := k.Arrange.Grid, a.turns()
 	for x := low.X; x <= high.X; x += step {
 		for y := low.Y; y <= high.Y; y += step {
-			for _, angle := range []float64{0, 90} {
+			for _, angle := range turns {
 				item := Item{Kind: ItemDining, Model: option.ID, X: x, Y: y, Angle: angle}
 				table := itemRect(option, item)
 				zone := table.Grow(chairs)

@@ -3,6 +3,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"embed"
 	"encoding/base64"
 	"encoding/binary"
@@ -57,6 +58,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/new", s.newPlan)
 	mux.HandleFunc("POST /api/arrange", s.arrange)
 	mux.HandleFunc("POST /api/build", s.build)
+	mux.HandleFunc("POST /api/refit", s.refit)
+	mux.HandleFunc("POST /api/place", s.place)
 	mux.HandleFunc("POST /api/open", s.open)
 	mux.HandleFunc("POST /api/model", s.model)
 	mux.HandleFunc("POST /api/cloud", s.cloud)
@@ -95,13 +98,19 @@ const maxBody = 4 << 20
 // filesPath is where the saved files are served.
 const filesPath = "/files/"
 
-// readSpec reads the plan of a request into into and checks it.
-func (s *Server) readSpec(r *http.Request, into any, spec func() *plan.Spec) error {
+// decode reads a request with a plan into into; readSpec checks that plan too.
+func (s *Server) decode(r *http.Request, into any, spec func() *plan.Spec) error {
 	if err := plan.Decode(io.LimitReader(r.Body, maxBody), into); err != nil {
 		return fmt.Errorf("the request: %w", err)
 	}
 	if spec() == nil {
 		return errors.New("the request has no plan")
+	}
+	return nil
+}
+func (s *Server) readSpec(r *http.Request, into any, spec func() *plan.Spec) error {
+	if err := s.decode(r, into, spec); err != nil {
+		return err
 	}
 	return spec().Check(s.cat)
 }
@@ -138,12 +147,18 @@ func (s *Server) catalog(w http.ResponseWriter, _ *http.Request) {
 	for _, shape := range catalog.CornerShapes {
 		corners = append(corners, corner{shape, catalog.CornerNames[shape]})
 	}
-	s.reply(w, map[string]any{"catalog": s.cat, "name": plan.DefaultName, "layouts": plan.Layouts, "openings": s.cat.OpeningKinds(), "frames": s.cat.Frames(), "tables": tables, "bars": bars, "corners": corners, "doors": export.DoorWays(), "seats": seats,
+	// What a new plan of each kind of room is called, and what its files end in.
+	names, files := map[string]string{}, map[string]string{}
+	for _, space := range s.cat.Spaces {
+		names[space.ID], files[space.ID] = plan.DefaultName(space), plan.FileSuffix(space.ID)
+	}
+	s.reply(w, map[string]any{"catalog": s.cat, "names": names, "files": files, "layouts": plan.Layouts, "openings": s.cat.OpeningKinds(), "frames": s.cat.Frames(), "tables": tables, "bars": bars, "corners": corners, "doors": export.DoorWays(), "seats": seats,
 		"inside": map[string]float64{"unit": plan.InsideUnit, "furniture": plan.InsideFurniture}, "ellipse": geom.EllipseCorners, "overhang": plan.IslandBack(s.cat),
 		"cooktop": map[string]float64{"forward": plan.BehindTap, "edge": plan.CutoutEdge("hob"), "aside": plan.Aside, "sink_edge": plan.CutoutEdge("sink"),
 			"thick": plan.CooktopThick, "rise_gas": plan.HobRise(catalog.Appliance{Fuel: "gas"}), "rise": plan.HobRise(catalog.Appliance{})},
 		"tap":   map[string]float64{"behind": plan.TapBehind, "radius": plan.TapRadius, "reach": plan.TapReach, "height": plan.TapHeight},
-		"proud": plan.Proud, "leg_corners": plan.LegCorners, "rest_on": plan.RestOn, "air_from": plan.AirFrom, "touching": plan.Touching, "file": plan.FileSuffix})
+		"proud": plan.Proud, "leg_corners": plan.LegCorners, "rest_on": plan.RestOn, "air_from": plan.AirFrom, "touching": plan.Touching,
+		"quadrant": map[string]float64{"round": plan.QuadrantRound, "corners": plan.QuadrantCorners}, "hung_within": plan.HungWithin, "chair_back": plan.ChairBack})
 }
 
 // tinted is a texture of the catalog, by its id, recoloured to a colour (rrggbb): the image the 3D view
@@ -179,7 +194,7 @@ type elevation struct {
 	Wall int    `json:"wall"`
 	Name string `json:"name"`
 	SVG  string `json:"svg"`
-	Runs bool   `json:"runs"` // units stand or hang at the wall (plan.Analysis.Against)
+	Runs bool   `json:"runs"` // units or things of furniture stand or hang at the wall (plan.Analysis.Against, StandsAt)
 }
 
 func (s *Server) result(spec *plan.Spec, notes []string) result {
@@ -195,6 +210,10 @@ func (s *Server) result(spec *plan.Spec, notes []string) result {
 		for _, p := range slices.Concat(a.Placed, a.Uppers) {
 			runs = runs || slices.ContainsFunc(a.Against(p), func(arm plan.Placed) bool { return arm.Line.Wall == i })
 		}
+		for _, p := range a.Pieces {
+			at, _, ok := a.StandsAt(p)
+			runs = runs || ok && at.Index == i
+		}
 		out.Elevations = append(out.Elevations, elevation{Wall: i, Name: plan.WallName(i), SVG: export.Elevation(s.cat, spec, a, sc, i), Runs: runs})
 	}
 	return out
@@ -202,6 +221,7 @@ func (s *Server) result(spec *plan.Spec, notes []string) result {
 
 func (s *Server) newPlan(w http.ResponseWriter, r *http.Request) {
 	var request struct {
+		Space  string `json:"space"` // left out: a kitchen
 		Shape  string `json:"shape"`
 		Layout string `json:"layout"`
 	}
@@ -209,7 +229,7 @@ func (s *Server) newPlan(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, http.StatusBadRequest, err)
 		return
 	}
-	spec, err := plan.NewSpec(s.cat, request.Shape)
+	spec, err := plan.NewSpec(s.cat, cmp.Or(request.Space, catalog.SpaceKitchen), request.Shape)
 	if err != nil {
 		s.fail(w, http.StatusBadRequest, err)
 		return
@@ -256,6 +276,50 @@ func (s *Server) build(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.reply(w, s.result(spec, nil))
+}
+
+// refit builds a plan whose room has other walls than it had (was): what is at the walls goes with them, to saying which
+// wall each is now (plan.Refit). With arrange it is laid out anew then.
+func (s *Server) refit(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Spec *plan.Spec `json:"spec"`
+		Was  plan.Room  `json:"was"`
+		To   []int      `json:"to"`
+		// Arrange lays the room out anew in its new walls.
+		Arrange bool `json:"arrange"`
+	}
+	// Refit checks the plan, before and after: until it is done the openings and the units name the walls there were.
+	err := s.decode(r, &request, func() *plan.Spec { return request.Spec })
+	if err == nil {
+		err = plan.Refit(s.cat, request.Spec, request.Was, request.To)
+	}
+	if err != nil {
+		s.fail(w, http.StatusBadRequest, err)
+		return
+	}
+	var notes []string
+	if request.Arrange {
+		notes = plan.Arrange(s.cat, request.Spec)
+	}
+	s.reply(w, s.result(request.Spec, notes))
+}
+
+// place builds a plan whose last item, a thing of furniture.yaml, is new to it and stands wherever there is a good place
+// for it (plan.Place): by the item selected (near) of those as good, -1 for none.
+func (s *Server) place(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Spec *plan.Spec `json:"spec"`
+		Near int        `json:"near"`
+	}
+	err := s.readSpec(r, &request, func() *plan.Spec { return request.Spec })
+	if err == nil {
+		err = plan.Place(s.cat, request.Spec, request.Near)
+	}
+	if err != nil {
+		s.fail(w, http.StatusBadRequest, err)
+		return
+	}
+	s.reply(w, s.result(request.Spec, nil))
 }
 
 // meshJSON is a mesh for the page: its arrays little-endian, base64.
@@ -377,9 +441,9 @@ func (s *Server) save(w http.ResponseWriter, r *http.Request) {
 		out = append(out, saved{Name: filepath.Base(file), URL: link.EscapedPath(), Size: size})
 	}
 	s.log.Info("saved", "name", request.Spec.Name, "formats", strings.Join(request.Formats, ","), "files", len(out))
-	folder, err := filepath.Abs(filepath.Join(s.out, request.Spec.Name))
-	if err != nil {
-		folder = filepath.Join(s.out, request.Spec.Name)
+	folder := filepath.Join(s.out, plan.Folder(request.Spec))
+	if whole, err := filepath.Abs(folder); err == nil {
+		folder = whole
 	}
 	s.reply(w, map[string]any{"files": out, "folder": folder})
 }
@@ -400,7 +464,7 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 // Formats a save writes.
 var Formats = []string{"json", "pdf", "glb", "svg", "ply", "xyz"}
 
-// Save writes a plan's files into out/<name>/: the plan itself (json), the project's documents to print (pdf), the 3D
+// Save writes a plan's files into its folder of out (plan.Folder): the plan itself (json), the project's documents to print (pdf), the 3D
 // model (glb), the drawings (svg), the point cloud (ply, xyz). It returns the files written.
 func Save(cat *catalog.Catalog, spec *plan.Spec, out string, formats []string, spacing float64) ([]string, error) {
 	if len(formats) == 0 {
@@ -411,7 +475,7 @@ func Save(cat *catalog.Catalog, spec *plan.Spec, out string, formats []string, s
 			return nil, fmt.Errorf("format %q: one of %s", format, strings.Join(Formats, ", "))
 		}
 	}
-	dir := filepath.Join(out, spec.Name)
+	dir := filepath.Join(out, plan.Folder(spec))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
@@ -453,7 +517,7 @@ func Save(cat *catalog.Catalog, spec *plan.Spec, out string, formats []string, s
 		var err error
 		switch format {
 		case "json":
-			err = write(spec.Name+plan.FileSuffix, func(w io.Writer) error { return plan.Write(w, spec) })
+			err = write(spec.Name+plan.FileSuffix(spec.Space), func(w io.Writer) error { return plan.Write(w, spec) })
 		case "pdf":
 			var documents []export.Document
 			if documents, err = export.Documents(cat, spec, a, sc, time.Now()); err != nil {

@@ -6,6 +6,12 @@
 #   shapes[].params   the sizes the shape takes: the form's label, default and range, metres. Which sizes
 #                     a shape has is the shape's own (the code draws it); the numbers are settings.
 #   shapes[].openings what a new plan of the shape has in its walls (openings below)
+#   shapes[].free     the shape custom only, which has no params and no openings: any room, its corners and walls moved by
+#                     hand. A room of another shape becomes one as it is; a new one starts as the first shape above.
+#                       corners   the fewest and the most, up to 24
+#                       wall      the shortest wall, metres
+#                       angle     the sharpest corner, degrees
+#                       across    how far the room may reach along its width and its depth, metres
 shapes:
   - id: rectangle
     name: Rectangle
@@ -50,6 +56,7 @@ shapes:
       - {kind: door, wall: 2, offset: 0.2}
       - {kind: window, wall: 0, offset: 1.0}
       - {kind: riser, wall: 4, offset: 0.1}
+  - {id: custom, name: Custom, free: {corners: [3, 24], wall: 0.05, angle: 15, across: 15}}
 
 height: {label: Ceiling height, default: 2.7, min: 2.2, max: 4.0}
 wall_thickness: 0.12       # drawn on the plan and in 3D, outside the room

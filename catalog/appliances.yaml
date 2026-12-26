@@ -35,8 +35,10 @@
 #                kind, one of kitchen.yaml's bar.legs
 #   small        what stands on a worktop, a table or an open shelf (left out: the planner offers none): shape: what it
 #                looks like: basket (an air fryer; doors: 1 or 2 baskets) | oven (a door in its front) | lid | pot | jug |
-#                blender | toaster | coffee | mixer; body: a material of materials.yaml; air: the room its maker wants
-#                free over it (above), behind it and at each side of it (beside), left out where the maker gives none.
+#                blender | toaster | coffee | mixer | lamp | vase; body: a material of materials.yaml; air: the room its maker wants
+#                free over it (above), behind it and at each side of it (beside), left out where the maker gives none;
+#                spaces: the rooms of spaces.yaml it is offered in, a kitchen alone when left out; class: its point class
+#                in classes.yaml, small when left out.
 #                Sizes as makers give them, checked 2026-12, W x D x H:
 #                  air fryers: https://www.documents.philips.com (7.2 l), https://www.euronics.co.uk (Ninja AF300UK)
 #                  bread maker: https://www.panasonic.com/uk (SD-YR2550); 55 cm high with its lid open
@@ -137,3 +139,6 @@ appliances:
       - {id: coffee_machine, name: Coffee machine, shape: coffee, body: dark_plastic, width: 0.23, depth: 0.43, height: 0.34, air: {above: 0.15, behind: 0.03, beside: 0.03}}
       - {id: stand_mixer, name: Stand mixer, shape: mixer, body: enamel, width: 0.24, depth: 0.37, height: 0.36}
       - {id: blender, name: Blender, shape: blender, body: dark_plastic, width: 0.195, depth: 0.195, height: 0.41}
+      # For the other rooms (spaces): without spaces one is for the kitchen alone.
+      - {id: table_lamp, name: Table lamp, shape: lamp, body: enamel, class: lamp, spaces: [living_room, bedroom], width: 0.24, depth: 0.24, height: 0.42}
+      - {id: vase, name: Vase, shape: vase, body: enamel, class: plant, spaces: [bathroom, living_room, bedroom], width: 0.14, depth: 0.14, height: 0.28}

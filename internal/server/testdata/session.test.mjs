@@ -8,6 +8,7 @@ import { at, ownTarget } from "../web/edit.js";
 import { Edits, floorMove } from "../web/edits.js";
 import { Finishes } from "../web/finishes.js";
 import { Hands, MoveFeedback } from "../web/hands.js";
+import { same, wallBy, wrong } from "../web/outline.js";
 import { ask, m } from "./server.mjs";
 
 const served = await ask("/api/catalog");
@@ -444,6 +445,10 @@ test("a plan saved by an earlier version is worked on with all there is now, its
       ["an air fryer on a worktop", () => edits.addItems({ kind: "small", model: "air_fryer" }), { kind: "small", model: "air_fryer" }, true],
       ["a kettle on the table", () => edits.addItems({ kind: "small", model: "kettle" }, null, false, table), { kind: "small", model: "kettle" }, true],
     ];
+    // A room whose walls run into one another takes no shape of its own before its sizes are put right.
+    const own = () => edits.reshape(null, ({ outline }) => same(outline), { arrange: false }), crossed = wrong(session.layout.outline, session.layout.free);
+    if (crossed) assert.equal(await own(), crossed, file);
+    else changes.push(["the room of a shape of its own", own, { shape: "custom" }]);
     for (const [name, change, want, adds] of changes) {
       const was = parts(session.spec), had = errors(session);
       assert.equal(await change(), null, `${file}: ${name}`);
@@ -452,7 +457,11 @@ test("a plan saved by an earlier version is worked on with all there is now, its
       assert.deepEqual({ ...came[0], ...want }, came[0], `${file}: ${name}`);
       assert.deepEqual(more(errors(session), had), [], `${file}: ${name} brought an error`);
     }
-    for (const _ of changes) await session.undo();
+    // Its walls are moved from then on, and what is at them goes along: here each a little out, one after another.
+    const plan = session.spec, units = ({ runs }) => runs.flatMap(({ modules }) => modules).length, walls = plan.room.outline || [];
+    for (const index of walls.keys()) assert.equal(await edits.reshape({ type: "wall", index }, ({ outline }) => wallBy(outline, index, -0.1)), null, `${file}: wall ${index} moved out`);
+    assert.deepEqual([units(session.spec), session.spec.items.length, session.spec.room.openings.length], [units(plan), plan.items.length, plan.room.openings.length], `${file}: everything there still`);
+    for (const _ of [...changes, ...walls]) await session.undo();
     assert.deepEqual(session.spec, saved, `${file}: taken back`);
   }
 });

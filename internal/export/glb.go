@@ -160,7 +160,7 @@ func GLB(cat *catalog.Catalog, sc *scene.Scene, out io.Writer) error {
 			"extras": map[string]any{"class": class.Key, "class_id": class.ID, "id": o.ID}})
 		roots = append(roots, len(w.doc.Nodes)-1)
 	}
-	w.doc.Scenes = []map[string]any{{"name": "Kitchen", "nodes": roots}}
+	w.doc.Scenes = []map[string]any{{"name": "Room", "nodes": roots}}
 	for w.bin.Len()%4 != 0 {
 		w.bin.WriteByte(0)
 	}

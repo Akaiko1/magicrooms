@@ -12,7 +12,7 @@ func TestDifferentBaseHeights(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec, err := plan.NewSpec(cat, "rectangle")
+	spec, err := plan.NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestSinkCutout(t *testing.T) {
 		{Kind: "sink", Model: "single_60", At: 0.9, Width: 0.6},
 		{Kind: "sink", Model: "double_80", At: 0.9, Width: 0.8},
 	} {
-		spec, err := plan.NewSpec(cat, "rectangle")
+		spec, err := plan.NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -98,5 +98,69 @@ func TestSinkCutout(t *testing.T) {
 			check(0, bowl.S0, 2)
 			check(0, bowl.S1, 2)
 		}
+	}
+}
+
+// Every face of every unit and every thing of furniture is wound counter-clockwise as seen from where its normal points:
+// a renderer that draws front faces alone leaves out one wound the other way.
+func TestFacesOut(t *testing.T) {
+	cat, err := catalog.Load("../../catalog")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inside := map[string]bool{}
+	check := func(name string, spec *plan.Spec) {
+		for _, o := range Build(cat, spec, plan.Analyse(cat, spec)).Objects {
+			for _, m := range o.Meshes {
+				at := func(values []float32, i uint32) Vec3 {
+					return Vec3{float64(values[3*i]), float64(values[3*i+1]), float64(values[3*i+2])}
+				}
+				for i := 0; i < len(m.Indices); i += 3 {
+					a, b, c := at(m.Positions, m.Indices[i]), at(m.Positions, m.Indices[i+1]), at(m.Positions, m.Indices[i+2])
+					u, v, n := b.Sub(a), c.Sub(a), at(m.Normals, m.Indices[i])
+					if u.Cross(v).Dot(n) < -1e-9 {
+						inside[name+": "+o.ID+", "+m.Material] = true
+					}
+				}
+			}
+		}
+	}
+	empty := func(space string) *plan.Spec {
+		spec, err := plan.NewSpec(cat, space, "rectangle")
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec.Room.Openings = nil
+		return spec
+	}
+	for _, module := range cat.Modules {
+		width := 0.9
+		if len(module.Widths) > 0 {
+			width = module.Widths[0]
+		}
+		spec := empty(catalog.SpaceKitchen)
+		spec.Runs = []plan.Run{{Wall: 0, Modules: []plan.Module{{Kind: module.ID, At: 0.9, Width: width}}}}
+		check(module.ID, spec)
+	}
+	for _, kind := range cat.Appliances.Keys {
+		if _, item := catalog.ItemSurfaces[kind]; !item {
+			continue
+		}
+		space := catalog.SpaceKitchen
+		if kind == catalog.KindPiece {
+			space = "living_room"
+		}
+		for _, option := range cat.Appliances.Values[kind].Options {
+			for _, shape := range append([]string{""}, option.Shapes...) {
+				for _, mirror := range []bool{false, true} {
+					spec := empty(space)
+					spec.Items = []plan.Item{{Kind: kind, Model: option.ID, Shape: shape, Mirror: mirror, X: 1.8, Y: 1.4, Angle: 90}}
+					check(option.ID+" "+shape, spec)
+				}
+			}
+		}
+	}
+	for name := range inside {
+		t.Error("wound the other way: " + name)
 	}
 }

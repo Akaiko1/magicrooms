@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Akaiko1/magicrooms/internal/catalog"
 	"github.com/Akaiko1/magicrooms/internal/geom"
@@ -40,7 +41,7 @@ func TestArrangeEveryShapeAndLayout(t *testing.T) {
 	cat := shipped(t)
 	for _, shape := range cat.Shapes {
 		for _, layout := range Layouts {
-			spec, err := NewSpec(cat, shape.ID)
+			spec, err := NewSpec(cat, catalog.SpaceKitchen, shape.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -76,13 +77,16 @@ func TestNewSpecUnderALowCeiling(t *testing.T) {
 	cat := shipped(t)
 	cat.Height.Default = cat.Height.Min
 	for _, shape := range cat.Shapes {
-		spec, err := NewSpec(cat, shape.ID)
+		spec, err := NewSpec(cat, catalog.SpaceKitchen, shape.ID)
 		if err == nil {
 			err = spec.Check(cat)
 		}
 		if err != nil {
 			t.Errorf("%s: %v", shape.ID, err)
 			continue
+		}
+		if shape.Free != nil { // it starts as the first shape does
+			shape = cat.Shapes[0]
 		}
 		if len(spec.Room.Openings) != len(shape.Openings) {
 			t.Errorf("%s: %d openings of %d", shape.ID, len(spec.Room.Openings), len(shape.Openings))
@@ -98,11 +102,495 @@ func TestNewSpecUnderALowCeiling(t *testing.T) {
 	}
 }
 
+// customRooms are rooms of a shape of their own as people have them, each with a door in its first wall.
+var customRooms = map[string]geom.Polygon{
+	"trapezoid":   {pt(0, 0), pt(5, 0), pt(4.2, 3.6), pt(0.4, 4.1)},
+	"bay":         {pt(0, 0), pt(5, 0), pt(5, 4), pt(3.6, 4), pt(3.2, 4.7), pt(1.8, 4.7), pt(1.4, 4), pt(0, 4)},
+	"chimney":     {pt(-2, -2), pt(3, -2), pt(3, 2), pt(1, 2), pt(1, 1.85), pt(0, 1.85), pt(0, 2), pt(-2, 2)},
+	"u":           {pt(0, 0), pt(6, 0), pt(6, 4.5), pt(4, 4.5), pt(4, 2.6), pt(2, 2.6), pt(2, 4.5), pt(0, 4.5)},
+	"triangle":    {pt(0, 0), pt(6, 0), pt(1, 5)},
+	"straight on": {pt(0, 0), pt(2.5, 0), pt(5, 0), pt(5, 4), pt(0, 4)},
+	"round":       geom.Circle(pt(0, 0), 2.6, catalog.MostWalls),
+}
+
+// customPlan is a new plan of a kind of room with corners of its own.
+func customPlan(t *testing.T, cat *catalog.Catalog, space string, outline geom.Polygon) *Spec {
+	t.Helper()
+	spec, err := NewSpec(cat, space, catalog.ShapeCustom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wall, door := outline[0].Dist(outline[1]), DefaultOpening(cat, "door", 0, 0.1, spec.Room.Height)
+	door.Width, door.Swing = math.Min(door.Width, wall-0.05), SwingOut
+	door.Offset = math.Min(0.1, wall-door.Width)
+	spec.Room.Outline, spec.Room.Openings = slices.Clone(outline), []Opening{door}
+	if err := spec.Check(cat); err != nil {
+		t.Fatal(err)
+	}
+	return spec
+}
+
+// Every kind of room can be of any shape: it is laid out with nothing in the way of anything, and its file opens.
+func TestCustomRooms(t *testing.T) {
+	cat := shipped(t)
+	for name, outline := range customRooms {
+		for _, space := range cat.Spaces {
+			spec := customPlan(t, cat, space.ID, outline)
+			notes := Arrange(cat, spec)
+			a := Analyse(cat, spec)
+			if len(spec.Runs)+len(spec.Items) == 0 {
+				t.Errorf("%s %s: nothing in it: %v", name, space.ID, notes)
+			}
+			for _, check := range a.Checks {
+				if check.Severity == Error {
+					t.Errorf("%s %s: %s", name, space.ID, check.Message)
+				}
+			}
+			data, _ := json.Marshal(spec)
+			if again, err := Read(cat, data); err != nil || !slices.Equal(again.Room.Outline, spec.Room.Outline) {
+				t.Errorf("%s %s: opened again: %v", name, space.ID, err)
+			}
+			t.Logf("%-12s %-12s %d things, notes %v", name, space.ID, len(spec.Items)+len(spec.Runs), notes)
+		}
+	}
+}
+
+// What the corners of a room may not be, each refused in words that name the wall.
+func TestCustomRoomChecks(t *testing.T) {
+	cat := shipped(t)
+	square := geom.Polygon{pt(0, 0), pt(4, 0), pt(4, 3), pt(0, 3)}
+	for name, c := range map[string]struct {
+		outline geom.Polygon
+		want    string
+	}{
+		"two corners":  {square[:2], "2 corners"},
+		"too many":     {geom.Circle(pt(0, 0), 3, catalog.MostWalls+1), "25 corners"},
+		"a short wall": {geom.Polygon{pt(0, 0), pt(4, 0), pt(4, 3), pt(3.98, 3), pt(0, 3)}, "wall C would be 20 mm"},
+		"a sharp one":  {geom.Polygon{pt(0, 0), pt(4, 0), pt(0, 0.5)}, "degrees"},
+		"back on it":   {geom.Polygon{pt(0, 0), pt(4, 0), pt(2, 0), pt(2, 3)}, "degrees"},
+		"too far":      {geom.Polygon{pt(0, 0), pt(16, 0), pt(16, 3), pt(0, 3)}, "16.00 m across"},
+		"clockwise":    {geom.Polygon{pt(0, 3), pt(4, 3), pt(4, 0), pt(0, 0)}, "counter-clockwise"},
+	} {
+		spec, _ := NewSpec(cat, catalog.SpaceKitchen, catalog.ShapeCustom)
+		spec.Room.Openings, spec.Room.Outline = nil, c.outline
+		if err := spec.Check(cat); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+	// One whose walls cross opens, with its issue.
+	spec, _ := NewSpec(cat, catalog.SpaceKitchen, catalog.ShapeCustom)
+	spec.Room.Openings, spec.Room.Outline = nil, geom.Polygon{pt(0, 0), pt(5, 0), pt(5, 4), pt(2, -1), pt(0, 4)}
+	if err := spec.Check(cat); err != nil {
+		t.Fatal(err)
+	}
+	if checks := Analyse(cat, spec).Checks; !slices.ContainsFunc(checks, func(c Check) bool { return c.Severity == Error && c.Rule == "room" }) {
+		t.Errorf("walls that cross: %+v", checks)
+	}
+}
+
+// What is at a wall goes with it when the room's walls go elsewhere: a window stays where the end of its wall that did not
+// move has it, a wardrobe in a corner stays in the corner, what stands or hangs turns as the wall does, and the numbers of
+// the walls follow a corner that goes or two that come.
+func TestRefit(t *testing.T) {
+	cat := shipped(t)
+	square := geom.Polygon{pt(0, 0), pt(4, 0), pt(4, 3), pt(0, 3)}
+	piece := func(model string, x, y, angle float64) Item {
+		return Item{Kind: ItemPiece, Model: model, X: x, Y: y, Angle: angle}
+	}
+	window := func(wall int, offset float64) Opening {
+		o := DefaultOpening(cat, "window", wall, offset, 2.7)
+		o.Width = 1
+		return o
+	}
+	for name, c := range map[string]struct {
+		outline geom.Polygon
+		to      []int
+		opening Opening
+		item    Item
+		wall    int     // of the opening after
+		offset  float64 // of the opening after
+		want    Item    // where the item is after
+		err     string
+	}{
+		"a wall moves out":          {geom.Polygon{pt(0, 0), pt(5, 0), pt(5, 3), pt(0, 3)}, nil, window(2, 0.5), piece("bookcase", 3.6, 0.15, 0), 2, 1.5, piece("bookcase", 4.6, 0.15, 0), ""},
+		"the other end moves":       {geom.Polygon{pt(-1, 0), pt(4, 0), pt(4, 3), pt(-1, 3)}, nil, window(0, 0.5), piece("bookcase", 3.6, 0.15, 0), 0, 1.5, piece("bookcase", 3.6, 0.15, 0), ""},
+		"a window slides in":        {geom.Polygon{pt(0, 0), pt(2, 0), pt(2, 3), pt(0, 3)}, nil, window(0, 2.5), piece("bookcase", 0.4, 0.15, 0), 0, 1, piece("bookcase", 0.4, 0.15, 0), ""},
+		"no room for a window":      {geom.Polygon{pt(0, 0), pt(0.8, 0), pt(0.8, 3), pt(0, 3)}, nil, window(0, 2.5), piece("bookcase", 0.4, 2.85, 180), 0, 0, Item{}, "wall A would be 800 mm, too short for its window"},
+		"a wall turns":              {geom.Polygon{pt(0, 0), pt(4, 4), pt(4, 6), pt(0, 6)}, nil, window(1, 0.5), piece("bookcase", 0.4, 0.15, 0), 1, 0.5, piece("bookcase", (0.4-0.15)*math.Sqrt2/2, (0.4+0.15)*math.Sqrt2/2, 45), ""},
+		"two corners come":          {geom.Polygon{pt(0, 0), pt(4, 0), pt(4, 3), pt(3, 3), pt(3, 4), pt(0, 4)}, []int{0, 1, 4, 5}, window(3, 0.5), piece("bookcase", 0.15, 1, 270), 5, 1.5, piece("bookcase", 0.15, 1, 270), ""},
+		"a wall with a window goes": {geom.Polygon{pt(0, 0), pt(4, 0), pt(4, 3)}, []int{0, 1, 2, -1}, window(3, 0.5), piece("bookcase", 0.4, 0.15, 0), 0, 0, Item{}, "wall D would go, and the window with it"},
+		"two walls are one":         {geom.Polygon{pt(0, 0), pt(4, 0), pt(0, 3)}, []int{0, 1, 1, 2}, window(3, 0.5), piece("bookcase", 0.4, 0.15, 0), 2, 0.5, piece("bookcase", 0.4, 0.15, 0), ""},
+	} {
+		spec, _ := NewSpec(cat, "bedroom", catalog.ShapeCustom)
+		spec.Room.Outline, spec.Room.Openings, spec.Items = slices.Clone(square), []Opening{c.opening}, []Item{c.item}
+		was := spec.Clone().Room
+		spec.Room.Outline = c.outline
+		err := Refit(cat, spec, was, c.to)
+		if c.err != "" || err != nil {
+			if err == nil || c.err == "" || !strings.Contains(err.Error(), c.err) {
+				t.Errorf("%s: %v, want %q", name, err, c.err)
+			}
+			continue
+		}
+		if o := spec.Room.Openings[0]; o.Wall != c.wall || math.Abs(o.Offset-c.offset) > 1e-9 {
+			t.Errorf("%s: the window on wall %d from %.3f, want %d from %.3f", name, o.Wall, o.Offset, c.wall, c.offset)
+		}
+		if got := spec.Items[0]; math.Hypot(got.X-c.want.X, got.Y-c.want.Y) > 1e-6 || math.Abs(got.Angle-c.want.Angle) > 1e-6 {
+			t.Errorf("%s: the bookcase at %.3f %.3f turned %.1f, want %.3f %.3f %.1f", name, got.X, got.Y, got.Angle, c.want.X, c.want.Y, c.want.Angle)
+		}
+	}
+	// What is in a wall goes along it as it was, side by side where it has to: two windows, a window in a recess.
+	niche := DefaultOpening(cat, "niche", 0, 2.2, 2.7)
+	niche.Width = 1.4
+	for name, c := range map[string]struct {
+		openings []Opening
+		length   float64
+		offsets  []float64
+		err      string
+	}{
+		"two windows with room for both": {[]Opening{window(0, 1.4), window(0, 2.8)}, 2.5, []float64{0.5, 1.5}, ""},
+		"two windows, no room for both":  {[]Opening{window(0, 1.4), window(0, 2.8)}, 1.9, nil, "wall A would be 1900 mm, too short for what is in it: 2000 mm side by side"},
+		"a socket before a window":       {[]Opening{DefaultOpening(cat, "socket", 0, 2, 2.7), window(0, 2.6)}, 1.5, []float64{0.5 - cat.Openings["socket"].Width, 0.5}, ""},
+		"a window in a recess":           {[]Opening{window(0, 0.2), niche, window(0, 2.4)}, 3, []float64{0.2, 1.6, 1.8}, ""},
+	} {
+		spec, _ := NewSpec(cat, "bedroom", catalog.ShapeCustom)
+		spec.Room.Outline, spec.Room.Openings, spec.Items = slices.Clone(square), c.openings, nil
+		was := spec.Clone().Room
+		spec.Room.Outline = geom.Polygon{pt(0, 0), pt(c.length, 0), pt(c.length, 3), pt(0, 3)}
+		if err := Refit(cat, spec, was, nil); c.err != "" || err != nil {
+			if err == nil || c.err == "" || !strings.Contains(err.Error(), c.err) {
+				t.Errorf("%s: %v, want %q", name, err, c.err)
+			}
+			continue
+		}
+		for i, want := range c.offsets {
+			if got := spec.Room.Openings[i].Offset; math.Abs(got-want) > 1e-9 {
+				t.Errorf("%s: %s %d from %.3f, want %.3f", name, spec.Room.Openings[i].Kind, i, got, want)
+			}
+		}
+	}
+	// A bed goes along its wall with the tables beside it, though one of them is nearer the end that stays.
+	room, _ := NewSpec(cat, "bedroom", catalog.ShapeCustom)
+	room.Room.Outline, room.Room.Openings = slices.Clone(square), nil
+	room.Items = []Item{piece("bedside_table", 1.025, 0.2, 0), piece("double_bed", 2.09, 1.05, 0), piece("bedside_table", 3.155, 0.2, 0), piece("wardrobe", 0.75, 2.7, 180)}
+	then := room.Clone()
+	room.Room.Outline = geom.Polygon{pt(0, 0), pt(5, 0), pt(5, 3), pt(0, 3)}
+	if err := Refit(cat, room, then.Room, nil); err != nil {
+		t.Fatal(err)
+	}
+	for i, by := range []float64{1, 1, 1, 0} {
+		if got := room.Items[i].X - then.Items[i].X; math.Abs(got-by) > 1e-9 {
+			t.Errorf("the %s went %.3f along with its wall, want %.3f", room.Items[i].Model, got, by)
+		}
+	}
+	// Two rows of a kitchen at one wall go past neither one another nor what hangs over them.
+	rows, _ := NewSpec(cat, catalog.SpaceKitchen, catalog.ShapeCustom)
+	rows.Room.Outline, rows.Room.Openings, rows.Edited = slices.Clone(square), nil, true
+	rows.Runs = []Run{{Modules: []Module{{Kind: "drawers", Width: 0.6, At: 1.2}}}, {Modules: []Module{{Kind: "drawers", Width: 0.6, At: 2.2}}}, {Modules: []Module{{Kind: "wall_cabinet", Width: 0.4, At: 2.3}}}}
+	before := rows.Clone().Room
+	rows.Room.Outline = geom.Polygon{pt(0, 0), pt(3.4, 0), pt(3.4, 3), pt(0, 3)}
+	if err := Refit(cat, rows, before, nil); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []float64{1.2, 1.8, 1.9} {
+		if got := rows.Runs[i].Modules[0].At; math.Abs(got-want) > 1e-9 {
+			t.Errorf("row %d of a kitchen from %.3f, want %.3f", i, got, want)
+		}
+	}
+	// A kitchen's units go along their wall as one, and stay one run each on their walls.
+	spec := cornerUnits(t, cat)
+	was := spec.Clone().Room
+	spec.Room.Outline = geom.Polygon{pt(0, 0), pt(5, 0), pt(5, 3), pt(0, 3)}
+	if err := Refit(cat, spec, was, nil); err != nil {
+		t.Fatal(err)
+	}
+	if m := spec.Runs[0].Modules; math.Abs(m[0].At-3.8) > 1e-9 || math.Abs(m[1].At-4.4) > 1e-9 {
+		t.Errorf("units in the corner that moved: %+v", m)
+	}
+	// A room that becomes one of a shape of its own with the walls it had keeps its kitchen to a hair: this one ends its row
+	// 0.2 mm past the corner, the fridge just clear of the door.
+	arranged, err := NewSpec(cat, catalog.SpaceKitchen, "chamfer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	arranged.Layout = "u"
+	Arrange(cat, arranged)
+	own := arranged.Clone()
+	own.Room.Shape, own.Room.Sizes, own.Room.Outline = catalog.ShapeCustom, nil, Outline(arranged.Room)
+	if err := Refit(cat, own, arranged.Room, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(own.Runs, arranged.Runs) {
+		t.Errorf("a room of its own shape with the walls it had: units %+v, want %+v", own.Runs, arranged.Runs)
+	}
+	if was, is := Analyse(cat, arranged).Checks, Analyse(cat, own).Checks; len(is) != len(was) {
+		t.Errorf("a room of its own shape with the walls it had: checks %+v, want %+v", is, was)
+	}
+}
+
+// The rules of furniture standing freely, one thing wrong in each plan: what the checks say of it, and nothing where
+// two things go together. The room is 4 by 3 m, its wall A from 0 to 4 along x, its door on wall B, a window on wall C
+// from 2.5 to 1.5.
+func TestFurniture(t *testing.T) {
+	cat := shipped(t)
+	at := func(model string, x, y, angle float64) Item {
+		return Item{Kind: ItemPiece, Model: model, X: x, Y: y, Angle: angle}
+	}
+	hung := func(model string, x, y, angle, level float64) Item {
+		item := at(model, x, y, angle)
+		item.Level = level
+		return item
+	}
+	socket, recess := []Opening{DefaultOpening(cat, "socket", 0, 1.8, 2.7)}, DefaultOpening(cat, "niche", 0, 1.4, 2.7)
+	recess.Width = 1
+	for name, c := range map[string]struct {
+		space    string
+		items    []Item
+		openings []Opening
+		severity string
+		want     string // "" for nothing to say of them
+	}{
+		"two in one place":         {"living_room", []Item{at("sofa", 1.5, 0.48, 0), at("armchair", 2.4, 0.5, 0)}, nil, Error, "where the sofa does"},
+		"past a wall":              {"living_room", []Item{at("sofa", 0.9, 0.48, 0)}, nil, Error, "outside the room"},
+		"hung in the open":         {"living_room", []Item{hung("picture", 1.5, 1.5, 0, 1.4)}, nil, Error, "on no wall"},
+		"hung over the window":     {"living_room", []Item{hung("picture", 2, 2.985, 180, 1.4)}, nil, Error, "window"},
+		"hung over a sofa":         {"living_room", []Item{at("sofa", 1.5, 0.48, 0), hung("picture", 1.5, 0.015, 0, 1.4)}, nil, "", ""},
+		"a wardrobe at the window": {"bedroom", []Item{at("wardrobe", 2, 2.7, 180)}, nil, Warning, "before the window"},
+		"a chest under the window": {"bedroom", []Item{at("bedside_table", 2, 2.8, 180)}, nil, "", ""},
+		"no way to a wardrobe":     {"bedroom", []Item{at("wardrobe", 1, 0.3, 0), at("chest", 1, 1.0, 0)}, nil, Warning, "In front of the wardrobe"},
+		"a bed at a side wall":     {"bedroom", []Item{at("double_bed", 0.9, 1.06, 0)}, nil, Warning, "Beside the double bed"},
+		"a rug under a bed":        {"bedroom", []Item{at("double_bed", 1.9, 1.06, 0), at("rug", 1.9, 1.5, 0)}, nil, "", ""},
+		"a chair under a desk":     {"living_room", []Item{at("desk", 1, 0.3, 0), at("desk_chair", 1, 0.6, 180)}, nil, "", ""},
+		"a socket by the bath":     {"bathroom", []Item{at("bathtub", 0.86, 0.36, 0)}, socket, Warning, "bathtub"},
+		"a socket far from it":     {"bathroom", []Item{at("bathtub", 0.86, 2.64, 180)}, socket, "", ""},
+		"far from it in a recess":  {"bathroom", []Item{at("bathtub", 0.86, 0.76, 0)}, []Opening{recess, socket[0]}, "", ""}, // 0.41 to the wall, 0.71 to its back
+		"a vase in the basin":      {"bathroom", []Item{at("vanity", 1.5, 0.235, 0), {Kind: ItemSmall, Model: "vase", X: 1.5, Y: 0.25}}, nil, Warning, "Vase stands in the basin of the vanity"},
+		"a vase beside the basin":  {"bathroom", []Item{at("vanity", 1.5, 0.235, 0), {Kind: ItemSmall, Model: "vase", X: 1.175, Y: 0.25}}, nil, "", ""},
+	} {
+		spec, err := NewSpec(cat, c.space, "rectangle")
+		if err != nil {
+			t.Fatal(err)
+		}
+		window := DefaultOpening(cat, "window", 2, 1.5, 2.7)
+		window.Width = 1
+		spec.Room.Sizes = map[string]float64{"width": 4, "depth": 3}
+		spec.Room.Openings = append([]Opening{DefaultOpening(cat, "door", 1, 1.8, 2.7), window}, c.openings...)
+		spec.Items = c.items
+		if err := spec.Check(cat); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var said []string
+		found := false
+		for _, check := range Analyse(cat, spec).Checks {
+			if check.Rule == "missing" {
+				continue
+			}
+			said = append(said, check.Severity+": "+check.Message)
+			found = found || check.Severity == c.severity && strings.Contains(check.Message, c.want)
+		}
+		if found != (c.want != "") || c.want == "" && len(said) > 0 {
+			t.Errorf("%s: %q, want %s %q", name, said, c.severity, c.want)
+		}
+	}
+	// What a thing is does not go by what furniture.yaml calls it; what stands under another takes its floor once.
+	spec, err := NewSpec(cat, "living_room", "rectangle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Room.Openings, spec.Items = nil, []Item{at("desk", 2, 1.5, 0), at("coffee_table", 2, 1.5, 0), at("chest", 4, 0.225, 0)}
+	spec.Items[0].Width, spec.Items[0].Depth, spec.Items[1].Width, spec.Items[1].Depth = 2.4, 1, 1.8, 0.8
+	as := Analyse(cat, spec)
+	if want := 5.2*3.8 - 2.4*1 - 0.9*0.45; math.Abs(as.Summary.Free-want) > 1e-6 {
+		t.Errorf("%.3f m² of floor free, want %.3f", as.Summary.Free, want)
+	}
+	for _, name := range []string{"Bar counter", "Table", "Bench", "Stool"} {
+		named := shipped(t)
+		for i := range named.Appliances.Values[catalog.KindPiece].Options {
+			named.Appliances.Values[catalog.KindPiece].Options[i].Name = name
+		}
+		if a := Analyse(named, spec); len(a.Checks) != len(as.Checks) || len(a.Surfaces) != len(as.Surfaces) || a.Summary != as.Summary {
+			t.Errorf("everything called %s: checks %+v, want %+v", name, a.Checks, as.Checks)
+		}
+	}
+}
+
+// Everything the tray of a furnished room has goes into it where it brings no error, or is refused; what hangs goes over
+// lower furniture where no wall is bare.
+func TestPlace(t *testing.T) {
+	cat := shipped(t)
+	for _, space := range cat.Spaces {
+		if space.Planner != catalog.PlannerFurniture {
+			continue
+		}
+		spec, err := NewSpec(cat, space.ID, "rectangle")
+		if err != nil {
+			t.Fatal(err)
+		}
+		Arrange(cat, spec)
+		var refused []string
+		for _, made := range cat.Appliances.Values[catalog.KindPiece].Options {
+			if !space.Offered(catalog.KindPiece, made) {
+				continue
+			}
+			with := spec.Clone()
+			with.Items = append(with.Items, Item{Kind: ItemPiece, Model: made.ID})
+			if err := Place(cat, with, -1); err != nil {
+				refused = append(refused, made.ID)
+				continue
+			}
+			if err := with.Check(cat); err != nil {
+				t.Errorf("%s: the %s: %v", space.ID, made.ID, err)
+			}
+			for _, check := range Analyse(cat, with).Checks {
+				if check.Severity == Error {
+					t.Errorf("%s: the %s put in: %s", space.ID, made.ID, check.Message)
+				}
+			}
+		}
+		t.Logf("%s: no room for %v", space.ID, refused)
+		if slices.Contains(refused, "wall_shelf") || slices.Contains(refused, "plant") {
+			t.Errorf("%s: no room for a shelf or a plant: %v", space.ID, refused)
+		}
+	}
+	// One more of what lies on the floor goes beside the first, not on it, however much nearer that would be, or under the
+	// table a rug goes under.
+	for _, first := range [][]Item{nil, {{Kind: ItemPiece, Model: "coffee_table", X: 2.5, Y: 2.5}}} {
+		bare, err := NewSpec(cat, "living_room", catalog.ShapeCustom)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bare.Room.Outline, bare.Room.Openings, bare.Items, bare.Edited = geom.Polygon{pt(0, 0), pt(5, 0), pt(5, 5), pt(0, 5)}, nil, first, true
+		for range 2 {
+			bare.Items = append(bare.Items, Item{Kind: ItemPiece, Model: "rug"})
+			if err := Place(cat, bare, -1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if rugs := Analyse(cat, bare).Pieces[len(first):]; geom.RectsOverlap(rugs[0].Box, rugs[1].Box) {
+			t.Errorf("a second rug lies on the first: %+v", bare.Items)
+		}
+	}
+	// The largest room there is, full of plants: a place is found on its floor, among them, in a moment.
+	crowd, err := NewSpec(cat, "living_room", catalog.ShapeCustom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crowd.Room.Outline, crowd.Room.Openings, crowd.Edited = geom.Circle(pt(0, 0), 7.4, 23), nil, true
+	for i := range 100 {
+		at := geom.FromAngle(15 * float64(i)).Scale(1.2 + 0.6*float64(i/24))
+		crowd.Items = append(crowd.Items, Item{Kind: ItemPiece, Model: "plant", X: at.X, Y: at.Y})
+	}
+	crowd.Items = append(crowd.Items, Item{Kind: ItemPiece, Model: "rug"})
+	began := time.Now()
+	if err := Place(cat, crowd, -1); err != nil {
+		t.Error(err)
+	}
+	if took := time.Since(began); took > 10*time.Second {
+		t.Errorf("a rug found its place among 100 plants in %v", took)
+	}
+	if rug := crowd.Items[100]; math.Hypot(rug.X, rug.Y) > 0.5 {
+		t.Errorf("the rug is %.2f m off the middle of the room", math.Hypot(rug.X, rug.Y))
+	}
+	// What hangs over a thing goes no higher than it may (furniture.yaml, limits.level): over none that is too high for it.
+	low := shipped(t)
+	for i, made := range low.Appliances.Values[catalog.KindPiece].Options {
+		if made.ID == "wall_mirror" {
+			low.Appliances.Values[catalog.KindPiece].Options[i].Limits.Level = &catalog.Range{0.05, 1.2}
+		}
+	}
+	tall, err := NewSpec(low, "bedroom", "rectangle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tall.Items = []Item{{Kind: ItemPiece, Model: "chest", X: 2, Y: 0.225, Height: 1.3}, {Kind: ItemPiece, Model: "wall_mirror"}}
+	if err := cmp.Or(Place(low, tall, 0), tall.Check(low)); err != nil {
+		t.Errorf("a mirror by a chest too high for it to hang over: %v", err)
+	}
+	// Between recesses a mirror hangs where there is wall behind it. A room whose own door cannot open is furnished still.
+	bays, err := NewSpec(cat, "living_room", catalog.ShapeCustom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bays.Room.Outline, bays.Room.Openings, bays.Items = geom.Polygon{pt(0, 0), pt(3, 0), pt(3, 3), pt(0, 3)}, nil, []Item{{Kind: ItemPiece, Model: "wall_mirror"}}
+	for _, hole := range []struct {
+		kind     string
+		wall     int
+		from, to float64
+	}{{"window", 1, 0.2, 2.8}, {"window", 2, 0.2, 2.8}, {"window", 3, 0.2, 2.8}, {"niche", 0, 0.2, 0.6}, {"niche", 0, 1.3, 1.7}, {"niche", 0, 2.4, 2.8}} {
+		o := DefaultOpening(cat, hole.kind, hole.wall, hole.from, 2.7)
+		o.Width, o.Sill, o.Height = hole.to-hole.from, 0.8, 1.4
+		bays.Room.Openings = append(bays.Room.Openings, o)
+	}
+	if err := Place(cat, bays, -1); err != nil || Analyse(cat, bays).wrong() {
+		t.Errorf("a mirror between recesses: %v at %+v", err, bays.Items)
+	}
+	// Where a door, two windows and a radiator leave no wall bare, a shelf hangs over the radiator, and one over the door.
+	small, err := NewSpec(cat, "bathroom", catalog.ShapeCustom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	small.Room.Outline, small.Room.Openings, small.Items = geom.Polygon{pt(0, 0), pt(2, 0), pt(2, 2), pt(0, 2)}, nil, []Item{{Kind: ItemPiece, Model: "wall_shelf"}}
+	for wall, kind := range []string{"door", "window", "radiator", "window"} {
+		o := DefaultOpening(cat, kind, wall, 0, 2.7)
+		o.Offset = 1 - o.Width/2
+		small.Room.Openings = append(small.Room.Openings, o)
+	}
+	if err := Place(cat, small, -1); err != nil || Analyse(cat, small).wrong() || math.Abs(small.Items[0].Y-1.9) > 0.1 {
+		t.Errorf("a shelf with room over a radiator alone: %v at %+v", err, small.Items)
+	}
+	small.Items[0].Level = 2.1
+	small.Items = append(small.Items, small.Items[0])
+	if err := Place(cat, small, 0); err != nil || Analyse(cat, small).wrong() || math.Abs(small.Items[1].Y-0.1) > 0.1 {
+		t.Errorf("another shelf with room over the door alone: %v at %+v", err, small.Items)
+	}
+	bays.Room.Outline, bays.Room.Openings = geom.Polygon{pt(0, 0), pt(5, 0), pt(5, 4), pt(1, 4)}, []Opening{DefaultOpening(cat, "door", 0, 0.1, 2.7)}
+	if left := Arrange(cat, bays); Analyse(cat, bays).errors() != 1 || len(bays.Items) < 5 {
+		t.Errorf("a room whose door meets a wall: %d things, left out %q, %d errors", len(bays.Items), left, Analyse(cat, bays).errors())
+	}
+	// A corner sofa goes with its back to a wall as a sofa does, what goes before a sofa before its seat, beside its arm.
+	for _, mirror := range []bool{false, true} {
+		spec, err := NewSpec(cat, "living_room", "rectangle")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, model := range []string{"corner_sofa", "coffee_table"} {
+			spec.Items = append(spec.Items, Item{Kind: ItemPiece, Model: model, Mirror: mirror && model == "corner_sofa"})
+			if err := Place(cat, spec, -1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a := Analyse(cat, spec)
+		sofa, table := a.Pieces[0], a.Pieces[1].Box.Centre().Sub(a.Pieces[0].Box.Origin)
+		seat := (sofa.Box.Length - sofa.Made.Depth) / 2
+		if mirror {
+			seat += sofa.Made.Depth
+		}
+		if _, _, ok := a.StandsAt(sofa); !ok {
+			t.Errorf("mirrored %v: the corner sofa stands in the open: %+v", mirror, spec.Items[0])
+		}
+		if along, out := table.Dot(sofa.Box.Dir), table.Dot(sofa.Box.Dir.Left()); math.Abs(along-seat) > 1e-6 || math.Abs(out-(sofa.Made.Depth+0.4+0.3)) > 1e-6 {
+			t.Errorf("mirrored %v: the coffee table's middle %.3f along the corner sofa and %.3f out, want %.3f and 400 mm before its seat", mirror, along, out, seat)
+		}
+	}
+}
+
+// cornerUnits is a kitchen 4 by 3 m of a shape of its own with two units in the corner at the end of its first wall.
+func cornerUnits(t *testing.T, cat *catalog.Catalog) *Spec {
+	t.Helper()
+	spec, err := NewSpec(cat, catalog.SpaceKitchen, catalog.ShapeCustom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.Room.Outline, spec.Room.Openings = geom.Polygon{pt(0, 0), pt(4, 0), pt(4, 3), pt(0, 3)}, nil
+	spec.Runs = []Run{{Wall: 0, Modules: []Module{{Kind: "doors", Width: 0.6, At: 2.8}, {Kind: "doors", Width: 0.6, At: 3.4}}}}
+	return spec
+}
+
 // A room large enough gets its island: facing the longest run across a work aisle, with no rule about the
 // floor round it broken.
 func TestIsland(t *testing.T) {
 	cat := shipped(t)
-	spec, _ := NewSpec(cat, "rectangle")
+	spec, _ := NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 	spec.Room.Sizes = map[string]float64{"width": 5.2, "depth": 4.6}
 	spec.Room.Openings = spec.Room.Openings[:1]
 	spec.Layout = LayoutIsland
@@ -130,7 +618,7 @@ func TestIsland(t *testing.T) {
 		}
 	}
 	// With no floor for it that is said once, whatever else is left out.
-	spec, _ = NewSpec(cat, "rectangle")
+	spec, _ = NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 	spec.Room.Sizes, spec.Room.Openings, spec.Layout = map[string]float64{"width": 2.2, "depth": 1.6}, nil, LayoutIsland
 	said := 0
 	for _, note := range Arrange(cat, spec) {
@@ -142,7 +630,7 @@ func TestIsland(t *testing.T) {
 		t.Errorf("no floor for an island: said %d times, %d runs", said, len(spec.Runs))
 	}
 	// Where its only place would be across a doorway, it is left out.
-	spec, _ = NewSpec(cat, "rectangle")
+	spec, _ = NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 	spec.Room.Sizes = map[string]float64{"width": 4.0, "depth": 3.4}
 	spec.Room.Openings = []Opening{{Kind: "window", Wall: 1, Width: 3.4, Height: 2, Sill: 0.2}, {Kind: "window", Wall: 3, Width: 3.4, Height: 2, Sill: 0.2},
 		{Kind: "door", Wall: 2, Offset: 1.5, Width: 1, Height: 2}}
@@ -163,7 +651,7 @@ func TestIsland(t *testing.T) {
 func TestArrangeAroundErrors(t *testing.T) {
 	cat := shipped(t)
 	cat.Kitchen.Arrange.Units.Hob = "cooker"
-	spec, _ := NewSpec(cat, "rectangle")
+	spec, _ := NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 	spec.Layout, spec.Room.Sizes = LayoutStraight, map[string]float64{"width": 2.4, "depth": 1.6}
 	// Over the cooker the hood's bottom is 4 mm lower than it comes: into this window.
 	spec.Room.Openings = []Opening{{Kind: "window", Wall: 0, Offset: 0.7, Width: 1.7, Height: 0.504, Sill: 1.0}, {Kind: "window", Wall: 2, Width: 2.4, Height: 2, Sill: 0.2}}
@@ -174,7 +662,7 @@ func TestArrangeAroundErrors(t *testing.T) {
 
 	// Windows at either end of both long walls: the base runs pass under them, the tall units stand between them.
 	cat = shipped(t)
-	spec, _ = NewSpec(cat, "rectangle")
+	spec, _ = NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 	spec.Layout, spec.Room.Sizes = LayoutStraight, map[string]float64{"width": 6, "depth": 1.6}
 	spec.Room.Openings = nil
 	for _, wall := range []int{0, 2} {
@@ -195,7 +683,7 @@ func TestArrangeAroundErrors(t *testing.T) {
 
 	// The way through an arch stays clear of what the arrangement places, though things may be put there by hand.
 	cat = shipped(t)
-	spec, _ = NewSpec(cat, "rectangle")
+	spec, _ = NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 	spec.Room.Openings[0] = DefaultOpening(cat, "arch", 0, 1.35, spec.Room.Height)
 	Arrange(cat, spec)
 	a = Analyse(cat, spec)
@@ -206,7 +694,7 @@ func TestArrangeAroundErrors(t *testing.T) {
 	}
 
 	cat = shipped(t)
-	spec, _ = NewSpec(cat, "rectangle")
+	spec, _ = NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 	want := Arrange(cat, spec)
 	full := len(spec.Runs[0].Modules) + len(spec.Runs[1].Modules)
 	door := spec.Room.Openings[0]
@@ -217,7 +705,7 @@ func TestArrangeAroundErrors(t *testing.T) {
 	}
 
 	// One note says what it is laid out as, whatever else there was no room for.
-	spec, _ = NewSpec(cat, "rectangle")
+	spec, _ = NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 	spec.Layout, spec.Room.Openings = LayoutU, []Opening{{Kind: "door", Wall: 1, Offset: 1, Width: 0.8, Height: 2}, {Kind: "door", Wall: 3, Offset: 1, Width: 0.8, Height: 2}}
 	notes = slices.DeleteFunc(Arrange(cat, spec), func(note string) bool { return !strings.Contains(note, "laid out") })
 	if want := []string{"No three free walls round two corners: laid out along one wall"}; len(spec.Runs) != 1 || !slices.Equal(notes, want) {
@@ -226,7 +714,7 @@ func TestArrangeAroundErrors(t *testing.T) {
 
 	// Sockets and switches do not steer it: with a switch behind each unit it laid out at a wall, it lays the kitchen out
 	// as before, the advice on them weighing nothing.
-	spec, _ = NewSpec(cat, "rectangle")
+	spec, _ = NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 	Arrange(cat, spec)
 	runs, plain := spec.Clone().Runs, Analyse(cat, spec).Score()
 	for _, p := range Analyse(cat, spec).Placed {
@@ -278,7 +766,7 @@ func TestLeaf(t *testing.T) {
 // hair high too: it has a socket to each square of its height in a row, 100 at most, and the plan lists them then.
 func TestPlateGangs(t *testing.T) {
 	cat := shipped(t)
-	spec, _ := NewSpec(cat, "rectangle")
+	spec, _ := NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 	for _, c := range []struct {
 		width, height float64
 		gangs         int
@@ -395,7 +883,7 @@ func TestCheckRefuses(t *testing.T) {
 			s.Room.Sizes = map[string]float64{"width": 2.4, "depth": 2.4, "cut_width": 2.3, "cut_depth": 1}
 		}, "keep every wall at least"},
 	} {
-		spec, _ := NewSpec(cat, "rectangle")
+		spec, _ := NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 		Arrange(cat, spec)
 		example.change(spec)
 		if err := spec.Check(cat); err == nil || !strings.Contains(err.Error(), example.want) {
@@ -407,7 +895,7 @@ func TestCheckRefuses(t *testing.T) {
 // A bare room with one run along wall A: a sink at the start and drawers after it.
 func bareRun(t *testing.T, cat *catalog.Catalog) *Spec {
 	t.Helper()
-	spec, _ := NewSpec(cat, "rectangle")
+	spec, _ := NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 	spec.Room.Openings = nil
 	spec.Runs = []Run{{Wall: 0, Modules: []Module{{Kind: "sink", Width: 0.6, At: 0.6}, {Kind: "drawers", Width: 0.6, At: 1.2}}}}
 	return spec
@@ -977,7 +1465,7 @@ func TestOpeningsInEachOthersWay(t *testing.T) {
 	} {
 		spec := bareRun(t, cat)
 		if example.sizes != nil {
-			spec, _ = NewSpec(cat, "l_shape")
+			spec, _ = NewSpec(cat, catalog.SpaceKitchen, "l_shape")
 			maps.Copy(spec.Room.Sizes, example.sizes)
 		}
 		spec.Runs, spec.Room.Openings = nil, example.openings
@@ -1214,7 +1702,7 @@ func TestLandingStopsAtAGap(t *testing.T) {
 // the other's mirror image, and the same one is drawn.
 func TestAppliancesInAnyOrder(t *testing.T) {
 	cat := shipped(t)
-	spec, _ := NewSpec(cat, "rectangle")
+	spec, _ := NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 	spec.Room.Openings = []Opening{{Kind: "riser", Wall: 0, Offset: 0.9, Width: 0.1}}
 	main := Run{Wall: 0, Modules: []Module{{Kind: "drawers", Width: 0.6, At: 0}, {Kind: "sink", Width: 0.6, At: 0.6}, {Kind: "dishwasher", Width: 0.6, At: 1.2},
 		{Kind: "drawers", Width: 0.6, At: 1.8}, {Kind: "cooking", Width: 0.6, At: 2.4}, {Kind: "drawers", Width: 0.3, At: 3.0}}}
@@ -1288,7 +1776,7 @@ func TestArrangeHangs(t *testing.T) {
 	cat := shipped(t)
 	for _, hood := range []string{"chimney_hood", "hood_cabinet", catalog.None} {
 		cat.Kitchen.Arrange.Units.Hood = hood
-		spec, _ := NewSpec(cat, "rectangle")
+		spec, _ := NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 		Arrange(cat, spec)
 		a := Analyse(cat, spec)
 		if len(a.Uppers) == 0 {
@@ -1356,7 +1844,7 @@ func TestChairs(t *testing.T) {
 		}
 	}
 
-	spec, _ := NewSpec(cat, "rectangle")
+	spec, _ := NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 	spec.Runs = nil
 	spec.Items = []Item{{Kind: ItemDining, Model: "table_120", X: 1.8, Y: 1.4}}
 	defaults := Analyse(cat, spec).Dining[0].Chairs
@@ -1567,7 +2055,7 @@ func TestBar(t *testing.T) {
 			i.X, i.Y, i.Angle, i.Width, i.Depth, i.Legs, i.Leg, i.Chairs = 0.16, 1.75, 270, 0.6, 0.3, legs(6), "post", []Seat{}
 		}), nil, []string{"dining error: The bar counter stands in the way of the water riser", "bar error: The bar counter's legs stand in one another"}},
 	} {
-		spec, _ := NewSpec(cat, "rectangle")
+		spec, _ := NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 		spec.Runs, spec.Items = example.runs, []Item{example.item}
 		spec.Room.Openings[3].Offset = 1.0 // the riser at y 1.75
 		if err := spec.Check(cat); err != nil {
@@ -1668,7 +2156,7 @@ func TestSmall(t *testing.T) {
 		{"in the pipes of the boiler", []Item{small("blender", 1.4, 0.1)}, 0.9, "Blender is 410 mm high and stands 368 mm under the pipes of the gas boiler", boiler},
 		{"before the pipes", []Item{small("blender", 1.4, 0.25)}, 0.9, "", boiler},
 	} {
-		spec, _ := NewSpec(cat, "rectangle")
+		spec, _ := NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 		spec.Room.Openings, spec.Runs, spec.Items = nil, runs, example.items
 		if example.runs != nil {
 			spec.Runs = example.runs
@@ -1784,7 +2272,7 @@ func TestEndPanelsOfAnOldPlan(t *testing.T) {
 			panels.Use, panels.Default = example.use, catalog.Finish{Texture: "front_oak_light"}
 			cat.Finishes.Values["panels"] = panels
 		}
-		spec, _ := NewSpec(cat, "rectangle")
+		spec, _ := NewSpec(cat, catalog.SpaceKitchen, "rectangle")
 		spec.Finishes["worktop"] = catalog.Finish{Texture: "worktop_terrazzo_white", Colour: "#a3b096"}
 		delete(spec.Finishes, "panels")
 		data, err := json.Marshal(spec)

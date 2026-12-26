@@ -1,16 +1,15 @@
 # Magic Rooms
 
-Plan a kitchen in your browser, in 3D and on a floor plan, and take it away as a 3D model, drawings or a
-labelled point cloud.
+Plan a kitchen, a bathroom, a living room or a bedroom in your browser, in 3D and on a floor plan, and take
+it away as a 3D model, drawings or a labelled point cloud.
 
 ![A kitchen planned in Magic Rooms](site/screenshots/kitchen-3d.jpg)
 
 Magic Rooms is a small program that runs on your computer and opens in your browser. You give it the
-room: its shape, its sizes, the doors and windows. Then either let it lay out a kitchen by the usual
-planning rules, or build one yourself, unit by unit. It checks the plan as you go: the work triangle,
-worktop beside the sink and the hob, room to walk past and to pull a chair out.
-
-Kitchens work today. Bathrooms, living rooms and bedrooms come next.
+room: its shape, any you can draw, its sizes, the doors and windows. Then either let it lay the room out by
+the usual planning rules, or furnish it yourself, piece by piece. It checks the plan as you go: in a kitchen
+the work triangle and the worktop beside the sink and the hob, in any room the floor to walk past, to pull a
+chair out, to get to a bed or out of a bath.
 
 <details>
 <summary>Terms and abbreviations</summary>
@@ -30,6 +29,7 @@ Kitchens work today. Bathrooms, living rooms and bedrooms come next.
 | SIL OFL | the Open Font Licence of SIL International (the IBM Plex fonts) |
 | Elevation | one wall drawn as seen from inside the room |
 | Recess | a niche in a wall; not the room shape Niche, a bay of the room |
+| Custom shape | a room with corners of your own, from 3 to 24, and walls at any angle |
 | Work triangle | the sink, the hob and the fridge, and the walk between them |
 
 </details>
@@ -51,22 +51,32 @@ The builds aren't signed by Apple or Microsoft, so the first start needs one ext
 - **Windows**: SmartScreen may stop the first start. Click More info, then Run anyway.
 - **Linux**: if your file manager dropped the run permission, `chmod +x magicrooms`.
 
-## Planning a kitchen
+## Planning a room
+
+The switcher at the top says what you plan: a kitchen, a bathroom, a living room or a bedroom. Each keeps a
+plan of its own while you work on another.
 
 1. **Room tab.** Pick the shape, type the sizes in millimetres, add the doors, arches, windows, radiator
-   and water riser. A door opens the way you choose: into the room or out of it, hinges on either side.
+   and water riser. *Custom* takes the room as it is and lets you make any shape of it on the plan: drag a
+   wall or a corner, press + in the middle of a wall for one more corner, or click a wall or a corner and type
+   its length, its angle or the diagonal across it. What stands at a wall goes with it. A door opens the way you choose: into the room or out of it, hinges on either side.
    A new window comes with a radiator under it where there is room, in a recess under it too. A recess
    is a niche in a wall, as wide, high and deep as you set it: a window or a radiator in it stands at its
    back, and a fridge or a tall unit put in one from the floor stands in it.
-2. **Kitchen tab.** Choose a layout (Straight, L, U, Galley, Island) and the planner arranges it. Or
+2. **The kitchen.** In the *Kitchen* tab choose a layout (Straight, L, U, Galley, Island) and the planner arranges it. Or
    press Empty and drag things in from the list below: base units, tall units, appliances (a gas boiler
    too), wall cabinets, open shelves, a utensil rail, tables, chairs, a corner bench, bar counters and bar
    stools, small appliances (an air fryer, a bread maker, a kettle), sockets and switches, single and in blocks of up to 5, mixed too. Corner units come
    blind, L-shaped or diagonal, below and above the worktop; the L-shaped and the diagonal ones take a
    square corner of the room.
-3. **Move things.** Drag a unit along the walls, the table over the floor, a chair on its own, a door
+   **A bathroom, a living room, a bedroom.** The tab named after the room has *Arrange*, *Empty* and the
+   furniture: baths, showers, basins, toilets, washing machines; sofas, armchairs, tables, TVs, bookcases;
+   beds, wardrobes, chests; mirrors, shelves and pictures for the walls; lamps, rugs and plants. Each stands
+   freely, anywhere on the floor and at any angle, and lines up with a wall you bring it to. What hangs goes
+   along the walls and up and down them.
+3. **Move things.** Drag a unit along the walls, furniture over the floor, a chair on its own, a door
    or a window along its wall, a small appliance over the worktops, the tables and the shelves. In 3D a
-   shelf, a rail, a socket or a switch goes up and down its wall too, and shelves hang one over another. Units snap to a 50 mm grid and line up with their neighbours, which step
+   shelf, a rail, a mirror, a socket or a switch goes up and down its wall too, and shelves hang one over another. Units snap to a 50 mm grid and line up with their neighbours, which step
    aside to make room. Hold Alt for 10 mm steps. Where there is no room for it, the outline turns red
    before you let go and the drop is refused. A door or a window goes anywhere along its wall: what it
    then leaves in its way is listed under Issues, with the advice of the planning rules.
@@ -82,7 +92,7 @@ The builds aren't signed by Apple or Microsoft, so the first start needs one ext
    to hold it turns red as you drag it, and is refused with the reason; so is moving the unit it rests on
    from under it.
 5. **Finishes.** Double-click a wall, the floor, a front or the worktop in 3D and pick a texture or a
-   colour, or recolour the texture you picked. Hovering over a sample tries it on.
+   colour, or recolour the texture you picked: for all of a kind, or for one thing alone. Hovering over a sample tries it on.
 6. **Views.** 3D as solid shapes or, to look at, as a point cloud, with cel shading if you like. Cutaway hides the
    walls between you and the room. Lock keeps everything where it is while you turn the room and look
    around. Plan is a dimensioned drawing, Elevations draws each wall. Every size along a wall is measured
@@ -98,17 +108,20 @@ The builds aren't signed by Apple or Microsoft, so the first start needs one ext
 | Dragging a wall cabinet in 3D, with the free wall either side measured | The plan, with the work triangle and the selected unit's settings |
 | ![An island kitchen](site/screenshots/island.jpg) | ![Wall elevations](site/screenshots/elevations.jpg) |
 | An island, and a table with its chairs | Elevations: every wall as seen from the room |
+| ![A living room of any shape](site/screenshots/shape.jpg) | ![A bathroom](site/screenshots/bathroom.jpg) |
+| A room of any shape: drag its corners and walls | A bathroom, with its furniture placed freely |
 | ![The point cloud](site/screenshots/points.jpg) | ![Choosing a finish](site/screenshots/finishes.jpg) |
 | The point cloud, coloured by class | Trying finishes on |
 
 | Keys | |
 |---|---|
 | `←` `→` | move the selected unit, door or window one grid step along its wall |
-| arrows | move a table (with its chairs), a bar counter (with its stools), a bench, a chair, a stool, a small appliance or a unit standing free one grid step |
+| arrows | move furniture (a table with its chairs, a bar counter with its stools), a small appliance or a unit standing free one grid step; on the plan a wall or a corner of a custom room too |
 | `⇧` + `←` `→` | the selected unit's next width |
-| `⇧` + `↑` `↓` | hang the selected shelf, rail, socket or switch higher or lower |
-| `R` | turn what is selected by 90°: a unit, an island, a table, a bar counter, a bench, a chair, a stool, a small appliance |
-| `D` | duplicate the unit or the small appliance selected; one more chair at the table, one more stool at the counter |
+| `⇧` + `↑` `↓` | hang the selected shelf, rail, mirror, TV, socket or switch higher or lower |
+| `R` | turn what is selected by 90°: a unit, an island, anything that stands on the floor or on a worktop |
+| `⇧` + `R` | turn the furniture of a bathroom, a living room or a bedroom by 15° |
+| `D` | duplicate the unit, the furniture or the small appliance selected; one more chair at the table, one more stool at the counter |
 | `⌫` | delete what is selected |
 | `⌘Z`, `⇧⌘Z` | undo, redo (Ctrl on Windows and Linux) |
 | `Esc` | cancel a drag, clear the selection |
@@ -132,6 +145,7 @@ It works from the command line too:
 
 ```sh
 ./bin/magicrooms new -shape l_shape -layout u -name flat12 -formats json,glb,svg,ply
+./bin/magicrooms new -space bedroom -name guests -formats json,pdf
 ./bin/magicrooms save -plan output/flat12/flat12.kitchen.json -formats glb,xyz -spacing 5
 ./bin/magicrooms catalog         # check the catalog and list it
 ./bin/magicrooms version

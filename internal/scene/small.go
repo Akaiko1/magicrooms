@@ -13,7 +13,7 @@ import (
 func (b *builder) smalls() {
 	for _, small := range b.a.Smalls {
 		made := plan.Furniture(b.cat, b.spec.Items[small.Item])
-		o := b.object(fmt.Sprintf("small:%d", small.Item), "small", made.Name, -1, -1, "")
+		o := b.object(fmt.Sprintf("small:%d", small.Item), b.cat.ItemClass(plan.ItemSmall, made.ID), made.Name, -1, -1, "")
 		o.Item = small.Item
 		d := drawn{o: o, body: made.Body, f: Frame{Origin: small.Box.Origin, U: small.Box.Dir}, w: made.Width, d: made.Depth, h: made.Height, z: small.Z0}
 		switch made.Shape {
@@ -35,6 +35,10 @@ func (b *builder) smalls() {
 			d.coffee()
 		case "mixer":
 			d.mixer()
+		case "lamp":
+			d.lamp()
+		case "vase":
+			d.vase()
 		}
 	}
 }
@@ -134,6 +138,23 @@ func (d drawn) coffee() {
 	d.box("black_glass", 0.08, 0.92, 0.92, 0.93, 0.68, 0.94)
 	d.box("steel", 0.35, 0.65, 0.7, 0.86, 0.48, 0.6)
 	d.box("steel", 0.02, 0.98, 0.62, 1, 0, 0.12)
+}
+
+// lamp: a table lamp, its shade on its foot.
+func (d drawn) lamp() {
+	d.round(d.body, 0.5, 0.5, 0.3, 0.3, 0, 0.06)
+	d.round(d.body, 0.5, 0.5, 0.14, 0.14, 0.06, 0.45)
+	d.round("steel", 0.5, 0.5, 0.03, 0.03, 0.45, 0.5)
+	d.round("lampshade", 0.5, 0.5, 0.5, 0.5, 0.5, 1)
+}
+
+// vase: a vase with a few sprigs.
+func (d drawn) vase() {
+	d.round(d.body, 0.5, 0.5, 0.3, 0.3, 0, 0.4)
+	d.round(d.body, 0.5, 0.5, 0.18, 0.18, 0.4, 0.55)
+	d.round("leaves", 0.5, 0.5, 0.32, 0.32, 0.6, 0.8)
+	d.round("leaves", 0.5, 0.5, 0.48, 0.48, 0.8, 0.95)
+	d.round("leaves", 0.5, 0.5, 0.05, 0.05, 0.55, 0.6)
 }
 
 // mixer: a stand mixer, its head over its bowl.

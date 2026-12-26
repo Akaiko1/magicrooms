@@ -11,6 +11,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -156,9 +157,10 @@ func browse(url string) {
 
 func newPlan(args []string) error {
 	fs, catDir, out := flags("new")
-	shape := fs.String("shape", "rectangle", "room shape (kitchen catalog lists them)")
-	layout := fs.String("layout", plan.LayoutL, "layout: "+strings.Join(plan.Layouts, ", "))
-	name := fs.String("name", plan.DefaultName, "name of the plan and its files")
+	space := fs.String("space", catalog.SpaceKitchen, "kind of room (spaces.yaml lists them)")
+	shape := fs.String("shape", "rectangle", "room shape (rooms.yaml lists them)")
+	layout := fs.String("layout", "", "layout of a kitchen: "+strings.Join(plan.Layouts, ", ")+" (default "+plan.LayoutL+")")
+	name := fs.String("name", "", "name of the plan and its files (default the kind of room)")
 	formats := fs.String("formats", "json,glb,svg", "files to write: "+strings.Join(server.Formats, ", "))
 	spacing := fs.String("spacing", "10", "point spacing of a cloud, mm")
 	_ = fs.Parse(args)
@@ -166,11 +168,11 @@ func newPlan(args []string) error {
 	if err != nil {
 		return err
 	}
-	spec, err := plan.NewSpec(cat, *shape)
+	spec, err := plan.NewSpec(cat, *space, *shape)
 	if err != nil {
 		return err
 	}
-	spec.Name, spec.Layout = *name, *layout
+	spec.Name, spec.Layout = cmp.Or(*name, spec.Name), cmp.Or(*layout, spec.Layout)
 	if err := spec.Check(cat); err != nil {
 		return err
 	}
@@ -182,7 +184,7 @@ func newPlan(args []string) error {
 
 func save(args []string) error {
 	fs, catDir, out := flags("save")
-	planFile := fs.String("plan", "", "plan file (.kitchen.json)")
+	planFile := fs.String("plan", "", "plan file ("+plan.FileSuffix(catalog.SpaceKitchen)+" and the like)")
 	formats := fs.String("formats", "glb,svg", "files to write: "+strings.Join(server.Formats, ", "))
 	spacing := fs.String("spacing", "10", "point spacing of a cloud, mm")
 	_ = fs.Parse(args)
@@ -232,7 +234,7 @@ func checkCatalog(args []string) error {
 	}
 	fmt.Printf("%-11s %d\n", "classes", len(cat.Classes))
 	fmt.Printf("%-11s %d\n", "modules", len(cat.Modules))
-	for _, kind := range catalog.ApplianceKinds {
+	for _, kind := range cat.Appliances.Keys {
 		fmt.Printf("%-11s %d options\n", kind, len(cat.Appliances.Values[kind].Options))
 	}
 	fmt.Printf("%-11s %d\n", "textures", len(cat.Textures))
@@ -241,6 +243,13 @@ func checkCatalog(args []string) error {
 		shapes = append(shapes, shape.ID)
 	}
 	fmt.Printf("%-11s %s\n", "shapes", strings.Join(shapes, ", "))
+	var spaces []string
+	for _, space := range cat.Spaces {
+		if space.Ready {
+			spaces = append(spaces, space.ID)
+		}
+	}
+	fmt.Printf("%-11s %s\n", "spaces", strings.Join(spaces, ", "))
 	fmt.Printf("%-11s worktop at %.3f m, wall cabinets %.3f–%.3f m\n", "kitchen", cat.Kitchen.WorktopTop(), cat.Kitchen.WallBottom(), cat.Kitchen.TopLine())
 	return nil
 }

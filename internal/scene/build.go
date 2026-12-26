@@ -55,6 +55,9 @@ func (o *Object) box(material string, f Frame, s0, s1, t0, t1, z0, z1 float64, s
 	}
 }
 
+// never hides no side of a prism.
+func never(geom.Vec2, geom.Vec2) bool { return false }
+
 // prism adds an upright prism of a material over a convex outline (counter-clockwise on the plan) from z0 to z1: its
 // sides facing out, those along hidden (against a wall) unseen, and its top and its bottom where asked for.
 func (o *Object) prism(material string, outline []geom.Vec2, z0, z1 float64, hidden func(a, b geom.Vec2) bool, top, bottom bool) {
@@ -137,6 +140,7 @@ func Build(cat *catalog.Catalog, spec *plan.Spec, a *plan.Analysis) *Scene {
 	b.dining()
 	b.benches()
 	b.bars()
+	b.pieces()
 	b.smalls()
 	b.own()
 	return b.scene
@@ -173,7 +177,8 @@ func Materials(cat *catalog.Catalog, spec *plan.Spec) map[string]*Material {
 	for id, m := range cat.Materials {
 		out[id] = &Material{ID: id, Name: m.Name, Colour: m.Colour, Metallic: m.Metallic, Roughness: m.Roughness, Opacity: m.Alpha()}
 	}
-	for _, surface := range catalog.SurfaceKeys {
+	space, _ := cat.Space(spec.Space)
+	for _, surface := range space.Surfaces {
 		out[surface] = finishMaterial(cat, surface, surface, spec.Finishes[surface])
 	}
 	own := func(owner string, finishes map[string]catalog.Finish) {
@@ -824,8 +829,8 @@ func (m *Mesh) bowl(f Frame, s0, s1, t0, t1, z0, z1 float64) {
 	m.quad(p(s0, t0, z0), p(s1, t0, z0), p(s1, t1, z0), p(s0, t1, z0), Vec3{0, 0, 1}, s0, t0)
 	m.quad(p(s1, t0, z0), p(s0, t0, z0), p(s0, t0, z1), p(s1, t0, z1), v, -s1, z0)
 	m.quad(p(s0, t1, z0), p(s1, t1, z0), p(s1, t1, z1), p(s0, t1, z1), v.Scale(-1), s0, z0)
-	m.quad(p(s0, t1, z0), p(s0, t0, z0), p(s0, t0, z1), p(s0, t1, z1), u, -t1, z0)
-	m.quad(p(s1, t0, z0), p(s1, t1, z0), p(s1, t1, z1), p(s1, t0, z1), u.Scale(-1), t0, z0)
+	m.quad(p(s0, t0, z0), p(s0, t1, z0), p(s0, t1, z1), p(s0, t0, z1), u, t0, z0)
+	m.quad(p(s1, t1, z0), p(s1, t0, z0), p(s1, t0, z1), p(s1, t1, z1), u.Scale(-1), -t1, z0)
 }
 
 // cooktop is how thick the top of a hob is, and of a cooker.
@@ -914,12 +919,14 @@ func (b *builder) washer(o *Object, f Frame, p plan.Placed, front float64) {
 	washer := plan.Model(b.cat, p.Module)
 	height := math.Min(washer.Height, p.Slab().Z0-0.005)
 	o.box("enamel", f, p.S0+0.003, p.S1-0.003, math.Max(p.Gap, front-washer.Depth), front, 0, height, FaceBottom, b.hidden(b.a.Placed, p)&FaceBack|b.ends(p))
-	door := Frame{Origin: f.Plan((p.S0+p.S1)/2, front+0.001), U: f.U}
-	centreZ := height * 0.5
-	ring := math.Min(0.215, (p.S1-p.S0)*0.42)
-	o.mesh("steel").vring(door, centreZ, ring*0.8, ring)
-	o.mesh("black_glass").vring(door, centreZ, 0, ring*0.8)
+	b.porthole(o, Frame{Origin: f.Plan((p.S0+p.S1)/2, front+0.001), U: f.U}, height*0.5, math.Min(0.215, (p.S1-p.S0)*0.42))
 	o.mesh("steel").Box(f, p.S0+0.04, p.S1-0.04, front, front+0.004, height-0.11, height-0.04, FaceBack)
+}
+
+// porthole is the round glass door of a washing machine or a dryer, its middle at a frame's origin and a height.
+func (b *builder) porthole(o *Object, f Frame, z, r float64) {
+	o.mesh("steel").vring(f, z, r*0.8, r)
+	o.mesh("black_glass").vring(f, z, 0, r*0.8)
 }
 
 // vring adds a flat ring standing on a module's front plane (facing V) at height z.
@@ -1242,7 +1249,6 @@ func (b *builder) benches() {
 // at a wall, and its stools:
 // a round seat on a pipe with a ring to rest the feet on and a foot.
 func (b *builder) bars() {
-	never := func(geom.Vec2, geom.Vec2) bool { return false }
 	for _, bar := range b.a.Bars {
 		o := b.object(fmt.Sprintf("bar:%d", bar.Item), "bar", b.cat.Class("bar").Name, -1, -1, "worktop")
 		o.Item = bar.Item

@@ -1,4 +1,4 @@
-// The 3D view: the kitchen as solid shapes or as a point cloud, in its finishes or its class colours,
+// The 3D view: the room as solid shapes or as a point cloud, in its finishes or its class colours,
 // optionally cel-shaded (bands of light and ink outlines from depth and normals), with the walls between
 // the camera and the room cut away. A thing of the plan pressed is the app's to drag (hands.js): the view turns
 // the pointer into a point of the floor plan and shows where things would go.
@@ -17,7 +17,7 @@ const VIOLET = token("--violet");
 const GRAPHITE = token("--graphite"); // ink, and the floor's grid: reads on a light floor and a wood one alike
 const HOVER = token("--graphite-2");
 const UNCLASSED = new THREE.Color("#999");
-const MAX_WALLS = 16;
+const MAX_WALLS = 24; // as many as a room may have (catalog.MostWalls)
 
 function decode(b64, Type) {
   const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -298,9 +298,11 @@ export class Viewer {
   meshesOf(ref) { return ref ? (this.meshes || []).filter((mesh) => partOf(mesh.userData.ref, ref)) : []; }
 
   // select marks the selection; mark puts the boxes round it, in a wall cut away too, and round what the pointer is
-  // over, neither while something is being moved.
-  select(ref) { this.selected = ref; this.mark(); }
+  // over, neither while something is being moved. What is selected may be of the room and no mesh of its own, a wall or a
+  // corner: it is outlined in its shape then (Layout.wallShape).
+  select(ref, shape = null) { Object.assign(this, { selected: ref, chosen: shape }); this.mark(); }
   mark() {
+    this.showShapes(this.shown);
     for (const [helper, ref] of [[this.selection, this.selected], [this.hoverBox, this.hover]]) {
       const box = new THREE.Box3();
       if (!this.shown && this.state.display === "model") for (const mesh of this.meshesOf(ref)) box.expandByObject(mesh);
@@ -426,12 +428,14 @@ export class Viewer {
     this.clearPreview();
   }
 
-  // follow gives the meshes the references their things have in a new plan (moved), until its model comes. What is gone
-  // from it goes at once; in a plan made anew all is gone, and stays in sight until its own is here.
+  // follow gives the meshes the references their things have in a new plan (moved), until its model comes, those of a wall
+  // the wall it is now (-1: none). What is gone from it goes at once; in a plan made anew all is gone, and stays in sight
+  // until its own is here.
   follow(moved, frameAt, anew) {
     this.kept.follow(moved, frameAt);
     for (const mesh of this.meshes || []) {
-      const { userData } = mesh;
+      const { userData } = mesh, { info } = userData;
+      if (info.wall >= 0) info.wall = moved({ type: "wall", index: info.wall })?.index ?? -1;
       if (!userData.ref) continue;
       userData.ref = moved(userData.ref);
       userData.gone = !userData.ref;
@@ -449,7 +453,6 @@ export class Viewer {
     this.hold("shown", !!p);
     this.shown = p;
     this.place(p);
-    this.showShapes(p);
     this.showGrid(!!p);
     this.setLabels((p?.labels || []).map(({ at, out, text, z = p.labelZ }) => ({ at: new THREE.Vector3(at.x + out.x * 0.02, at.y + out.y * 0.02, z), text })));
     this.mark();
@@ -500,6 +503,7 @@ export class Viewer {
         part.visible = !k || filled;
       });
     };
+    if (!p && this.chosen && this.state.display === "model") draw(this.chosen, COPPER, false);
     for (const shape of p?.shapes || []) draw(shape, p.ok ? COPPER : CHILI, p.ghost || !p.ok);
     for (const shape of this.obstacles) if (shape.wall === undefined || this.hidden?.[shape.wall] === "1") draw(shape, VIOLET, true);
     for (const [kind, count] of Object.entries(used)) for (const part of this.outlines[kind].slice(count).flat()) part.visible = false;
@@ -587,9 +591,9 @@ export class Viewer {
     if (!w || !h) return;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
-    // The middle of the view is left of the inspector's place (style.css, --aside).
-    this.aside = parseFloat(getComputedStyle(this.canvas).getPropertyValue("--aside")) || 0;
-    this.camera.setViewOffset(w, h, this.aside / 2, 0, w, h);
+    // The middle of the view is left of the inspector's place and below the toolbar's (style.css, --aside and --tools).
+    [this.aside, this.tools] = ["--aside", "--tools"].map((name) => parseFloat(getComputedStyle(this.canvas).getPropertyValue(name)) || 0);
+    this.camera.setViewOffset(w, h, this.aside / 2, -this.tools / 2, w, h);
     const ratio = this.renderer.getPixelRatio();
     this.colourTarget.setSize(w * ratio, h * ratio);
     this.normalTarget.setSize(w * ratio, h * ratio);
@@ -640,7 +644,7 @@ export class Viewer {
     if (!this.box) return;
     const centre = this.box.getCenter(new THREE.Vector3());
     const size = this.box.getSize(new THREE.Vector3());
-    const reach = Math.max(size.x, size.y) * 1.55 + 1.5;
+    const reach = Math.max(size.x, size.y, size.z) * 1.55 + 1.5;
     this.stopCoasting();
     this.controls.target.set(centre.x, centre.y, 0.9);
     this.camera.position.set(centre.x - reach * 0.55, centre.y - reach * 0.85, reach * 0.9 + 1);
@@ -653,7 +657,7 @@ export class Viewer {
     const centre = this.box.getCenter(new THREE.Vector3());
     const size = this.box.getSize(new THREE.Vector3());
     const { clientWidth: w, clientHeight: h } = this.canvas;
-    const fit = Math.max((size.x * h) / (w - this.aside), size.y) / this.span;
+    const fit = Math.max((size.x * h) / (w - this.aside), (size.y * h) / (h - this.tools)) / this.span;
     this.stopCoasting();
     this.controls.target.set(centre.x, centre.y, 0);
     this.camera.position.set(centre.x, centre.y - 0.001, fit * 1.15 + this.height);

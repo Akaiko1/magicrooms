@@ -44,6 +44,7 @@ How the planner behaves in detail, what it writes, and what you can change in it
 | BS | British Standard: BS 7671, the UK wiring rules, sets no distance from a socket to a sink |
 | DIN | Deutsches Institut für Normung, the German standards body: DIN 18015-3 gives the height of sockets over a worktop and how far a switch is from a door |
 | ECA | Electrical Contractors' Association (UK): a source of the distance from a socket to a sink |
+| TV | television set |
 | UK | United Kingdom |
 | WM | washing machine, as the plan labels it |
 | XYZ | the point cloud as text, a point per line |
@@ -53,6 +54,9 @@ How the planner behaves in detail, what it writes, and what you can change in it
 | Opening | a door, an arch, a window, a radiator, the water riser, a recess, a socket or a light switch: what stands in a wall |
 | Block | several sockets, switches or both side by side, or one under another, in one frame |
 | Recess | a niche in a wall, of its own width, height, bottom and depth: a window, a radiator or the riser in it stands at its back, a tall unit or an appliance may stand in it from the floor. Not the room shape *Niche*, a bay of the room |
+| Custom shape | a room whose corners you put where you like: 3 to 24 of them, the walls between them at any angle |
+| Furniture | what stands, hangs or lies in a bathroom, a living room or a bedroom (`furniture.yaml`); in a kitchen the tables, the chairs, the benches and the bar counters |
+| Clear floor | the floor a thing of furniture wants free before it and beside it to be used |
 | Plan cut | the height the plan is drawn at, 1200 mm: a recess across it is drawn cut through the wall, any other dashed |
 | Run | the units along one wall, or an island |
 | Module, unit | one cabinet, appliance or shelf of a run, standing where it starts along its wall |
@@ -92,13 +96,48 @@ The CLI also writes plans without the browser:
 
 ## Using it
 
-**What you plan.** The switcher at the top: *Kitchen*. The other kinds of room show as *next*; the
-list is `catalog/spaces.yaml`.
+**What you plan.** The switcher at the top: *Kitchen*, *Bathroom*, *Living room*, *Bedroom*. Each has a plan
+of its own, kept while you work on another; `⌘Z` goes back over the switch too. A plan file opens as the
+room it is of, whichever is shown. The list is `catalog/spaces.yaml`. A kitchen is laid out in units along
+its walls (see *Kitchen*), the other rooms in furniture that stands freely (see *Furniture*). The room, the
+openings, the finishes, the views and the saved files are the same for all.
 
-**Room** (the first tab on the left). Choose a shape: Rectangle, L-shaped, Niche, or Cut corner. Then
-set its sizes and the ceiling height in whole millimetres; a cut-out that does not fit the room is refused.
-The walls are lettered A, B, C… counter-clockwise from the bottom-left corner. The plan prints the
-letters beside the walls.
+**Room** (the first tab on the left). Choose a shape: Rectangle, L-shaped, Niche, Cut corner, or Custom.
+Set the sizes of any of the first four and the ceiling height in whole millimetres; a cut-out that does not
+fit the room is refused. The walls are lettered A, B, C… counter-clockwise from the bottom-left corner of
+the plan, or from the first corner of a custom room. The plan prints the letters beside the walls.
+
+**A room of any shape.** *Custom* starts from the room as it is, with everything in it, and shows the plan
+with a square at each corner and a *+* on each wall. With the *Room* tab open:
+- *Drag a corner* anywhere: it keeps to the 50 mm grid and lines up with the corners beside it, so that a
+  wall comes out level or square. `Alt` gives 10 mm steps without lining up. The lengths of its two walls are
+  shown as you drag.
+- *Drag a wall*: it moves parallel to itself, and the walls beside it grow or shrink. A wall that goes on
+  straight past its end gets a short wall square to it there. So two *+* on one wall and a drag of the piece
+  between them make a bay or a chimney breast. A wall of a room that is not custom yet can be dragged too:
+  the room becomes one.
+- *+* puts one more corner where you press it; pressed and pulled, it goes where you pull it. A corner does
+  not go into a door, a window or a unit: it goes beside.
+- *Click a wall* for its *Length*, and the angles at its ends. A length typed in moves the next wall
+  parallel to itself, so that square corners stay square.
+- *Click a corner* for its *Angle*, the lengths of its two walls and *Across*: the distance between the
+  corners on either side of it. Measure the walls and that diagonal, and a corner that is not square comes
+  out as it is. *Delete* makes one wall of its two.
+- The lengths of all the walls are in the *Room* tab as well.
+- `←` `↑` `→` `↓` move the selected corner, or the selected wall across itself, by 50 mm, 10 mm with `Alt`.
+
+A custom room has 3 to 24 corners, walls of 50 mm or more, corners of 15° or more, and is 15 m across at
+most; no wall runs into another (`free` of the shape `custom` in `rooms.yaml`, but for the last). What would
+break this is shown in red with the reason and is refused. So is a wall too short for the doors, windows and
+other openings in it, side by side. A curved wall is drawn as several short ones. Columns in the middle of a
+room are not planned.
+
+What is at a wall goes with it, turned as the wall turns: its openings, a kitchen's units as one row, and
+the furniture standing or hanging there. It keeps its distance from the end of the wall it was nearer to;
+things that stand side by side, such as a bed and its bedside tables, go together, and on a shorter wall
+they move up to one another before anything overlaps. Furniture in the open goes along with the nearest
+thing at a wall. The same holds for another size of a ready shape. What no longer fits is listed under
+Issues.
 
 **Measured from a corner.** Every size along a wall is measured from one of its corners, as seen from the
 room: its left one, or with *Measured from: Right* (above the plan and the elevations) its right one, for
@@ -147,7 +186,7 @@ from a radiator (`rules.door_clearance` in `kitchen.yaml`; `aside` of an opening
 of its own). An arch is a hole in the wall: units and furniture stand up to its sides and before it, a bar
 counter across it too. Nothing hangs on the hole itself. Where they leave less than 600 mm of its width to
 walk through, or less than all of a narrower arch, the plan warns and says how much is left
-(`rules.arch_way`). *Start from a layout* and *Arrange* still keep the way through an arch clear, and a click
+(`rules.arch_way`). *Layout* and *Arrange* still keep the way through an arch clear, and a click
 in the list or *Duplicate* puts a thing there only when there is no room for it elsewhere. A window keeps
 its glass clear from the sill up: a tall unit or a wall cabinet stands beside it, up to its edge, not in front of it. A base
 run of its own wall stands under it; where its worktop rises over the sill, the plan warns
@@ -212,8 +251,8 @@ specification lists them by their middles, with what is in each frame in its ord
 A size that cannot be taken stays in its field with the reason under it, until you change it or press
 `Esc`.
 
-**Kitchen** (the second tab).
-- *Start from a layout*: Straight, L, U, Galley or Island. The planner tries every way to share the
+**Kitchen** (the second tab, for a kitchen).
+- *Layout*: Straight, L, U, Galley or Island. The planner tries every way to share the
   sink, the hob and the tall units (fridge, oven column) between the walls, hangs wall cabinets over
   the base units and the hood over the hob. It keeps one without an error where there is one, the best
   by its warnings (how many, how far off) and the length of its work triangle weighed together. Where
@@ -221,7 +260,7 @@ A size that cannot be taken stays in its field with the reason under it, until y
   Which units it places, and as which models, is `kitchen.yaml`, `arrange.units` and `arrange.table`.
   When the room cannot take the layout, it says so and uses the next best one. *Empty* takes every
   unit away, at the walls and standing free, to start from nothing; tables, chairs and benches stay.
-- *Add units and furniture*: base units, tall units, appliances and wall units, each at the width it
+- *Add to the room*: base units, tall units, appliances and wall units, each at the width it
   comes in; the appliances by the kitchen's work zones (cooking, washing, cooling, heating), every hood
   and microwave among them; under *Furniture* tables, a corner bench, with a small table or
   without, and a chair; under *Bar counters* one of each shape and a bar stool; under *Small appliances* what stands on a worktop
@@ -237,6 +276,32 @@ A size that cannot be taken stays in its field with the reason under it, until y
   there is room nearest the middle of the room. A chair joins the table whose edge is nearest where it is
   dropped, a stool the counter; clicked, each goes to the table or the counter selected, where there is
   room at it.
+
+**Furniture** (the second tab of a bathroom, a living room or a bedroom, named after the room).
+- *Arrange* furnishes the room with what `furnish` in `spaces.yaml` names, one thing after another, each where
+  it breaks the fewest rules: a bed with its bedside tables, a wardrobe, a chest with a mirror; a sofa with a
+  TV stand across from it, a coffee table on a rug before it; a bath or a shower, a basin with a mirror, a
+  toilet. What has no place left is left out, and the panel says so. A change of the room arranges it anew
+  until you change something in it by hand. *Empty* takes everything out.
+- *Add to the room*: the 45 things of `furniture.yaml` by kind, each in the rooms it belongs to, dining tables
+  and chairs in a living room, small things for a table or a shelf (a lamp, a vase), sockets and switches.
+  Drag one in, or click it: it goes where *Arrange* would put it (a bedside table by the bed, a coffee table
+  before the sofa), else to a free stretch of a wall, else onto the open floor; what hangs goes over lower
+  furniture where no wall is bare.
+- *Standing.* A thing goes anywhere on the floor in 50 mm steps, 10 mm with `Alt`, and lines up with the
+  walls and with the things beside it. One with a back (a sofa, a wardrobe, a bath) turns its back to a wall
+  brought within 300 mm behind it, a slanting one too, and leaves the wall when pulled further. `R` turns it
+  90°, `⇧` `R` 15°. *From the left* and *Off the wall* place it at its wall by numbers.
+- *Hanging.* A mirror, a TV, a picture, a shelf, a wall cabinet, a towel rail, a water heater and a wall-hung
+  basin or toilet stay on a wall: they go along it and onto another, in 3D up and down too, and `⇧` `↑` `↓` or
+  *From the floor* set their height. Nothing hangs in front of a door, a window or an arch; a shelf fits above one.
+- *Lying.* A rug goes under everything else. A click on what stands on it, once more, selects the rug.
+- *Sizes.* Width, depth and height are any you type, within the limits of `furniture.yaml`; the sizes sold
+  ready-made are beside them, one press each. *Shape* makes a bath or a mirror round or oval where it comes so;
+  *Mirror* puts the arm of a corner sofa or the round front of a shower at its other side. *Kind* changes a
+  thing for another of its kind in its place.
+- *Together.* No two things stand in one place. A chair goes under a desk or a table, up to its back, and a
+  thing goes under what hangs higher than it. A small thing on a table goes along with it.
 
 **Sizes.** A unit's width, depth and height are any you type in, within limits (`kitchen.yaml`,
 `sizes`): a fridge of 800 × 730 mm stands on the plan as one. The widths a unit comes in are beside
@@ -285,8 +350,9 @@ has the models it takes (an induction or a gas hob, 60 or 80 cm; a 60 or 70 cm f
 side; a single or a double sink…). A wider model widens the unit, the neighbours stepping aside. A
 table's model is chosen the same way, and comes with its own chairs.
 
-A change of the room lays the kitchen out anew until you change a unit or the furniture by hand. After
-that, your kitchen stays until you press *Arrange*, choose a layout or give the room another shape. The
+A change of a kitchen's room lays the kitchen out anew until you change a unit or the furniture by hand. After
+that, your kitchen stays until you press *Arrange*, choose a layout or another ready shape of the room; *Custom*
+keeps it. The
 last 100 changes can be undone, *New* too.
 
 **Placing a unit.** A unit dragged moves along its wall in cells of 50 mm from the wall's start; near a
@@ -483,7 +549,7 @@ inspector, or the *Finishes* tab. A board of samples opens: textures for that su
 other colour typed in. The *Finish* of what is selected changes *This one* or *All*, as the switch beside it
 says; a double click in 3D does the same. *This one* gives that unit, table, bench or bar counter a finish
 of its own, the others staying as they are; its button says whether the one it shows is its own or the
-kitchen's, and *Use the kitchen's finishes* takes its own ones away. *All* and the *Finishes* tab give
+room's, and *Use the room's finishes* takes its own ones away. *All* and the *Finishes* tab give
 every one the same finish, their own ones of that surface going. A bar counter on end panels has their
 finish apart from its top's (*Bar end panels*); a plan saved before has them in its worktop's. The
 specification lists the finishes of their own. With a texture chosen a colour does one of two things, as the switch over them
@@ -508,18 +574,21 @@ have the recoloured texture too.
 | Mouse, in 3D and on the plan | |
 |---|---|
 | drag a unit | move it along the walls (see *Placing a unit*) |
-| drag something from *Add units* | put a new one in the room |
+| drag something from *Add to the room* | put a new one in the room |
 | click a unit, a table, a bench, a chair, a bar counter, a stool or anything in a wall | select it |
 | click a face on an elevation | select what it is of |
 | drag the ● at a selected unit's edge (plan) | its width, snapping to the widths it comes in; any in 10 mm steps with `Alt` |
 | drag the ✥ over an island | move the whole island, in 50 mm cells |
 | drag a table, a bench or a bar counter | move it over the floor, a table with its chairs and a counter with its stools, in 50 mm cells, up to what is in its way |
+| drag the furniture of a bathroom, a living room or a bedroom | move it over the floor, or over the walls where it hangs |
+| drag a wall, a corner or a *+* (plan, *Room* tab) | change the shape of the room |
 | drag a chair or a stool | move it on its own, in 50 mm cells, up to what is in its way |
 | drag a door, an arch, a window, a radiator or the riser | slide it along its wall |
 | drag a socket or a switch | move it along its wall or onto another; in 3D up and down too |
-| drag an open shelf or a utensil rail (3D) | move it along the wall, and up and down |
+| drag an open shelf, a utensil rail or furniture that hangs (3D) | move it along the wall, and up and down |
 | drag a small appliance | move it over the worktops, the tables and the shelves |
-| click the wall unit selected again (plan) | select the one hanging under it |
+| click the wall unit or the furniture selected again (plan) | select what is under it |
+| click a wall (3D, *Room* tab) | select it, for its length and its corners |
 | drag the room (3D), right-drag, scroll | turn, pan, zoom |
 | drag the paper, scroll (plan) | pan, zoom |
 | double-click a surface (3D) | its finishes |
@@ -528,11 +597,12 @@ have the recoloured texture too.
 | Keys | |
 |---|---|
 | `←` `→` | move the selected unit or opening 50 mm along its wall, 10 mm with `Alt` |
-| arrows | move a table, a bench, a chair, a bar counter, a stool or a unit standing free over the floor, a small appliance over what it stands on |
+| arrows | move furniture or a unit standing free over the floor, a small appliance over what it stands on, a wall or a corner of the room (plan) |
 | `⇧` + `←` `→` | the selected unit's next width down or up |
-| `⇧` + `↑` `↓` | hang the selected shelf, rail, socket or switch higher or lower; on the elevations `↑` `↓` alone |
-| `R` | turn what is selected 90°: a unit, its whole island, a table with its chairs, a counter with its stools, a bench, a chair, a stool, a small appliance |
-| `D` | duplicate the unit or the small appliance; one more chair at the table, one more stool at the counter |
+| `⇧` + `↑` `↓` | hang the selected shelf, rail, furniture, socket or switch higher or lower; on the elevations `↑` `↓` alone |
+| `R` | turn what is selected 90°: a unit, its whole island, a table with its chairs, a counter with its stools, a bench, a chair, a stool, a small appliance, a thing of furniture |
+| `⇧` + `R` | turn the furniture of a bathroom, a living room or a bedroom 15° (`rules.turn` in `furniture.yaml`) |
+| `D` | duplicate the unit, the furniture or the small appliance; one more chair at the table, one more stool at the counter |
 | `⌫` | delete what is selected |
 | `⌘Z`, `⇧⌘Z` | undo, redo (Ctrl on Windows and Linux) |
 | `Esc` | cancel a drag, close a board, clear the selection |
@@ -542,16 +612,17 @@ about, or to see the work triangle on the plan.
 
 ## Saved files
 
-**Export** writes into `output/<plan name>/`, the plan as it is once every change asked for is made:
+**Export** writes into `output/<plan name>/`, for a room other than a kitchen `output/<plan name>.<its id>/`
+(`output/home.bedroom/`), the plan as it is once every change asked for is made:
 the project's documents, the model, the drawings and the plan file as they come checked, the point cloud
 when asked for. The dialog closes when the files are saved; opened again, it lists them. The *Open* button reads a plan file
-back. The plan you are working on is also kept in the browser's own storage, and is there when you open
-the planner again; *New* starts another. If a newer planner cannot open the plan kept there, it says why
+back. The plan you are working on is also kept in the browser's own storage, one for each kind of room, and is
+there when you open the planner again; *New* starts another. If a newer planner cannot open the plan kept there, it says why
 and offers it as a file.
 
 | File | What |
 |---|---|
-| `<name>.kitchen.json` | the plan as JSON: what it plans (`space`), room, layout, finishes, the runs (each unit's kind, width, `at`: where it starts along its wall from the wall's start, its right corner as seen from the room, metres, and `model`: its appliance's; `free: true` on an island's run of one unit placed freely), the tables with their models and `chairs`, the benches, the bar counters (`kind: "bar"`) with their models and `chairs`, their stools, the small appliances (`kind: "small"`) with their models. An opening's `offset` is from the wall's start too, whatever `measure_from` says |
+| `<name>.kitchen.json`, `.bathroom.json`, `.living_room.json`, `.bedroom.json` | the plan as JSON: what it plans (`space`), room, layout, finishes, the runs (each unit's kind, width, `at`: where it starts along its wall from the wall's start, its right corner as seen from the room, metres, and `model`: its appliance's; `free: true` on an island's run of one unit placed freely), the tables with their models and `chairs`, the benches, the bar counters (`kind: "bar"`) with their models and `chairs`, their stools, the small appliances (`kind: "small"`) with their models, the furniture of the other rooms (`kind: "piece"`, `model`: its id in `furniture.yaml`, `x` and `y` its middle, metres, `angle` the way its back runs, degrees). An opening's `offset` is from the wall's start too, whatever `measure_from` says |
 | `<name>.glb` | the 3D model, glTF 2.0, y up, metres. Its nodes are named `<part> (<class>)`, and each node's extras hold the class key and id. Textures are embedded and tile at their real size |
 | `<name>_plan.pdf`, `<name>_elevations.pdf`, `<name>_specification.pdf` | the project's documents to print: the plan on an A3 sheet and each wall's elevation on one of its own, at the largest scale of the GOST 2.302 series that fits (all the walls at one), with the rows of sizes from the corner; the specification on A4: the room; each unit with what it holds (its appliance, and the one it holds besides, such as an oven under a hob), its wall (both, for a corner unit against two; for a unit placed freely, the wall it stands at; *Island* or *Placed freely* off the walls), its distance from the corner (less than nothing for one that runs past the wall's end), how far off the wall it stands and its sizes, an open shelf as high as its board; what stands in the walls; the sockets and switches by their middles, along the wall and above the floor; each table, bench and bar counter as it is now, its shape, sizes, legs and chairs or stools; each small appliance, its sizes and what it stands on; the finishes. Each sheet has a title block: the plan's name, the sheet, its scale, the corner the sizes are from, the day it was made. The sheets and scales are `documents` in `catalog/kitchen.yaml` |
 | `<name>_plan.svg`, `<name>_wall_<A…>.svg` | the plan and the elevations, 1 unit = 1 mm |
@@ -560,14 +631,23 @@ and offers it as a file.
 
 What is left out of a plan file is as it comes: a unit's `depth`, `height` and `gap` (how far its back is
 off the wall), the `bottom` of an open shelf or a rail (how high its board or the ends of its hooks hang, metres), a small appliance's `width`, `depth`, `height` and `level` (how high the top it stands on is, metres; left out, the lowest there with room for it), a table's `shape`, `width` and `depth`, a bar counter's `width`, `depth`, `height`, `side` (an L-shaped one's other arm), `legs` (how many) and `leg` (their kind, an id of `bar.legs` in `kitchen.yaml`), a door's `hinge` (`"end"`: at the end of its
-opening along the wall, else at its start) and `swing` (`"out"`: out of the room, else into it), a recess's
+opening along the wall, else at its start), a thing of furniture's `width`, `depth`, `height`, `level` (how high what hangs is, metres), `side`, `shape` and `mirror` (`true`), and a door's `swing` (`"out"`: out of the room, else into it), a recess's
 `depth` (how deep it goes into the wall, metres; a recess is the opening `kind: "niche"`). A socket's or a
 switch's `height` is more than 0, its `gangs` lists what is in its frame (`["socket", "switch"]`: from the left as
 seen from the room; its `kind` is one of them; left out, as many of its own kind as its width holds squares of its
 height, 100 at most) and `upright` (`true`) has them one under another, from the top. A finish
 is a `texture`, a `colour`, or both for a recoloured texture. A unit, a table, a bench or a bar counter
 with finishes of its own has them as `finishes`, by surface (`fronts`, `wall_fronts`, `worktop`, `table`,
-`panels`), over the plan's.
+`panels`, and the furniture's `wood`, `upholstery`, `bedding`, `rug`), over the plan's.
+
+A room of a ready shape has `room.shape` and its `sizes`; one of its own has the shape `"custom"` and
+`room.outline`, its corners as `{"x": …, "y": …}` in metres, counter-clockwise, wall A from the first to the
+second. This is the room of a slanted 5 by 4 m study (`openings` left out):
+
+```json
+"room": {"shape": "custom", "sizes": {}, "height": 2.7,
+  "outline": [{"x": 0, "y": 0}, {"x": 5, "y": 0}, {"x": 4.2, "y": 4}, {"x": 0, "y": 4}]}
+```
 
 A table's `chairs` lists where each chair stands in the table's own frame, so that they move and turn
 with it: `x` along the table's width and `y` across it from its middle, metres, and `facing`, the way
@@ -615,6 +695,20 @@ microwaves are built into a wall cabinet or above the oven in a tall column.
 |   |   |   |   | 29 | rail |
 |   |   |   |   | 30 | small |
 
+The furniture of the other rooms has classes of its own:
+
+| id | key | id | key | id | key |
+|---|---|---|---|---|---|
+| 31 | bath | 38 | heater | 45 | sofa |
+| 32 | shower | 39 | towel_rail | 46 | armchair |
+| 33 | washbasin | 40 | mirror | 47 | tv |
+| 34 | toilet | 41 | cabinet | 48 | lamp |
+| 35 | bidet | 42 | wardrobe | 49 | rug |
+| 36 | dryer | 43 | shelf | 50 | plant |
+| 37 | basket | 44 | bed | 51 | picture |
+
+Their washing machines, desks and desk chairs have the kitchen's: washer, table, chair.
+
 In a block of both, each piece of the frame has the class of what is in it, a socket's or a switch's.
 
 ## The catalog
@@ -631,10 +725,11 @@ include the catalog's standard worktop height.
 | `kitchen.yaml` | standard dimensions: plinth, carcass, worktop, wall cabinets, tall units, handles, fillers, hood, chairs (and how far one pushed in stands under the table, half its depth at most), the tables' legs, the corner bench and the table that comes with it; a bar counter (`bar`): its top, the kinds of leg, the brackets at a wall and the stools; a utensil rail (`rail`); the sizes a thing can be given by hand (`sizes`, with `corner_front`: how much longer a corner unit's arm is than the unit is deep). How the planner arranges (preferred module width, island lengths, the units and the table it places); how things move by hand (`edit`: the grid, the fine grid with `Alt`, the magnet in pixels, how far from the walls' units a dropped unit stands free); and the planning rules with their sources |
 | `modules.yaml` | the units: their row (base, tall, freestanding, wall), fronts, the corner shape of a corner unit (`corner`: blind, l or diagonal), the appliance each holds and the models of it it takes (the first it comes with), what else it holds (an oven under a hob), the widths it comes in, the wall unit the arrangement hangs above it |
 | `appliances.yaml` | the models of each appliance kind with their sizes, and the kitchen work zone of each kind; the tables with their shape (one of each shape at least) and the chairs each comes with; the corner benches; the bar counters with their shape (one of each at least), sizes, stools and legs; the small appliances with their shape, sizes, material and the air each wants. Without bar counters or small appliances the planner offers none |
-| `spaces.yaml` | the kinds of room in the switcher, and which of them the planner plans |
+| `spaces.yaml` | the kinds of room in the switcher; for each but the kitchen the sizes and openings a new one has, its finishes, what it is not complete without (`wants`), and what *Arrange* puts in it, in which order and by what (`furnish`) |
+| `furniture.yaml` | the furniture of those rooms: each thing's form, sizes and limits, whether it stands, hangs or lies, whether its back goes to a wall, the finishes it takes, the floor it wants free (`clear`), and the rooms that offer it; the headings of the list; `rules`: a socket's distance from a bath, how near a wall draws a thing to it, how far `⇧` `R` turns. Without this file the planner plans kitchens alone |
 | `materials.yaml` | fixed materials (carcass, steel, glass…), the finished surfaces with their defaults, the plain colour palette |
 | `textures.yaml`, `textures/` | the textures: what each is for, the real size one tile covers, source (a web address), author, licence |
-| `rooms.yaml` | the room shapes with their sizes, defaults and ranges; what stands in walls, how far off the wall, how deep a recess goes, and what it keeps clear; the sockets and switches, and the blocks of them (`blocks`: how far apart they are in a frame, how many one takes, the ready ones); `plan_cut`, the height the plan is drawn at. Without sockets and switches the planner offers none |
+| `rooms.yaml` | the room shapes with their sizes, defaults and ranges; what a custom shape may be (`free`: how many corners, the least wall and angle, how far across); what stands in walls, how far off the wall, how deep a recess goes, and what it keeps clear; the sockets and switches, and the blocks of them (`blocks`: how far apart they are in a frame, how many one takes, the ready ones); `plan_cut`, the height the plan is drawn at. Without sockets and switches the planner offers none |
 | `classes.yaml` | the point classes |
 
 ## Planning rules
@@ -709,6 +804,17 @@ edited it. Their numbers are in `kitchen.yaml`, `rules`.
   - 180 mm or more over an open shelf's board, shelves put over one another 300 mm apart;
   - a utensil rail 450 mm over the worktop to its top.
 
+The furniture of the other rooms goes by `furniture.yaml`. In one place with another thing, outside the room, in
+a door's swing or hung on no wall a thing is an error; the rest is advice, given as warnings:
+- **Clear floor**: 550 mm before a toilet and 200 mm at its sides (NKBA: 530 mm, and 380 mm from its middle);
+  550 mm before a bath, 600 mm before a basin; 600 mm round a bed, at one side of a narrow one; 800 mm before hinged wardrobe doors,
+  600 mm before sliding ones, 700 mm before drawers; 350 mm before a sofa. What a hand moves aside, a chair or
+  a pouffe, takes none of it.
+- **Water**: a socket or a switch 600 mm along the floor from a bath or a shower, up to 2250 mm high (GOST R
+  50571.7.701). A Russian standard; where you build, the local wiring rules decide.
+- **Windows**: nothing higher than the sill before a window.
+- **What a room needs**: a bathroom a bath or a shower and a basin, a bedroom a bed, a living room a seat.
+
 Sources:
 - [NKBA Kitchen Planning Guidelines](https://kb.nkba.org/uploads/2022/05/Kitchen-Planning-Guidelines.pdf)
 - [IKEA METOD sizes](https://www.ikea.com/sa/en/rooms/kitchen/how-to/how-to-choose-kitchen-cabinets-and-cabinet-interiors-pubde8f91e0)
@@ -743,6 +849,15 @@ Sources:
   [fitting breakfast bar legs, Worktop Express](https://www.worktop-express.co.uk/install-breakfast-bar-legs-kitchen-worksurfaces/);
   [bar brackets](https://productcenter.ru/products/69836/barnyie-kronshtieiny-mietallichieskiie) (in Russian);
   [a shelf over a radiator, Homes & Gardens](https://www.homesandgardens.com/uk/solved/are-shelves-over-radiators-a-good-idea)
+- bathrooms: [clearances of the NKBA, Supply House Times](https://supplyht.com/articles/92491-nkba-placement-of-bath-fixtures);
+  [a field guide to baths, Journal of Light Construction](https://www.jlconline.com/how-to/interiors/baths/baths-field-guide);
+  [GOST R 50571.7.701, electrics near a bath](https://meganorm.ru/Data1/6/6049/index.htm) (in Russian)
+- bedrooms: [clearances, Homes & Gardens](https://www.homesandgardens.com/interior-design/bedrooms/an-expert-guide-to-bedroom-clearances-measurements-and-spacing);
+  [sizes of bedrooms, Houzz](https://www.houzz.com.sg/ideabooks/109239110)
+- living rooms: [clearances, Homes & Gardens](https://www.homesandgardens.com/interior-design/living-rooms/a-guide-to-living-room-clearances-measurements-and-spacing)
+- drawing a room by its corners: [adding corners, magicplan](https://help.magicplan.app/add-corners);
+  [walls, Live Home 3D](https://www.livehome3d.com/support/help/mac/en/working-with-objects-walls);
+  [a room that is not square from its walls and a diagonal, Sweet Home 3D forum](https://www.sweethome3d.com/support/forum/viewtopic.php?p=7775)
 - bar stools: [seat sizes and heights, WebstaurantStore](https://www.webstaurantstore.com/article/1045/bar-stool-dimensions.html);
   [the room each takes, Wayfair](https://www.wayfair.com/sca/ideas-and-advice/guides/bar-stool-dimensions-how-to-choose-the-right-ones-T494);
   the knee room is NKBA's (above)
@@ -796,13 +911,18 @@ go vet ./... && go test ./...
 | `internal/scene` | the plan in 3D: objects of one class each, meshes per material, UVs in metres |
 | `internal/export` | GLB, the point cloud (PLY, XYZ), the drawings (SVG) and the project's documents (PDF); an elevation is the scene's faces seen from the room, a round surface (a round leg, the curve of a counter's top) as one face round it |
 | `internal/pdf` | a PDF writer of its own: pages in mm, the IBM Plex fonts embedded as subsets, the planner's SVG drawings put on a page as vectors |
-| `internal/server` | the API and the page (`web/`, embedded into the binary): `edit.js` is where things may go, `session.js` the line of changes the server answers, `edits.js` what a person does to a plan, `hands.js` the pointer, the same in 3D and on the plan |
+| `internal/server` | the API and the page (`web/`, embedded into the binary): `edit.js` is where things may go, `session.js` the line of changes the server answers, `edits.js` what a person does to a plan, `outline.js` the corners and walls of a room changed by hand, `hands.js` the pointer, the same in 3D and on the plan |
 | `internal/texture` | a texture's image, recoloured or as it is |
 | `internal/geom` | plane geometry |
 
 The tests cover:
 - the catalog and its errors;
 - every room shape with every layout, the island, and the wall units and the hood the arrangement hangs;
+- rooms of any shape: each kind of room arranged in slanted, L-shaped and triangular ones, corners the
+  planner does not take, what goes along with a wall that moves, turns, is split or goes (`/api/refit`), and
+  the page's changes of an outline against the server (`testdata/room.test.mjs`);
+- the furniture of the other rooms: each rule, each thing of the list put into its room, its place on the
+  floor on the page against the server's, dragging, hanging, turning and resizing it in a slanted room;
 - refused plans, and every way a hand-placed unit can break a rule (past the wall's end, onto a
   neighbour, in front of a window, into a tall unit, a hood away from the hob);
 - the chairs: the ones a model comes with, chairs set by hand moving and turning with their table, a
@@ -836,11 +956,12 @@ The tests cover:
 - plans saved by earlier versions (`testdata/saves`): each opens as it was saved and is worked on with all
   there is now;
 - the size field (`testdata/dom.test.mjs`): what is typed is taken, or stays with the reason;
-- the GLB checked against the glTF 2.0 structure;
+- every face of every unit and thing of furniture turned outwards; the GLB checked against the glTF 2.0
+  structure;
 - the point cloud, its determinism and its classes, and no points on the faces against a wall;
 - the drawings, a door's and a window's own faces on an elevation among them, and a bar counter on the
   elevation of the wall it stands at;
-- the API, including refused requests and files outside the served folders.
+- the API, every kind of room through it in a ready and a custom shape, including refused requests and files outside the served folders.
 
 Releases are built by GitHub Actions when an annotated `v*` tag is pushed (`.github/workflows/release.yml`):
 the tests, then archives for macOS (one universal binary), Windows and Linux with the catalog, published

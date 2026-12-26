@@ -1,10 +1,12 @@
 // Moving things by hand, the same in the 3D view and on the plan: a press on a thing selects it, a drag moves it by
 // the placing rules (edit.js) and shows where it would stand, a thing taken from the tray is put down where it is
 // dropped. A view (viewer.js, plan.js) turns the pointer into a point of the room and draws the preview.
-import { at, carriedOn, carry, dragged, keyOf, local, refused, sameWidth, together, track } from "./edit.js";
+import { at, carriedOn, carry, dragged, keyOf, local, refused, sameWidth, together, track, turned } from "./edit.js";
 import { el, mm } from "./dom.js";
 import { SEATS, floorMove, furnish } from "./edits.js";
+import { changed, cornerAdded, cornerIn, cornerTo, split, wallBy, wallIn } from "./outline.js";
 
+const ON_WALL = "Drop it on a wall";
 const LABEL_OVER = 0.05; // m the measures stand over the worktop, or under what hangs on the wall
 
 // carriedPreview is what a view draws of a thing of the plan moved from where it stands to a frame (Layout.frameAt).
@@ -30,6 +32,14 @@ function movedTo(lay, ref, line, s0, unit) {
 
 // measured are the free stretches either side of something at a line, so far into the room.
 const measured = (line, labels, t) => labels.map(({ s, length }) => ({ at: at(line, s, t), out: line.normal, text: String(mm(length)) }));
+
+// wallLabels are the measures of something on a wall (from a start at, so wide, its bottom level high, its middle at mid): to
+// the wall's ends, and in 3D under it to the floor. plateLabels are those of a socket or a switch (Layout.plateAt).
+function wallLabels({ line, labels, at: from, width, level, mid }) {
+  const up = measured(line, [{ s: from + width / 2, length: level }], 0).map((label) => ({ ...label, z: level - LABEL_OVER, only: "scene" }));
+  return { labels: [...measured(line, labels, 0), ...up], labelZ: mid };
+}
+const plateLabels = ({ line, labels, opening: { offset, width, height, sill } }) => wallLabels({ line, labels, at: offset, width, level: sill, mid: sill + height / 2 });
 
 // A queued refusal may arrive after a click, a key release or another move. Only the
 // current request can mark obstacles. A drag takes over the marks until its next frame.
@@ -84,6 +94,12 @@ export class Hands {
     return this.app.moves.preview(view, { ...drawing, ghost: true }, placed);
   }
 
+  // reshape shows the room in another outline while a length or an angle of it is typed: how is as Edits.reshape has it.
+  reshape(view, ref, how) {
+    const placed = changed(this.lay, how(this.lay, ref));
+    return this.app.moves.preview(view, placed.drawing, placed);
+  }
+
   // begin starts what a press (e) does by hand (go) and says whether it is taken: one at a time, and on the plan as
   // the page shows it. With a change not answered yet (a drop shown where the plan does not have it yet) it waits for
   // the answer, then goes when wait (a promise of why not: Session.run, settled) says it may; let go meanwhile it is a
@@ -113,14 +129,17 @@ export class Hands {
   // what is asked is answered (its reference followed, Session.run), by the point it was pressed at.
   press(e, view, ref, point) {
     if (this.app.still(view)) return false;
-    const width = ref.type === "width"; // the grip of a unit's width goes where its unit goes
-    const wait = () => this.app.session.run({ refs: [width ? { ...ref, type: "module" } : ref], change: (spec, lay, now) => { ref = width ? { ...now, type: "width" } : now; } });
+    const { type } = ref, of = { width: "module", split: "wall" }[type]; // a grip goes where what it is of goes: a unit, a wall
+    const wait = () => this.app.session.run({ refs: [of ? { ...ref, type: of } : ref], change: (spec, lay, now) => { ref = { ...now, type }; } });
     return this.begin(e, wait, () => {
-      if (ref.type === "module") this.unit(e, view, ref, point);
+      if (type === "corner" || type === "wall" || type === "split") this.outline(e, view, ref, point);
+      else if (ref.type === "module") this.unit(e, view, ref, point);
       else if (this.lay.small(ref)) this.appliance(e, view, ref, point);
       else if (ref.type === "width") this.width(e, view, ref, point);
       else if (ref.type === "opening" && this.lay.plate(this.lay.spec.room.openings[ref.index])) this.plate(e, view, ref, point);
       else if (ref.type === "opening") this.opening(e, view, ref, point);
+      else if (this.lay.hangs(ref)) this.hung(e, view, ref, point);
+      else if (this.lay.thingOf(ref)) this.thing(e, view, ref, point);
       else this.piece(e, view, ref, point);
     });
   }
@@ -175,7 +194,7 @@ export class Hands {
     const drag = { module, from: ref, grab: s - own.s0, behind: own.unit.front - t, taken: { key: line.key, t }, height: point.z ?? 0, over: (point.z ?? 0) - own.unit.z0, line: lay.alone(ref.run) ? null : line };
     let placed = null;
     this.follow(e, {
-      click: () => this.app.select(view.next?.(e, ref) || ref),
+      click: () => this.clicked(e, view, ref),
       start: () => this.app.select(ref),
       move: (ev) => { placed = this.aim(view, lay, drag, ev) || placed; return placed; },
       drop: () => this.land(view, placed, () => this.app.edits.drop(placed, ref)),
@@ -258,7 +277,7 @@ export class Hands {
     const pick = () => { if (ref.type !== "run") this.app.select(ref); };
     let placed = null;
     this.follow(e, {
-      click: pick,
+      click: () => (ref.type === "item" ? this.clicked(e, view, ref) : pick()),
       start: pick,
       move: (ev) => {
         const now = view.planPoint(ev.clientX, ev.clientY, height);
@@ -275,14 +294,74 @@ export class Hands {
     });
   }
 
+  // clicked selects a thing clicked in a view, or with it selected already the next of those over one another there (next).
+  clicked(e, view, ref) { this.app.select(view.next?.(e, ref) || ref); }
+
+  // thing follows a press on a thing of furniture that stands or lies on the floor, by the point it was taken at: over the
+  // floor as piece does, its back to the wall it is brought near, turning to it (Layout.draggedThing).
+  thing(e, view, ref, point) {
+    const { lay } = this, item = lay.thingOf(ref), height = point.z ?? 0, start = view.planPoint(e.clientX, e.clientY, height), own = lay.frameAt(ref), drag = lay.heldThing(item);
+    const by = (p) => ({ x: p.x - item.x, y: p.y - item.y });
+    let placed = null;
+    this.follow(e, {
+      click: () => this.clicked(e, view, ref),
+      start: () => this.app.select(ref),
+      move: (ev) => {
+        const now = view.planPoint(ev.clientX, ev.clientY, height);
+        if (!now || !start) return placed;
+        const scale = view.metresPerPixel(now, height), to = lay.draggedThing(item, { x: item.x + now.x - start.x, y: item.y + now.y - start.y }, drag, scale, ev.altKey, ref.item);
+        placed = floorMove(lay, ref, by(to.at), { aim: by(to.aim), magnet: lay.magnetAt(scale, ev.altKey), turn: turned(to.angle - (item.angle || 0)), lined: to.lined });
+        view.preview(carriedPreview(lay, ref, { ...own, x: own.x + placed.by.x, y: own.y + placed.by.y, angle: own.angle + placed.turn }, placed.ok));
+        return placed;
+      },
+      drop: () => (placed && (placed.by.x || placed.by.y || placed.turn) ? this.land(view, placed, () => this.app.edits.shift(ref, placed.by, placed.turn)) : view.clearPreview()),
+      clear: () => view.clearPreview(),
+    });
+  }
+
+  // hung follows a press on a thing of furniture that hangs, by the point it was taken at: along its wall and onto any
+  // other, in 3D up and down it too (Layout.hangAt).
+  hung(e, view, ref, point) {
+    const { lay } = this, item = lay.thingOf(ref), { line, s } = lay.hungAt(ref.item), { width, height, level } = lay.furniture(item);
+    const held = this.grasp(view, e, point, line, s + width / 2, level + height / 2);
+    let placed = null;
+    this.follow(e, {
+      click: () => this.clicked(e, view, ref),
+      start: () => this.app.select(ref),
+      move: (ev) => {
+        const on = this.onWall(view, lay, held, ev);
+        placed = on ? lay.hangAt(item, ref.item, on.line, on.to, on.scale, ev.altKey) : placed;
+        if (placed) view.preview({ ...carriedPreview(lay, ref, placed.frame, placed.ok), ...wallLabels(placed) });
+        return placed;
+      },
+      drop: () => this.land(view, placed, () => this.app.edits.hang(ref, placed.item)),
+      clear: () => view.clearPreview(),
+    });
+  }
+
+  // grasp is how a press holds something on a wall, its middle so far along it (s) and up (z). It is read as the moves are:
+  // in 3D on the plane of its wall, however deep in a recess or far out of the wall it was taken; on the plan from the wall
+  // it hangs on, where it is drawn off it. onWall is where the pointer has something held so: the wall there (View.wallUnder),
+  // its middle along it and up (no z on the plan) and how much of the wall a pixel covers; null over none.
+  grasp(view, e, point, line, s, z) {
+    const own = at(line, s), on = view.flat ? null : view.wallPoint(e.clientX, e.clientY, line, 0) || point;
+    return on ? { s: local(line, on).s - s, z: on.z - z } : { s: 0, z: 0, off: { x: point.x - own.x, y: point.y - own.y } };
+  }
+  onWall(view, lay, held, ev) {
+    const on = view.wallUnder(ev.clientX, ev.clientY, lay, held.off);
+    if (!on) return null;
+    const { line, point } = on;
+    return { line, to: { s: local(line, point).s - held.s, z: point.z === undefined ? undefined : point.z - held.z }, scale: view.metresPerPixel(point, point.z ?? 0) };
+  }
+
   // appliance follows a press on a small appliance, by the point it was taken at (held).
   appliance(e, view, ref, point) {
-    const { lay } = this, item = lay.spec.items[ref.item], own = lay.frameAt(ref), pick = () => this.app.select(ref);
+    const { lay } = this, item = lay.spec.items[ref.item], own = lay.frameAt(ref);
     const held = { x: point.x - own.x, y: point.y - own.y, z: (point.z ?? own.z) - own.z };
     let placed = null;
     this.follow(e, {
-      click: pick,
-      start: pick,
+      click: () => this.clicked(e, view, ref),
+      start: () => this.app.select(ref),
       move: (ev) => {
         placed = this.atop(view, lay, item, held, ev, ref.item) || placed;
         if (placed) view.preview(carriedPreview(lay, ref, placed.frame, placed.ok));
@@ -316,20 +395,18 @@ export class Hands {
     return near?.on ? near : put(read(0));
   }
 
-  // plate follows a press on a socket or a switch, by the point it was taken at: along its wall and onto any other the
-  // pointer is over (plated), in 3D up and down it too. Where it is held is read as the moves are: in 3D on the plane of
-  // its wall, however deep in a recess it is; on the plan from the wall it hangs on, where it is drawn off it.
+  // plate follows a press on a socket or a switch, by the point it was taken at (grasp): along its wall and onto any other
+  // the pointer is over (plated), in 3D up and down it too.
   plate(e, view, ref, point) {
     const { lay } = this, opening = lay.spec.room.openings[ref.index], pick = () => this.app.select(ref);
-    const line = lay.walls[opening.wall], middle = opening.offset + opening.width / 2, own = at(line, middle), on = view.flat ? null : view.wallPoint(e.clientX, e.clientY, line, 0) || point;
-    const held = on ? { s: local(line, on).s - middle, z: on.z - opening.sill - opening.height / 2 } : { s: 0, z: 0, off: { x: point.x - own.x, y: point.y - own.y } };
+    const held = this.grasp(view, e, point, lay.walls[opening.wall], opening.offset + opening.width / 2, opening.sill + opening.height / 2);
     let placed = null;
     this.follow(e, {
       click: pick,
       start: pick,
       move: (ev) => {
         placed = this.plated(view, lay, opening, ref.index, held, ev) || placed;
-        if (placed) view.preview({ ...carriedPreview(lay, ref, lay.openingFrame(placed.opening), true), ...this.plateLabels(placed) });
+        if (placed) view.preview({ ...carriedPreview(lay, ref, lay.openingFrame(placed.opening), true), ...plateLabels(placed) });
         return placed;
       },
       drop: () => this.land(view, placed, () => { const { wall, offset, sill } = placed.opening; return this.app.edits.opening(ref, (o) => Object.assign(o, { wall, offset, sill })); }),
@@ -338,17 +415,10 @@ export class Hands {
   }
 
   // plated is where a socket or a switch (index: its place in the plan, -1 for a new one) goes for the pointer over a
-  // view, held so far from its middle (along the wall and up; off, on the plan): on the wall there (View.wallUnder, Layout.plateAt), null over none. plateLabels are
-  // its measures: to the wall's ends, and under it to the floor.
+  // view, held so (grasp): on the wall there (onWall, Layout.plateAt), null over none.
   plated(view, lay, opening, index, held, ev) {
-    const on = view.wallUnder(ev.clientX, ev.clientY, lay, held.off);
-    if (!on) return null;
-    const { line, point } = on, z = point.z === undefined ? undefined : point.z - held.z;
-    return lay.plateAt(opening, index, line, { s: local(line, point).s - held.s, z }, view.metresPerPixel(point, point.z ?? 0), ev.altKey);
-  }
-  plateLabels({ line, labels, opening: { offset, width, height, sill } }) {
-    const up = measured(line, [{ s: offset + width / 2, length: sill }], 0).map((label) => ({ ...label, z: sill - LABEL_OVER, only: "scene" }));
-    return { labels: [...measured(line, labels, 0), ...up], labelZ: sill + height / 2 };
+    const on = this.onWall(view, lay, held, ev);
+    return on && lay.plateAt(opening, index, on.line, on.to, on.scale, ev.altKey);
   }
 
   // opening follows a press on a door, an arch, a window, a radiator or the riser: it slides along its wall, the
@@ -373,10 +443,37 @@ export class Hands {
     });
   }
 
+  // ---- The shape of the room -------------------------------------------------------------------------------------
+
+  // outline follows a press on a corner of the room, a wall, or the grip that gives a wall one more corner (split), on the
+  // plan, by the point it was taken at: a corner in line and square with its neighbours or on the room's grid (cornerIn), a
+  // wall in or out (wallIn), Alt for the fine grid. A click on the grip puts the corner where it is.
+  outline(e, view, ref, point) {
+    const { lay } = this, { edits } = this.app, { type, index } = ref, line = lay.walls[index];
+    const s = type === "split" ? lay.splitSpot(index, line.length / 2) : null, more = s !== null;
+    const outline = more ? cornerAdded(lay.outline, index, s).outline : lay.outline, k = more ? index + 1 : index, own = outline[k], off = { x: point.x - own.x, y: point.y - own.y };
+    let placed = null, to = null;
+    this.follow(e, {
+      click: () => (more ? this.app.tell(edits.split(ref, s)) : this.app.select(ref)),
+      start: () => { if (!more) this.app.select(ref); },
+      move: (ev) => {
+        const now = view.planPoint(ev.clientX, ev.clientY), magnet = lay.magnetAt(view.metresPerPixel(), ev.altKey), cell = (v) => lay.cell(v, ev.altKey);
+        if (type === "wall") to = wallIn(outline, index, local(line, now).t - local(line, point).t, magnet, cell);
+        else to = cornerIn(outline, k, { x: now.x - off.x, y: now.y - off.y }, magnet, cell);
+        placed = changed(lay, more ? split(lay, index, s, to) : type === "wall" ? wallBy(outline, index, to) : cornerTo(outline, k, to));
+        view.preview(placed.drawing);
+        return placed;
+      },
+      drop: () => this.land(view, placed, () => (more ? edits.split(ref, s, to)
+        : edits.reshape(ref, (now, at) => (type === "wall" ? wallBy(now.outline, at.index, to) : cornerTo(now.outline, at.index, to))))),
+      clear: () => view.clearPreview(),
+    });
+  }
+
   // ---- The tray ------------------------------------------------------------------------------------------------
 
   // take follows something new from the tray: what is {name, module} for a unit, {name, kind, model, table} for
-  // furniture or a small appliance (edits.js, furnish), {name, plate, gangs} for a socket or a switch (its kind; what is in a block's frame), {name, chair} for a chair (chair: "dining", what it goes with) or a stool ("bar").
+  // furniture, a small appliance or a thing of furniture.yaml (kind: "piece"; edits.js, furnish), {name, plate, gangs} for a socket or a switch (its kind; what is in a block's frame), {name, chair} for a chair (chair: "dining", what it goes with) or a stool ("bar").
   // Dropped on a wall or the floor in 3D or on the plan it goes there; a click (add) puts it where there is room. Like a
   // press on a thing, one at a time, on the plan as the page shows it (begin).
   take(e, what, add) {
@@ -416,8 +513,8 @@ export class Hands {
       const opening = edits.openingOf(plate, gangs, lay);
       return { drag: {}, put: ({ opening: { wall, offset, sill } }) => edits.addOpening(plate, { wall, offset, sill }, gangs), aim: (view, ev) => {
         const placed = this.plated(view, lay, opening, -1, { s: 0, z: 0 }, ev);
-        view.preview(placed && { ok: true, ghost: true, moves: [], shapes: [lay.openingShape(placed.opening)], ...this.plateLabels(placed) });
-        return placed || refused("Drop it on a wall");
+        view.preview(placed && { ok: true, ghost: true, moves: [], shapes: [lay.openingShape(placed.opening)], ...plateLabels(placed) });
+        return placed || refused(ON_WALL);
       } };
     }
     if (module) {
@@ -425,8 +522,8 @@ export class Hands {
       return { drag, aim: (view, ev) => this.aim(view, lay, drag, ev), put: (placed) => edits.drop(placed, null) };
     }
     // Furniture is put down by the pieces it is of, all of them.
-    const show = (view, placed, pieces) => {
-      view.preview({ ok: placed.ok, ghost: true, moves: [], shapes: pieces.flatMap((p) => lay.pieceShapes(p)), labels: [] });
+    const show = (view, placed, pieces, more = { labels: [] }) => {
+      view.preview({ ok: placed.ok, ghost: true, moves: [], shapes: pieces.flatMap((p) => lay.pieceShapes(p)), ...more });
       return placed;
     };
     if (what.kind === "small") {
@@ -437,6 +534,21 @@ export class Hands {
       } };
     }
     const floor = (view, ev) => view.planPoint(ev.clientX, ev.clientY, 0);
+    if (what.kind === "piece") {
+      const item = { kind: what.kind, model: what.model, x: 0, y: 0 }, held = lay.heldThing(item, true), put = (placed) => edits.addItems(placed.item);
+      if (lay.furniture(item).stand === "wall") return { drag: {}, put, aim: (view, ev) => {
+        const on = this.onWall(view, lay, { s: 0, z: 0 }, ev), placed = on && lay.hangAt(item, undefined, on.line, on.to, on.scale, ev.altKey);
+        if (placed) return show(view, placed, placed.pieces, wallLabels(placed));
+        view.preview(null);
+        return refused(ON_WALL);
+      } };
+      return { drag: {}, put, aim: (view, ev) => {
+        const point = floor(view, ev);
+        if (!point) return null;
+        const scale = view.metresPerPixel(point, 0), placed = lay.newThing(item, lay.draggedThing(item, point, held, scale, ev.altKey), lay.magnetAt(scale, ev.altKey));
+        return show(view, placed, placed.pieces);
+      } };
+    }
     if (chair) {
       return { drag: {}, put: ({ item, seat }) => edits.addChair(item, seat, chair), aim: (view, ev) => {
         const point = floor(view, ev);
