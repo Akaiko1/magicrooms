@@ -80,6 +80,8 @@ func TestCatalogErrors(t *testing.T) {
 		{"a recess of no depth", RoomsFile, "depth: 0.30, deepest: 1.20}", "depth: 0, deepest: 1.20}", "rooms.yaml: openings.niche: standoff 0, depth 0: "},
 		{"a recess deeper than it may go", RoomsFile, "deepest: 1.20}", "deepest: 0.20}", "rooms.yaml: openings.niche: deepest 0.2: "},
 		{"a window given how deep it may go", RoomsFile, "height: 1.40, sill: 0.90}", "height: 1.40, sill: 0.90, deepest: 1}", "rooms.yaml: openings.window: deepest 1: "},
+		{"a grid for a custom room of no step", RoomsFile, "default: 0.10, min: 0.01, max: 1.0}", "default: 0.10, min: 0, max: 1.0}", "rooms.yaml: shapes[4].free.grid: min 0, "},
+		{"a grid no size typed goes by", RoomsFile, "default: 0.10, min: 0.01, max: 1.0}", "default: 0.0125, min: 0.01, max: 1.0}", "rooms.yaml: shapes[4].free.grid: min 0.01, default 0.0125, "},
 		{"the plan cut over the lowest ceiling", RoomsFile, "plan_cut: 1.2 ", "plan_cut: 2.5 ", "rooms.yaml: plan_cut: 2.5: "},
 		{"a riser given a depth of its own", RoomsFile, "width: 0.10, standoff: 0.02}", "width: 0.10, depth: 0.10, standoff: 0.02}", "rooms.yaml: openings.riser: standoff 0.02, depth 0.1: "},
 		{"an arch's curve higher than the arch", RoomsFile, "rise: 0.45", "rise: 2.45", "rooms.yaml: openings.arch: rise is 2.45"},
@@ -219,6 +221,7 @@ func TestCatalogOfAnEarlierVersion(t *testing.T) {
 			cut("  - {id: 27, key: socket", "")
 		case RoomsFile:
 			cut("plan_cut:", "\n#")
+			cut("      grid: {label: Grid step", "\n")
 			cut("  # A niche, named Recess", "  # A socket and a light switch")
 			cut("  # A socket and a light switch", "")
 		case MaterialsFile:
@@ -239,6 +242,9 @@ func TestCatalogOfAnEarlierVersion(t *testing.T) {
 	}
 	if cat.Bars() || cat.Smalls() || cat.Openings["niche"].Name != "" || len(cat.Plates()) > 0 {
 		t.Errorf("a catalog of an earlier version, with bar counters %v, small appliances %v, a recess %q, plates %v", cat.Bars(), cat.Smalls(), cat.Openings["niche"].Name, cat.Plates())
+	}
+	if i := slices.IndexFunc(cat.Shapes, func(s Shape) bool { return s.Free != nil }); cat.Shapes[i].Free.Grid == nil || cat.Shapes[i].Free.Grid.Default <= 0 {
+		t.Errorf("a custom room of an earlier catalog has the grid %v, want one to switch on", cat.Shapes[i].Free.Grid)
 	}
 	if kitchen, next := cat.Spaces[0], cat.Spaces[1]; cat.Pieces() || len(cat.Spaces) != 2 || !kitchen.Ready || len(kitchen.Shapes) == 0 || slices.Contains(kitchen.Surfaces, "rug") || next.Ready {
 		t.Errorf("the spaces of an earlier version: %+v", cat.Spaces)

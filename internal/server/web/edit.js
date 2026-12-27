@@ -2,16 +2,16 @@
 // puts it there. The plan and the 3D view share it: they turn the pointer into a point of the floor plan and
 // draw what comes back. Plan metres; a line's s runs along it from its start, t into the room.
 
-const EPS = 1e-6;
-const MM = 0.001; // sizes are shown and typed in whole millimetres
+export const EPS = 1e-6;
+export const MM = 0.001; // sizes are shown and typed in whole millimetres
 export const SHOWN = MM / 2; // less is no distance to show, and no other size than the one shown
 const HAIR = 4 * EPS; // how far off what it meets a thing pushed up against it stops: clear of it by the server's reckoning too
 const HERE = { x: 0, y: 0 }; // no move: where a thing stands
 const NEARBY = 48; // the most planes a drag's place near the pointer is looked for on (Layout.nearby): a bound on the work, not a rule
 const REFINED = 4; // the most places held up only further in (Layout.nearby) whose edge is looked for: the same
 // nano is a place to a nanometre: what a sum of lengths leaves past it goes (1.4 - 1.35 coming as 0.04999999999999988),
-// as the plan reads a unit's place at a wall (plan.Analysis.Against).
-const nano = (v) => Math.round(v * 1e9) / 1e9;
+// as the plan reads a unit's place at a wall (plan.Analysis.Against), and no zero is less than nothing.
+export const nano = (v) => Math.round(v * 1e9) / 1e9 + 0;
 const NONE = new Set();
 const ON_NOTHING = "It would stand on nothing there: give it legs, or stand it at a wall or on a unit"; // a bar counter held by none of them
 const LEFT_ON_NOTHING = "A bar counter would stand on nothing then: give it legs first"; // a unit moved from under the one it held up
@@ -38,6 +38,11 @@ export function stays(kind) { return !kind.floor ? HANGS : kind.two_walls ? IN_C
 export const MAJOR = 10; // every so many lines of the floor grid is a darker one, in both views
 
 // ---- What a thing of the plan is called ------------------------------------------------------------------
+
+// letter is what a wall of a number is called (plan.WallName), cornerName what the corner it starts at is, of so many: by the
+// two walls it is of.
+export const letter = (wall) => String.fromCharCode(65 + wall);
+export const cornerName = (corner, walls) => letter((corner + walls - 1) % walls) + letter(corner);
 
 // refOf is the thing of the plan a part of the scene, a check or a group of a drawing belongs to, by the
 // numbers they carry (-1 or none: not that): a unit, a chair, a table or a bench, an opening; null for the
@@ -665,7 +670,7 @@ export class Layout {
   // name is the class of a thing on the plan or in the tray.
   name(ref) {
     if (ref.type === "wall") return `Wall ${this.walls[ref.index].name}`;
-    if (ref.type === "corner") return `Corner ${this.walls.at(ref.index - 1).name}${this.walls[ref.index].name}`; // of the two walls it is of
+    if (ref.type === "corner") return `Corner ${cornerName(ref.index, this.walls.length)}`;
     if (ref.type === "module") return this.kind(this.moduleAt(ref).kind).name;
     if (ref.type === "opening") return this.called[ref.index];
     if (ref.type === "run") return "Island";
@@ -921,20 +926,26 @@ export class Layout {
     const { room } = spec, text = JSON.stringify;
     if (!reshaped) return this.furnished && before.shape === room.shape && text(before.sizes) !== text(room.sizes) ? { spec, was: before } : null;
     const { was = before, to = reshaped.walls } = reshaped;
-    const had = was.outline || this.outline, still = had.length === room.outline.length && had.every((p, i) => Math.hypot(p.x - room.outline[i].x, p.y - room.outline[i].y) < EPS);
-    return still ? null : { spec, was, to };
+    return alike(was.outline || this.outline, room.outline) ? null : { spec, was, to };
   }
 
-  // splitSpot is where a wall takes one more corner, as far along it: the nearest to a wanted place that is through nothing
-  // the wall has whole, an opening, a unit or a thing that hangs there, and as far from its ends as a wall is long at least;
-  // null where it takes none.
-  splitSpot(index, wanted) {
-    const line = this.walls[index], ends = [this.free.wall, line.length - this.free.wall];
-    const whole = [...this.spec.room.openings.filter((o) => o.wall === index).map((o) => ({ lo: o.offset, hi: o.offset + o.width })),
-      ...this.units.flatMap((o) => this.arms(o)).filter((o) => o.line.wall === index).map((o) => ({ lo: o.s0, hi: o.s1 })), ...this.thingsAt(line).filter((p) => p.hangs)];
-    const clear = (s) => s >= ends[0] - EPS && s <= ends[1] + EPS && !whole.some(({ lo, hi }) => s > lo + EPS && s < hi - EPS);
-    return [wanted, ...ends, ...whole.flatMap(({ lo, hi }) => [lo, hi])].filter(clear).sort((a, b) => Math.abs(a - wanted) - Math.abs(b - wanted))[0] ?? null;
+  // handmade says whether what stands in the room was put together by hand: that stays as its walls are changed, while what
+  // the planner arranged gives way to them and is laid out anew.
+  get handmade() { return !!this.spec.edited; }
+
+  // splitting is what a wall leaves for one more corner (outline.js, splitSpot): between which places from its start (ends),
+  // as far from its own as a wall is long at least; what it has whole, each from where to where along it (lo, hi) with its
+  // reference, and through(s), which of those a place is in: an opening, and, put there by hand, a unit, one placed freely
+  // at the wall too (atWalls), or a thing that hangs. parts(s) is which of those a place is in where they give way.
+  splitting(index) {
+    const line = this.walls[index], openings = this.spec.room.openings.flatMap((o, i) => (o.wall === index ? [{ lo: o.offset, hi: o.offset + o.width, ref: { type: "opening", index: i } }] : []));
+    const units = this.atWalls.filter((o) => o.line.wall === index).map((o) => ({ lo: o.s0, hi: o.s1, ref: { type: "module", run: o.run, index: o.index } }));
+    const hung = this.thingsAt(line).filter((p) => p.hangs).map(({ lo, hi, item }) => ({ lo, hi, ref: { type: "item", item } }));
+    const standing = [...units, ...hung], whole = [...openings, ...(this.handmade ? standing : [])], within = (all) => (s) => all.find(({ lo, hi }) => s > lo + EPS && s < hi - EPS);
+    return { ends: [this.free.wall, line.length - this.free.wall], whole, through: within(whole), parts: within(this.handmade ? [] : standing) };
   }
+  // placesAt are places along a wall by their distances from the corner the plan measures from.
+  placesAt(index, distances) { return distances.map((distance) => this.startAt(this.walls[index], distance, 0)); }
 
   // hosts are the places of the recesses of a line's wall an opening (its place, index) could stand in: each that would
   // hold it from its start. guests, of a recess, are the places of the openings of the wall it would hold from theirs, but
@@ -1240,7 +1251,7 @@ export class Layout {
       }
       return this.openingSpot(opening);
     }
-    const stand = this.units.map((o) => this.against(o)).filter(Boolean).flatMap((o) => this.arms(o));
+    const stand = this.atWalls;
     const longest = (of) => this.walls.flatMap((line) => of(line).map(({ lo, hi }) => ({ lo, hi, wall: line.wall }))).reduce((best, s) => (best && best.hi - best.lo >= s.hi - s.lo - EPS ? best : s), null);
     const over = longest((line) => {
       const here = stand.filter((o) => o.line.wall === line.wall), tops = merged(here.filter((o) => o.unit.kind.row === "base").map((o) => ({ lo: o.s0, hi: o.s1 })));
@@ -1986,6 +1997,9 @@ export class Layout {
     const wall = this.wallAt(o.line, o);
     return wall && { ...o, line: wall.line, s0: wall.s, s1: wall.s + o.width };
   }
+
+  // atWalls are the units as they stand at the walls (against), a corner unit of two walls by its arms at both (arms).
+  get atWalls() { return this.units.map((o) => this.against(o)).filter(Boolean).flatMap((o) => this.arms(o)); }
 
   // ---- Units placed freely --------------------------------------------------------------------------------------
 
@@ -3533,9 +3547,9 @@ export class Layout {
     return ref.type === "item" || ref.type === "chair" ? this.piecesOfRef(ref).map((piece) => ({ piece })) : [];
   }
   // wallShape is a wall's box: all its thickness behind its line, floor to ceiling; line is one there is not yet (outline.js).
-  // cornerShape is a post at a corner of the room, for the corner selected in 3D.
-  cornerShape(index) {
-    const { x, y } = this.outline[index], half = this.catalog.wall_thickness / 2;
+  // cornerShape is a post at a corner of the room, for the corner selected in 3D, and for one there would be (at).
+  cornerShape(index, { x, y } = this.outline[index]) {
+    const half = this.catalog.wall_thickness / 2;
     return { corners: footprint(frame({ x: x - half, y: y - half }, { x: 1, y: 0 }), 0, 2 * half, 0, 2 * half), z0: 0, z1: this.spec.room.height };
   }
   wallShape(index, line = this.walls[index]) {
@@ -4078,6 +4092,8 @@ function crossing(a, b, c, d) {
   const apart = (p, q) => (p > EPS && q < -EPS) || (p < -EPS && q > EPS);
   return apart(turn(a, b, c), turn(a, b, d)) && apart(turn(c, d, a), turn(c, d, b));
 }
+// alike says whether two outlines are one, corner by corner.
+export function alike(one, other) { return one.length === other.length && one.every((p, i) => Math.hypot(p.x - other[i].x, p.y - other[i].y) < EPS); }
 // segmentsMeet says whether two segments have a point in common, an end of one on the other counted (geom.SegmentsMeet).
 export function segmentsMeet(a, b, c, d) {
   const on = (p, from, to) => nearestOn([from, to], p, false).away <= EPS;
@@ -4192,7 +4208,7 @@ export function dragged(press, ev) { return Math.hypot(ev.clientX - press.client
 // track follows a press (its event) until that pointer is released: move gets the pointer, once it is dragged, at most
 // once a frame (the latest move of the frame: pointers report faster than a placement needs working out), end the
 // release (moved says whether it did; the last move is worked out first), Escape cancels.
-export function track(press, { move, end, cancel }) {
+export function track(press, { move, end, cancel, key }) {
   let moved = false, pending = null, frame = 0;
   const flush = () => {
     frame = 0;
@@ -4220,7 +4236,11 @@ export function track(press, { move, end, cancel }) {
   };
   const onUp = own((ev) => finish(ev, false));
   const onCancel = own((ev) => finish(ev, true));
-  const onKey = (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); finish(ev, true); } };
+  const onKey = (ev) => {
+    if (ev.key === "Escape") { ev.stopPropagation(); return finish(ev, true); }
+    flush(); // what the pointer did before it comes first
+    key?.(ev);
+  };
   window.addEventListener("pointermove", onMove);
   window.addEventListener("pointerup", onUp);
   window.addEventListener("pointercancel", onCancel);

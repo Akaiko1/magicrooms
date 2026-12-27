@@ -1,10 +1,10 @@
 // Moving things by hand, the same in the 3D view and on the plan: a press on a thing selects it, a drag moves it by
 // the placing rules (edit.js) and shows where it would stand, a thing taken from the tray is put down where it is
 // dropped. A view (viewer.js, plan.js) turns the pointer into a point of the room and draws the preview.
-import { at, carriedOn, carry, dragged, keyOf, local, refused, sameWidth, together, track, turned } from "./edit.js";
+import { EPS, at, carriedOn, carry, dragged, keyOf, local, refused, sameWidth, together, track, turned } from "./edit.js";
 import { el, mm } from "./dom.js";
 import { SEATS, floorMove, furnish } from "./edits.js";
-import { changed, cornerAdded, cornerIn, cornerTo, split, wallBy, wallIn } from "./outline.js";
+import { changed, cornerAdded, cornerAt, cornerTo, lengthLabel, onGrid, sideNear, split, splitSpot, wallAt, wallBy, wallNear } from "./outline.js";
 
 const ON_WALL = "Drop it on a wall";
 const LABEL_OVER = 0.05; // m the measures stand over the worktop, or under what hangs on the wall
@@ -107,8 +107,9 @@ export class Hands {
   begin(e, wait, go) {
     if (this.following) return false;
     this.following = true;
+    const start = () => { try { go(); } catch (error) { this.following = false; throw error; } }; // the next press is taken still
     if (!this.app.session.unanswered) {
-      go();
+      start();
       return true;
     }
     let ended = null;
@@ -119,7 +120,7 @@ export class Hands {
       for (const type of types) window.removeEventListener(type, own);
       if (why) return void (this.following = false);
       this.over = ended;
-      go();
+      start();
     });
     return true;
   }
@@ -129,10 +130,11 @@ export class Hands {
   // what is asked is answered (its reference followed, Session.run), by the point it was pressed at.
   press(e, view, ref, point) {
     if (this.app.still(view)) return false;
-    const { type } = ref, of = { width: "module", split: "wall" }[type]; // a grip goes where what it is of goes: a unit, a wall
-    const wait = () => this.app.session.run({ refs: [of ? { ...ref, type: of } : ref], change: (spec, lay, now) => { ref = { ...now, type }; } });
+    const { type } = ref, { lay } = this, step = type === "split" ? this.app.gridStep(e.altKey) : 0, of = { width: "module", split: "wall" }[type]; // a grip goes where what it is of goes: a unit, a wall
+    const near = type === "split" ? [{ type: "corner", index: (ref.index + 1) % lay.walls.length }] : []; // a wall goes up to its last corner, divided too
+    const wait = () => this.app.session.run({ refs: [of ? { ...ref, type: of } : ref], near, change: (spec, lay, now, end) => { ref = { ...ref, ...now, type, end: end?.index }; } });
     return this.begin(e, wait, () => {
-      if (type === "corner" || type === "wall" || type === "split") this.outline(e, view, ref, point);
+      if (type === "corner" || type === "wall" || type === "split") this.outline(e, view, type === "split" ? this.placeOf(view, ref, lay, step) : ref, point);
       else if (ref.type === "module") this.unit(e, view, ref, point);
       else if (this.lay.small(ref)) this.appliance(e, view, ref, point);
       else if (ref.type === "width") this.width(e, view, ref, point);
@@ -145,9 +147,10 @@ export class Hands {
   }
 
   // follow follows a press that begin took to its end, the plan kept as it is meanwhile (Session.hold): click when it
-  // was no drag, start once it is one, then move returns the placement for feedback. Drop asks for the change, clear
-  // takes back what was shown. A press that ended while it waited (over) is a click when it was no drag, else nothing.
-  follow(e, { click, start, move, drop, clear }) {
+  // was no drag, start once it is one, then move returns the placement for feedback; keydown is told of a key pressed
+  // meanwhile, after the moves before it. Drop asks for the change, clear takes back what was shown. A press that ended while it waited (over) is a
+  // click when it was no drag, else nothing.
+  follow(e, { click, start, move, drop, clear, keydown = () => {} }) {
     const { over } = this;
     this.over = null;
     if (over) {
@@ -158,6 +161,7 @@ export class Hands {
     let moving = false;
     const ended = (act) => { try { act(); } finally { this.following = false; release(); if (moving) this.app.dragFeedback(); } };
     track(e, {
+      key: keydown,
       move: (ev) => {
         if (!moving) { moving = true; start?.(); }
         this.app.dragFeedback(move(ev));
@@ -445,29 +449,58 @@ export class Hands {
 
   // ---- The shape of the room -------------------------------------------------------------------------------------
 
-  // outline follows a press on a corner of the room, a wall, or the grip that gives a wall one more corner (split), on the
-  // plan, by the point it was taken at: a corner in line and square with its neighbours or on the room's grid (cornerIn), a
-  // wall in or out (wallIn), Alt for the fine grid. A click on the grip puts the corner where it is.
+  // placeOf is what a press on a place the plan offered for one more corner (at, a point of a wall: index) is on by the plan as
+  // it is now: the wall there, or, gone from there, its own wherever it is, the nearest part of it where it was divided (up to
+  // its last corner, end), and how far along it the corner goes (split: s), by the grid it was pressed with (step), just the wall
+  // where that takes none; and on a plan changed since it was offered (shown, its layout then) the corner that is there by now,
+  // not one more beside it.
+  placeOf(view, { index, at, end = index + 1 }, shown, step) {
+    const { lay } = this, there = lay === shown ? -1 : view.cornerUnder(lay.outline, at);
+    if (there >= 0) return { type: "corner", index: there };
+    const near = wallNear(lay.walls, at), own = lay.walls.slice(index, end > index ? end : lay.walls.length); // the outline starts at a corner of its own, never within a wall
+    const { line } = near.off < EPS ? near : wallNear(own, at), s = splitSpot(lay, line.wall, local(line, at).s, step);
+    return s === null ? { type: "wall", index: line.wall } : { type: "split", index: line.wall, s };
+  }
+
+  // outline follows a press on a corner of the room, a wall, or a place on a wall for one more corner (split: so far along it, s;
+  // placeOf), on the plan, held by the point it was taken at. A corner goes anywhere (cornerAt), a wall in or out (wallAt), lined
+  // up with nothing but the grid, where that is on (app.gridStep), Alt letting go of it; Shift keeps a corner on the line of one
+  // of its walls, the one nearer to it as Shift goes down (sideNear), until it is let go. A click on the place puts the corner
+  // there.
   outline(e, view, ref, point) {
-    const { lay } = this, { edits } = this.app, { type, index } = ref, line = lay.walls[index];
-    const s = type === "split" ? lay.splitSpot(index, line.length / 2) : null, more = s !== null;
+    const { lay } = this, { edits } = this.app, { index, s } = ref, line = lay.walls[index], more = ref.type === "split", type = more ? "corner" : ref.type;
     const outline = more ? cornerAdded(lay.outline, index, s).outline : lay.outline, k = more ? index + 1 : index, own = outline[k], off = { x: point.x - own.x, y: point.y - own.y };
-    let placed = null, to = null;
+    let placed = null, to = null, side = 0, held = null;
     this.follow(e, {
-      click: () => (more ? this.app.tell(edits.split(ref, s)) : this.app.select(ref)),
-      start: () => { if (!more) this.app.select(ref); },
+      click: () => (more ? this.app.tell(edits.split({ type: "wall", index }, s)) : this.app.select({ type, index })),
+      start: () => { if (!more) this.app.select({ type, index }); },
+      keydown: ({ key, repeat }) => { if (key === "Shift" && !repeat && held) side = sideNear(outline, k, held); },
       move: (ev) => {
-        const now = view.planPoint(ev.clientX, ev.clientY), magnet = lay.magnetAt(view.metresPerPixel(), ev.altKey), cell = (v) => lay.cell(v, ev.altKey);
-        if (type === "wall") to = wallIn(outline, index, local(line, now).t - local(line, point).t, magnet, cell);
-        else to = cornerIn(outline, k, { x: now.x - off.x, y: now.y - off.y }, magnet, cell);
-        placed = changed(lay, more ? split(lay, index, s, to) : type === "wall" ? wallBy(outline, index, to) : cornerTo(outline, k, to));
+        const now = view.planPoint(ev.clientX, ev.clientY), step = this.app.gridStep(ev.altKey);
+        held = { x: now.x - off.x, y: now.y - off.y };
+        side = ev.shiftKey && type === "corner" ? side || sideNear(outline, k, held) : 0;
+        if (type === "wall") to = wallAt(outline, index, local(line, now).t - local(line, point).t, step);
+        else to = cornerAt(outline, k, held, step, side);
+        placed = changed(lay, more ? split(lay, index, [s], to) : type === "wall" ? wallBy(outline, index, to) : cornerTo(outline, k, to));
         view.preview(placed.drawing);
         return placed;
       },
-      drop: () => this.land(view, placed, () => (more ? edits.split(ref, s, to)
-        : edits.reshape(ref, (now, at) => (type === "wall" ? wallBy(now.outline, at.index, to) : cornerTo(now.outline, at.index, to))))),
+      drop: () => this.land(view, placed, () => (more ? edits.split({ type: "wall", index }, s, to)
+        : edits.reshape({ type, index }, (now, at) => (type === "wall" ? wallBy(now.outline, at.index, to) : cornerTo(now.outline, at.index, to))))),
       clear: () => view.clearPreview(),
     });
+  }
+
+  // cornerSpot is where a press at a point of the plan, no farther from a wall than reach, puts one more corner on it, while
+  // the plan is for that (PlanView.setAdding): the nearest place the wall takes one at (splitSpot), to the millimetre or by the
+  // grid, unless let go of (loose). What is pressed there (ref), where that is and how long the two parts of the wall are; null
+  // for none.
+  cornerSpot(point, reach, loose) {
+    const { lay } = this, { line, off } = wallNear(lay.walls, point), { wall: index } = line;
+    const s = off <= reach ? splitSpot(lay, index, onGrid(line, local(line, point).s, 0), this.app.gridStep(loose)) : null;
+    if (s === null) return null;
+    const part = (from, to) => lengthLabel({ ...line, origin: at(line, from), length: to - from }), there = at(line, s);
+    return { ref: { type: "split", index, at: there }, at: there, labels: [part(0, s), part(s, line.length)] };
   }
 
   // ---- The tray ------------------------------------------------------------------------------------------------

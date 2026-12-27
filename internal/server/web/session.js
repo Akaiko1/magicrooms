@@ -50,7 +50,8 @@ export class Session {
   //   strict    refused when it brings an error of the planning rules; any other when it brings one of the room itself
   //   edited    made to the units or the furniture by hand: the room's changes then keep them
   //   arrange   of the room: lays an arranged kitchen out anew, but where only its sockets and switches change
-  //             (Layout.arranged); force: an edited one too, and for no change
+  //             (Layout.arranged), or a function that says so once the plan is changed; force: an edited one too, and for
+  //             no change
   //   reshaped()   of the outline of the room, once changed: where its walls and corners went (outline.js; Layout.refits)
   //   asks(spec, ...near)   {path, body} to ask for the plan it makes, where the server has more to do than to build it
   // or, for another plan in place of this one, plan(): {path, body} to ask for it, or a promise of it, null for none;
@@ -108,10 +109,13 @@ export class Session {
     if (JSON.stringify(spec) === as && !change.force) return null;
     if (change.project !== this.project) return OTHER; // another plan came in place of the one it was asked of
     if (change.edited) spec.edited = true;
-    const arrange = change.force || change.arrange && !spec.edited && layout.arranged(spec) !== layout.arranged(this.spec);
+    const asked = typeof change.arrange === "function" ? change.arrange() : change.arrange;
+    const arrange = change.force || asked && !spec.edited && layout.arranged(spec) !== layout.arranged(this.spec);
     // What is at the walls goes with them, before an arrangement too; a kitchen's takes a room in other sizes as it is.
     const reshaped = change.reshaped?.() ?? null, refit = layout.refits(this.spec, spec, reshaped);
-    const { path, body } = change.asks?.(spec, ...change.near) || (refit ? { path: "/api/refit", body: { ...refit, arrange } } : { path: arrange ? "/api/arrange" : "/api/build", body: spec });
+    // Arranged anew, the units there were are not sent: none of them has to go with a wall, or keeps one from going. The plan
+    // here has them still, to be followed where the arrangement comes out as it was (Layout.follow).
+    const { path, body } = change.asks?.(spec, ...change.near) || (refit ? { path: "/api/refit", body: { ...refit, spec: arrange ? { ...spec, runs: [] } : spec, arrange } } : { path: arrange ? "/api/arrange" : "/api/build", body: spec });
     let result = await this.post(path, body);
     if (JSON.stringify({ ...result.spec, edited: change.edited ? this.spec.edited : result.spec.edited }) === as) return null; // it is just as it was
     const followed = layout.follow(reshaped, result.analysis.walls.length);
@@ -119,7 +123,7 @@ export class Session {
     const set = ({ runs, items }) => JSON.stringify([runs, items]), other = set(result.spec) !== set(this.spec), anew = arrange && other;
     const moved = (ref) => (anew && !ofRoom(ref) ? null : followed(ref));
     // What was said of the arrangement holds while it stands.
-    if (!arrange && !other) result.notes = this.result.notes;
+    if (!arrange && (!other || reshaped)) result.notes = this.result.notes;
     // The small appliances go with what they stand on, to where the planner has it now (Layout.brought).
     const carried = anew ? [] : new Layout(result.spec, result.analysis, this.served).brought(this.layout, moved);
     if (carried.length) {

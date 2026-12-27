@@ -30,7 +30,7 @@ class Element extends EventTarget {
   replaceChildren(...nodes) { this.children = nodes; }
 }
 globalThis.document = { createElement: (tag) => new Element(tag), getElementById: () => new Element() };
-const { entry, fieldNote, keyed, measure } = await import("../web/dom.js");
+const { entry, fieldNote, keyed, lengths, measure } = await import("../web/dom.js");
 const { MoveFeedback } = await import("../web/hands.js");
 const { Inspector } = await import("../web/inspector.js");
 const { elevationView } = await import("../web/plan.js");
@@ -249,6 +249,54 @@ test("what is typed in a size is taken or stays with the reason", async () => {
 
 // A size typed and not taken yet in a field of the plan's own (the room's), as another plan comes in place of it and its
 // fields go (keyed): the field losing the keys as it goes asks nothing of the plan that came. One that stays is taken.
+test("lengths typed in one field are asked for by Enter or the button alone, and stay with the reason", async () => {
+  const asked = [], note = fieldNote();
+  let shown = null, why = null;
+  const box = lengths({ label: () => "From the left", title: () => "", name: "places", button: "Add", note, commit: async (all) => { asked.push(all); return why; },
+    preview: (all) => { shown = all; return { why: all[0] > 3 ? "past the end" : "", clear: () => { shown = null; } }; } });
+  const [field, button] = box.children, input = field.children[1].children[0], settle = () => new Promise((done) => { setTimeout(done); });
+  const type = (text) => { input.value = text; input.dispatchEvent(new Event("input")); }, press = (key) => input.dispatchEvent(Object.assign(new Event("keydown"), { key }));
+  box.show("1700");
+  type("1200, 2000");
+  assert.deepEqual([shown, note.textContent], [[1.2, 2], ""]);
+  for (const leave of ["change", "blur"]) input.dispatchEvent(new Event(leave));
+  box.show("1700"); // the plan changed meanwhile
+  assert.deepEqual([input.value, shown, asked], ["1200, 2000", null, []]); // what is typed waits, shown again with the keys
+  input.dispatchEvent(new Event("focus"));
+  assert.deepEqual(shown, [1.2, 2]);
+  for (const ask of [() => press("Enter"), () => button.onclick()]) {
+    type("1200;2000 2600");
+    ask();
+    await settle();
+    assert.deepEqual([asked.splice(0), input.value, shown], [[[1.2, 2, 2.6]], "", null]);
+  }
+  type("3200");
+  assert.equal(note.textContent, "past the end");
+  why = "It is past the wall's end";
+  press("Enter");
+  await settle();
+  assert.deepEqual([asked.splice(0), input.value, note.textContent], [[[3.2]], "3200", why]);
+  type("1.2 m");
+  press("Enter");
+  assert.match(note.textContent, /whole millimetres/);
+  press("Escape");
+  assert.deepEqual([input.value, note.textContent, asked], ["", "", []]);
+  // Nothing typed, or taken away again: the button alone puts one in the middle.
+  press("Enter");
+  for (const [text, said] of [["1200", ""], ["", ""], [", ", /whole millimetres/], [" ", /whole millimetres/]]) {
+    type(text);
+    if (text === " ") button.onclick();
+    else if (text !== "1200") press("Enter");
+    await settle();
+    assert.match(note.textContent, said || /^$/);
+    assert.deepEqual([asked, shown], [[], text === "1200" ? [1.2] : null]);
+  }
+  press("Escape");
+  for (let i = 0; i < 2; i++) button.onclick(); // twice before the answer: once
+  await settle();
+  assert.deepEqual([asked, note.textContent], [[[]], why]);
+});
+
 test("a size typed in a field that goes with its plan asks nothing", async () => {
   const asked = [], box = new Element(), note = fieldNote();
   const width = (project) => ({ key: `${project}:width`, make: () => measure({ label: "Width", range: () => [1.6, 12], note, commit: async (size) => { asked.push([project, size]); } }), show: (field) => field.show(3.6) });

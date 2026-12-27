@@ -9,7 +9,7 @@ import { Edits, floorMove } from "../web/edits.js";
 import { Finishes } from "../web/finishes.js";
 import { Hands, MoveFeedback } from "../web/hands.js";
 import { same, wallBy, wrong } from "../web/outline.js";
-import { ask, m } from "./server.mjs";
+import { ask, m, pointers } from "./server.mjs";
 
 const served = await ask("/api/catalog");
 const { spec: room } = await ask("/api/new", { shape: "rectangle" });
@@ -303,29 +303,21 @@ test("a counter only marks the units in the way of its brackets when none can ho
 test("drag feedback follows the pointer and ends on release or cancellation", async (t) => {
   const { session, edits } = await open([], [table120], [passage]), before = session.result;
   const view = { kept: new Set(), planPoint: (x, y) => ({ x: x / 1000, y: y / 1000 }), metresPerPixel: () => 0.001, preview(p) { this.shown = p; }, clearPreview() { this.preview(null); } };
-  let frame, live, message, told;
+  const { press, send } = pointers(t);
+  let live, message, told;
   const hands = new Hands({ session, edits, still: () => false, select() {}, dragFeedback: (p) => { live = p; }, toast: (why) => { message = why; }, tell: (done) => (told = done) });
-  globalThis.window = new EventTarget();
-  globalThis.requestAnimationFrame = (f) => { frame = f; return 1; };
-  globalThis.cancelAnimationFrame = () => { frame = null; };
-  t.after(() => { delete globalThis.window; delete globalThis.requestAnimationFrame; delete globalThis.cancelAnimationFrame; });
-  const pointer = (clientX, clientY) => ({ pointerId: 1, clientX, clientY });
-  const send = (type, x, y) => window.dispatchEvent(Object.assign(new Event(type), pointer(x, y)));
   for (const end of ["pointercancel", "pointerup"]) {
-    hands.press(pointer(1000, 1800), view, { type: "item", item: 0 }, table120);
+    hands.press(press(1000, 1800), view, { type: "item", item: 0 }, table120);
     send("pointermove", 1400, 1500);
-    frame();
     assert.deepEqual(live.blockers, [{ type: "opening", index: 0 }]);
     const shapes = session.layout.blockedShapes(live.blockers);
     assert.deepEqual(shapes.passages, [session.layout.keepouts[0].body.outline]);
     assert.deepEqual(shapes.openings.map((shape) => shape.wall), [passage.wall]);
     const why = live.why;
     send("pointermove", 1450, 1500);
-    frame();
     assert.deepEqual([live.ok, live.why, live.blockers], [true, "", []]);
     assert.deepEqual(session.layout.blockedShapes(live.blockers), { passages: [], openings: [], walls: [] });
     send("pointermove", 1400, 1500);
-    frame();
     assert.equal(live.why, why);
     const stopped = live.by;
     assert.ok(stopped.x > 0 && stopped.x < 0.4 && stopped.y < 0 && stopped.y > -0.3, `stopped by ${stopped.x}, ${stopped.y}`);
@@ -339,9 +331,8 @@ test("drag feedback follows the pointer and ends on release or cancellation", as
   // Short of a cell, the pointer pushed into the wall the table stands flush with: it says so and stays, let go too.
   const flush = { kind: "dining", model: "table_80", width: 0.8, depth: 0.6, x: 1, y: 0.3, angle: 0, chairs: [] }, still = await open([], [flush]);
   const at = new Hands({ session: still.session, edits: still.edits, still: () => false, select() {}, dragFeedback: (p) => { live = p; }, toast: (why) => { message = why; }, tell: (done) => (told = done) });
-  at.press(pointer(1000, 300), view, { type: "item", item: 0 }, flush);
+  at.press(press(1000, 300), view, { type: "item", item: 0 }, flush);
   send("pointermove", 1000, 280);
-  frame();
   assert.deepEqual([live.ok, Math.hypot(live.by.x, live.by.y), !!live.why, live.blockers], [true, 0, true, [{ type: "wall", index: 0 }]]);
   const shown = still.session.result;
   send("pointerup", 1000, 280);
@@ -446,7 +437,7 @@ test("a plan saved by an earlier version is worked on with all there is now, its
       ["a kettle on the table", () => edits.addItems({ kind: "small", model: "kettle" }, null, false, table), { kind: "small", model: "kettle" }, true],
     ];
     // A room whose walls run into one another takes no shape of its own before its sizes are put right.
-    const own = () => edits.reshape(null, ({ outline }) => same(outline), { arrange: false }), crossed = wrong(session.layout.outline, session.layout.free);
+    const own = () => edits.reshape(null, ({ outline }) => same(outline)), crossed = wrong(session.layout.outline, session.layout.free);
     if (crossed) assert.equal(await own(), crossed, file);
     else changes.push(["the room of a shape of its own", own, { shape: "custom" }]);
     for (const [name, change, want, adds] of changes) {

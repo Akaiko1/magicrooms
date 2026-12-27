@@ -1,12 +1,12 @@
 // The panel on the left: the room and what stands in its walls, the layouts and the tray of units and furniture, the
 // finishes. Its fields stay the same elements whatever the plan does and whichever tab is open, so that nothing
 // typed in them is lost.
-import { $, el, entry, fieldNote, group, keyed, measure, mm, svgIcon } from "./dom.js";
+import { $, check, el, entry, fieldNote, group, keyed, measure, mm, svgIcon } from "./dom.js";
 import { className, offeredOf, optionOf, optionsOf, partOf } from "./edit.js";
 import { SEATS } from "./edits.js";
 import { LAYOUT_GLYPHS, OPENING_ICONS, SHAPE_GLYPHS, SPACE_GLYPHS, UNIT_GLYPHS, blockGlyph, inTray, pieceGlyph, smallGlyph, unitGlyph } from "./glyphs.js";
 import { openingFields, openingIcon } from "./openings.js";
-import { same, wallLong } from "./outline.js";
+import { full, same, wallLong } from "./outline.js";
 
 // WORDS are what the panel says of a room by how it is planned (spaces.yaml, planner): what Arrange and Empty do, what is
 // left when it is emptied, and what an edited plan keeps.
@@ -31,9 +31,9 @@ const TRAY_GROUPS = [
 export class Panel {
   constructor(app) {
     this.app = app;
-    // Each opening's own number, by its place in the plan: its row goes with it when others before it are deleted.
-    this.openings = [];
-    this.made = 0;
+    // The own number of each opening and each wall, by its place in the plan: its fields go with it when others come or go
+    // before it.
+    Object.assign(this, { openings: [], walls: [], made: 0 });
     this.sizeNote = fieldNote(app.toast);
     $("sizes").after(this.sizeNote);
     this.build();
@@ -64,6 +64,28 @@ export class Panel {
     // typedName is the name the plan is to have: what its field holds, the plan's own unless a name is being typed there,
     // which the plan takes when the field is left.
     this.typedName = () => named($("planName").value).value;
+    this.buildGrid(catalog.shapes.find((shape) => shape.free)?.free.grid);
+  }
+
+  // buildGrid makes the switch and the step of the grid the room's corners and walls go by (rooms.yaml, free.grid), of a
+  // catalog with such rooms: a step typed switches it on, but where its field is left by a press on the switch, which says itself.
+  buildGrid(grid) {
+    if (!grid) return;
+    const { app } = this, note = fieldNote(app.toast);
+    let pressed = false; // the switch is, as the field loses the keys to it
+    this.grid = check({ label: "Grid", title: "Corners and walls go by the lines of a grid. Off, they go where you put them", pick: (on) => app.setGrid({ on }) });
+    this.grid.addEventListener("mousedown", () => { pressed = true; setTimeout(() => { pressed = false; }); });
+    this.step = measure({ label: grid.label, name: "gridStep", title: "How far apart the lines of the grid are", note, range: () => [grid.min, grid.max], commit: async (step) => { app.setGrid({ on: app.grid.on || !pressed, step }); return null; } });
+    $("outlineTools").append(this.grid, this.step);
+    $("outlineTools").after(note);
+  }
+  showGrid() {
+    const { grid: { on, step }, session: { layout } } = this.app, why = layout.free ? full(layout) : "";
+    $("outlineTools").hidden = $("shapeHint").hidden = !layout.free;
+    if (!layout.free) return;
+    this.grid.show(on);
+    this.step.show(step);
+    Object.assign($("addCorners"), { disabled: !!why, title: why || "Put corners on the walls of the plan by the pointer, one after another" });
   }
 
   get space() { return this.app.session.layout.space; }
@@ -73,7 +95,7 @@ export class Panel {
   // corners and walls to be dragged on the plan, which is shown.
   shape(id) {
     if (!this.space.shapes.find((shape) => shape.id === id).free) return this.ask((edits) => edits.shape(id));
-    this.ask((edits) => edits.reshape(null, ({ outline }) => same(outline), { arrange: false }));
+    this.ask((edits) => edits.reshape(null, ({ outline }) => same(outline)));
     this.app.showTab("plan");
   }
 
@@ -151,11 +173,15 @@ export class Panel {
 
   // ---- The plan's own ------------------------------------------------------------------------------------------
 
-  // follow keeps each opening's row with it in a new plan (moved).
-  follow(moved, { room }) {
-    const was = this.openings;
-    this.openings = room.openings.map(() => ++this.made);
-    was.forEach((own, index) => { const now = moved({ type: "opening", index }); if (now) this.openings[now.index] = own; });
+  // follow keeps the fields of each opening and of each wall with it in a new plan (its layout; moved).
+  follow(moved, { spec, walls }) {
+    const numbered = (type, was, all) => {
+      const now = all.map(() => ++this.made);
+      was.forEach((own, index) => { const to = moved({ type, index }); if (to) now[to.index] = own; });
+      return now;
+    };
+    this.openings = numbered("opening", this.openings, spec.room.openings);
+    this.walls = numbered("wall", this.walls, walls);
   }
 
   // show brings the panel to the plan.
@@ -179,14 +205,17 @@ export class Panel {
   // showSizes are the sizes of the room's shape, of one of its own the lengths of its walls, and its ceiling, each project's
   // fields its own.
   showSizes({ shape, sizes, height }) {
-    const { catalog, edits, session: { project, layout } } = this.app, { params, free } = this.space.shapes.find((s) => s.id === shape);
+    const { app } = this, { catalog, edits, session: { project, layout } } = app, { params, free } = this.space.shapes.find((s) => s.id === shape);
     const size = (key, { label, min, max, title }, has, commit) => ({ key: `${project}:${shape}:${key}`, show: (field) => field.show(has),
       make: () => measure({ label, title, name: key, note: this.sizeNote, range: () => [min, max], commit }) });
     const set = (change) => (value) => edits.room((spec) => change(spec.room, value));
-    const walls = !free ? [] : layout.walls.map(({ length }, index) => size(`wall:${index}`, { label: layout.name({ type: "wall", index }), min: free.wall, max: layout.free.longest, title: "The wall after it goes along as it is turned" },
-      length, (value) => edits.reshape({ type: "wall", index }, (lay, at) => wallLong(lay.outline, at.index, value))));
+    const walls = !free ? [] : layout.walls.map(({ length }, i) => {
+      const own = this.walls[i], ref = () => ({ type: "wall", index: this.walls.indexOf(own) });
+      return size(`wall:${own}`, { label: () => app.session.layout.name(ref()), min: free.wall, max: layout.free.longest, title: "The wall after it goes along as it is turned" },
+        length, (value) => edits.reshape(ref(), (lay, { index }) => wallLong(lay.outline, index, value)));
+    });
     keyed($("sizes"), [...walls, ...params.map(({ key, value }) => size(key, value, sizes[key], set((room, to) => { room.sizes[key] = to; }))), size("height", catalog.height, height, set((room, to) => { room.height = to; }))]);
-    $("shapeHint").hidden = !layout.free;
+    this.showGrid();
     this.sizeNote.show();
   }
 

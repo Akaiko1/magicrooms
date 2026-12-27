@@ -1606,7 +1606,7 @@ func TestLandingBesideFreestandingAppliance(t *testing.T) {
 // from it, the same each standing in its wall's run or placed freely at its wall (a base unit given a height of its own
 // is): at the start of wall A, the drawers on wall D; as near both ends of a 2000 mm wall C, at its end, the drawers on
 // D; on one 2001 mm long, whichever end, the same whatever the sums along the wall come to: its start typed, or 401 mm
-// from the left corner (startAt in edit.js).
+// from the left corner (startAt in edit.js). A corner put on the straight wall at the unit's end changes nothing.
 func TestBlindCornerPlacedFreely(t *testing.T) {
 	cat := shipped(t)
 	left := func(length, from, width float64) float64 { return length - from - width }
@@ -1617,10 +1617,19 @@ func TestBlindCornerPlacedFreely(t *testing.T) {
 		blind           *[2]float64 // from the unit's start; nil: any, the same in every cell
 	}{{3.6, 0, 0.9, 0, 2.8 - 1.2, &[2]float64{0, 0.7}}, {2, 0.4, 1.2, 2, 0.6, &[2]float64{0.9, 1.2}}, {2.001, 0.4, 1.2, 2, 0.6, nil}, {2.001, left(2.001, 0.401, 1.2), 1.2, 2, 0.6, nil}} {
 		var first [2]float64
-		for k, free := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
+		for k, cell := range []struct {
+			free    [2]bool
+			divided bool
+		}{{}, {free: [2]bool{true, false}}, {free: [2]bool{false, true}}, {free: [2]bool{true, true}}, {divided: true}, {free: [2]bool{true, true}, divided: true}} {
+			free := cell.free
 			spec := bareRun(t, cat)
 			spec.Room.Sizes["width"] = example.room
 			walls := Walls(spec.Room)
+			if end := example.at + example.width; cell.divided {
+				outline := slices.Insert(slices.Clone(Outline(spec.Room)), example.wall+1, walls[example.wall].At(end, 0))
+				spec.Room.Shape, spec.Room.Sizes, spec.Room.Outline = catalog.ShapeCustom, nil, outline
+				walls = slices.Delete(Walls(spec.Room), example.wall+1, example.wall+2) // by their numbers undivided
+			}
 			at := func(wall Wall, along float64, module Module, free bool) Run {
 				if !free {
 					module.At = along
@@ -1643,7 +1652,7 @@ func TestBlindCornerPlacedFreely(t *testing.T) {
 				want = *example.blind
 			}
 			if math.Abs(got[0]-want[0]) > 1e-9 || math.Abs(got[1]-want[1]) > 1e-9 || math.Abs(door.Len()+blind.Len()-example.width) > 1e-9 {
-				t.Errorf("a %g m room, corner placed freely %v, the drawers %v: blind %v from its start, want %v; door %+v", example.room, free[0], free[1], got, want, door)
+				t.Errorf("a %g m room, corner placed freely %v, the drawers %v, the wall divided %v: blind %v from its start, want %v; door %+v", example.room, free[0], free[1], cell.divided, got, want, door)
 			}
 			for _, check := range a.Checks {
 				if check.Rule == "overlap" || check.Rule == "blocked" {

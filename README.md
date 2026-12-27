@@ -57,9 +57,10 @@ The switcher at the top says what you plan: a kitchen, a bathroom, a living room
 plan of its own while you work on another.
 
 1. **Room tab.** Pick the shape, type the sizes in millimetres, add the doors, arches, windows, radiator
-   and water riser. *Custom* takes the room as it is and lets you make any shape of it on the plan: drag a
-   wall or a corner, press + in the middle of a wall for one more corner, or click a wall or a corner and type
-   its length, its angle or the diagonal across it. What stands at a wall goes with it. A door opens the way you choose: into the room or out of it, hinges on either side.
+   and water riser. *Custom* takes the room as it is and lets you make any shape of it on the plan: put
+   corners on the walls by the pointer or by typed distances from the wall's end, several at once, then drag
+   them freely or type where they go. Switch the *Grid* on, with a step of your own, to have corners and walls
+   go by its lines. What stands at a wall goes with it. A door opens the way you choose: into the room or out of it, hinges on either side.
    A new window comes with a radiator under it where there is room, in a recess under it too. A recess
    is a niche in a wall, as wide, high and deep as you set it: a window or a radiator in it stands at its
    back, and a fridge or a tall unit put in one from the floor stands in it.

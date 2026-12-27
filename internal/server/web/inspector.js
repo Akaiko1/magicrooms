@@ -1,11 +1,11 @@
 // The inspector: what is selected, its sizes, its place, its model and finish, what can be done with it. Its parts
 // stay the same elements while the same thing is selected, whatever the plan does: what is being typed is kept.
-import { $, ANGLE, check, choice, el, fieldNote, keyed, measure, mm, seg, svgIcon } from "./dom.js";
+import { $, ANGLE, check, choice, el, fieldNote, keyed, lengths, measure, mm, seg, svgIcon } from "./dom.js";
 import { HANGS, IN_CORNER, SHOWN, keyOf, ownerIn, partOf, refsOf, soldIn, stays } from "./edit.js";
 import { SEATS } from "./edits.js";
 import { BAR_GLYPHS, CORNER_GLYPHS, PIECE_SHAPES, TABLE_GLYPHS, legGlyph } from "./glyphs.js";
 import { fromCorner, openingFields } from "./openings.js";
-import { acrossAt, acrossRange, angleAt, cornerAcross, cornerReach, cornerTurned, level, reachRange, wallLong } from "./outline.js";
+import { acrossAt, acrossRange, angleAt, cornerAcross, cornerReach, cornerTo, cornerTurned, full, level, placeRange, reachRange, shownAngle, split, splitSpot, wallBy, wallLong } from "./outline.js";
 
 const FREE = "It stands free: drag it, or move it with the arrow keys";
 const PLACED = "It stands where you put it, lined up with no wall and no other unit: drag it, or move it with the arrow keys";
@@ -137,7 +137,7 @@ export class Inspector {
   }
 
   hints() {
-    const { grid, fine } = this.app.catalog.kitchen.edit, { ref, app } = this, line = "<kbd>←</kbd><kbd>→</kbd>", floor = "<kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd><kbd>↓</kbd>";
+    const { grid, fine } = this.app.catalog.kitchen.edit, { ref, app } = this, ruled = ["wall", "corner"].includes(ref.type) && app.gridStep(), line = "<kbd>←</kbd><kbd>→</kbd>", floor = "<kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd><kbd>↓</kbd>";
     const [text, arrows, more] = {
       module: () => (this.lay.kind(this.unit.kind).two_walls ? ["Drag it into another corner of the room", "", `<kbd>⇧</kbd>${line} width`]
         : [this.lay.placedFreely(ref.run) ? "Drag it over the floor" : this.lay.kind(this.unit.kind).floor ? "Drag it along the walls or onto the floor" : `Drag it along the walls${this.lay.kind(this.unit.kind).lowest && app.tab === "3d" ? ", up or down" : ""}`,
@@ -148,10 +148,10 @@ export class Inspector {
       chair: () => [`Beside the ${SEATS[this.item.kind].at} it turns to face it`, floor, ""],
       opening: () => (this.lay.plate(this.opening) ? [app.tab === "3d" ? "Drag it over the walls" : "Drag it along its wall", line, RAISES] : ["Drag it along its wall", line, ""]),
       wall: () => [`${app.tab === "3d" ? "On the plan, drag" : "Drag"} it in or out of the room`, floor, ""],
-      corner: () => [`${app.tab === "3d" ? "On the plan, drag" : "Drag"} it anywhere: it lines up with its neighbours`, floor, ""],
+      corner: () => [`${app.tab === "3d" ? "On the plan, drag" : "Drag"} it anywhere, with <kbd>⇧</kbd> along one of its walls`, floor, ""],
     }[ref.type]();
     return { name: "keys", make: () => el("p", { className: "keys" }), show: (node) => {
-      const steps = arrows ? `${arrows} ${mm(grid)} mm, with <kbd>Alt</kbd> ${mm(fine)}` : ""; // none for what the keys do not move
+      const steps = arrows ? `${arrows} ${ruled ? `to the next line of the grid` : `${mm(grid)} mm`}, with <kbd>Alt</kbd> ${mm(fine)}${ruled ? " mm" : ""}` : ""; // none for what the keys do not move
       node.innerHTML = app.still()?.why || `${app.tab === "elevations" ? "" : `${text} · `}${steps}${more}`;
     } };
   }
@@ -501,27 +501,46 @@ export class Inspector {
       preview: (value) => app.hands.reshape(app.sizeView(), this.ref, change(value)), commit: (value) => app.edits.reshape(this.ref, change(value)) });
   }
 
-  // wallParts are a wall's length, the corners it is between, to go on to, and one more corner on it.
+  // wallParts are a wall's length and how far to move it, corners to put on it, one or several at once, and the two it is
+  // between, to go on to.
   wallParts() {
-    const { lay } = this, { corners: [, most], wall, longest } = lay.free;
+    const { app } = this, { wall, longest, across } = this.lay.free;
+    const placed = (distances) => (lay, { index }) => split(lay, index, lay.placesAt(index, distances));
     return [
-      this.actions([{ label: "Add a corner", title: "In its middle, or in the nearest place nothing stands in: drag it from there", off: lay.outline.length < most ? "" : `A room has ${most} corners at most`, act: (edits, ref) => edits.split(ref) }]),
       { name: "length", make: () => {
-        const note = fieldNote(this.app.toast), length = this.outlineField(note, "Length", "length", "The wall after it goes along as it is turned, the corners keep their angles", () => [wall, longest], wallLong);
-        return Object.assign(section("Size", el("div", { className: "two" }, length), note), { length });
-      }, show: ({ length }) => length.show(this.lay.walls[this.ref.index].length) },
+        const note = fieldNote(app.toast), length = this.outlineField(note, "Length", "length", "The wall after it goes along as it is turned, the corners keep their angles", () => [wall, longest], wallLong);
+        const into = this.outlineField(note, "Move into the room", "into", "How far the whole wall goes into the room, less than 0 out of it. The walls beside it grow or shrink; one in line with it stays, with a short wall between them", () => [-across, across], wallBy);
+        return Object.assign(section("Length and place", el("div", { className: "two" }, length, into), note), { length, into });
+      }, show: ({ length, into }) => { length.show(this.lay.walls[this.ref.index].length); into.show(0); } },
+      { name: "corners on it", make: () => {
+        const note = fieldNote(app.toast), places = lengths({ label: () => fromCorner(this.lay).label, title: () => `From the wall's ${this.lay.corner} corner, as seen from the room, to the new corner: one distance, or several at once`, name: "places", button: "Add", note,
+          preview: (distances) => app.hands.reshape(app.sizeView(), this.ref, placed(distances)), commit: (distances) => this.addCorners(distances) });
+        return Object.assign(section("New corners", places, note, el("p", { className: "hint", textContent: "One or several at once: 1200, 2000. Two make a piece of the wall to move in or out." })), { places });
+      }, show: ({ places }) => {
+        const { lay, ref: { index } } = this, line = lay.walls[index], middle = splitSpot(lay, index, line.length / 2);
+        places.show(middle === null ? "" : String(mm(lay.near(line, middle, middle))), full(lay) || (middle === null ? "What is in this wall and at it takes all of it" : ""));
+      } },
       { name: "corners", make: () => {
         const buttons = [0, 1].map((end) => el("button", { type: "button", onclick: () => this.app.select(this.cornersOf(this.ref.index)[end]) }));
         return Object.assign(section("Its corners", el("div", { className: "add-row" }, buttons)), { buttons });
       }, show: ({ buttons }) => this.cornersOf(this.ref.index).forEach((corner, end) => {
-        const name = this.lay.name(corner), angle = Math.round(angleAt(this.lay.outline, corner.index) * 10) / 10;
-        Object.assign(buttons[end], { textContent: `${name.split(" ")[1]} ${angle}°`, title: `${name}: its angle and how far it is from the others` });
+        const name = this.lay.name(corner);
+        Object.assign(buttons[end], { textContent: `${name.split(" ")[1]} ${shownAngle(this.lay.outline, corner.index)}°`, title: `${name}: its angle and how far it is from the others` });
       }) },
     ];
   }
 
+  // addCorners puts corners on the wall selected at distances from the corner the plan measures from, none: one in its middle.
+  // Of several the piece between the first two is selected then, and how far it goes into the room is what is typed next.
+  async addCorners(distances) {
+    const { edits, moves } = this.app, why = await (distances.length ? edits.splitAt(this.ref, distances, moves.request()) : edits.split(this.ref));
+    if (!why && distances.length > 1) this.box.querySelector('[name="into"]')?.select();
+    return why;
+  }
+
   // cornerParts are a corner's angle, the lengths of its two walls and how far apart their other ends are: what a tape
-  // measures of a corner that is not square. A length moves this corner alone.
+  // measures of a corner that is not square; then where it is from the plan's zero. A length or a place moves this corner
+  // alone.
   cornerParts() {
     const { lay } = this, { corners: [fewest], angle, longest } = lay.free, own = [0, longest];
     const within = (range) => (outline, k) => { const [lo, hi] = range(outline, k); return [Math.max(lo, own[0]), Math.min(hi, own[1])]; };
@@ -542,6 +561,11 @@ export class Inspector {
         node.across.show(acrossAt(outline, index));
         this.sidesOf(index).forEach((wall, i) => node.reach[i].show(walls[wall].length));
       } },
+      { name: "place", make: () => {
+        const note = fieldNote(this.app.toast), { free } = this.lay, fields = Object.entries({ x: "X, to the right", y: "Y, up" }).map(([axis, label]) => this.outlineField(note, label, axis, "From the plan's zero, where the two arrows on the plan start. This corner alone moves",
+          (outline, k) => placeRange(outline, k, axis, free), (outline, k, value) => cornerTo(outline, k, { ...outline[k], [axis]: value })));
+        return Object.assign(section("Place on the plan", el("div", { className: "two" }, fields), note), { fields });
+      }, show: ({ fields: [x, y] }) => { const at = this.lay.outline[this.ref.index]; x.show(at.x); y.show(at.y); } },
     ];
   }
 

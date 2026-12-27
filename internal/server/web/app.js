@@ -8,6 +8,7 @@ import { Exporter, PlanFile } from "./export.js";
 import { Finishes } from "./finishes.js";
 import { Hands, MoveFeedback } from "./hands.js";
 import { Inspector } from "./inspector.js";
+import { full, splitSpot } from "./outline.js";
 import { Panel } from "./panel.js";
 import { PlanView, drawn, elevationView, markBlocked, markDrawn, thingAt } from "./plan.js";
 import { NO_ANSWER, Refusal, Session } from "./session.js";
@@ -51,10 +52,11 @@ const KITCHEN = "kitchen"; // the room there always is (catalog.SpaceKitchen)
 // The page, as its modules see it. pickId is a number of its own for each thing selected, turn for each selection
 // made; cloud is the point cloud shown ({of: its plan, count, spacing}), modelOf the plan whose model is.
 const app = {
-  post, tell, goTo, addOpening, toast, dragFeedback, select, setLevel, showTab, sizeView, viewAt, still, refuse, spacingOptions,
+  post, tell, goTo, addOpening, toast, dragFeedback, select, setLevel, showTab, sizeView, viewAt, still, refuse, spacingOptions, gridStep, setGrid, setAdding,
   moves: new MoveFeedback(highlight, MESSAGE_MS),
   selection: null, pickId: 0, turn: 0, tab: "3d", opened: null, cloud: null, modelOf: null, checksOpen: false,
   refused: new Map(), // the plans kept of a kind of room that the planner does not take any more (lost), {kept, why} each
+  grid: { on: remembered("grid") === "true", step: 0 }, // what the room's corners and walls go by (rooms.yaml, free.grid), this browser's own
   view: { display: "model", colour: "finishes", cel: false, cutaway: true, pointSize: 2.5, spacing: 0.01, locked: remembered("locked") === "true" },
 };
 
@@ -79,7 +81,7 @@ function accepted({ moved, picked, change, anew, replaced }) {
   if (anew || !was || app.selection !== was) app.moves.reset();
   else highlight([]);
   for (const part of document.querySelectorAll("[inert]")) part.inert = false;
-  app.panel.follow(moved, session.spec);
+  app.panel.follow(moved, session.layout);
   app.finishes.follow(moved);
   app.viewer.setRoom(session.layout, edit.grid);
   app.viewer.follow(moved, frameAt, anew);
@@ -105,6 +107,7 @@ function accepted({ moved, picked, change, anew, replaced }) {
   $("undo").disabled = !session.history.length;
   $("redo").disabled = !session.future.length;
   app.panel.show();
+  if (app.plan.adding && full(session.layout)) setAdding(false);
   app.finishes.show();
   showSelection();
   const done = change.done || replaced && "Laid out anew: your edits were replaced";
@@ -297,22 +300,48 @@ function grips(ref, level) {
   return { width: at(line, layout.grows(ref) > 0 ? s1 : s0, island ? unit.front : (unit.gap + unit.front) / 2), edge: line.normal, island };
 }
 
-// form is the outline of the room as the plan has it to be changed by hand: each wall with its box and the place on it one
-// more corner goes (split; none where it takes none), each corner; null in a catalog without such rooms (Layout.free).
+// form is the outline of the room as the plan has it to be changed by hand: each wall with its box, the place on it one
+// more corner goes (split: its middle, by the grid; none where it takes none) and the corner sizes along it are measured from (from, and the way it
+// goes from there), each corner; null in a catalog without such rooms (Layout.free).
 function form() {
   const { layout } = app.session, { free, outline, walls } = layout;
   if (!free) return null;
+  const way = layout.corner === "right" ? 1 : -1;
   return {
     corners: outline.map((at, index) => ({ at, name: layout.name({ type: "corner", index }) })),
     walls: walls.map((line, index) => {
-      const s = outline.length < free.corners[1] ? layout.splitSpot(index, line.length / 2) : null;
-      return { name: layout.name({ type: "wall", index }), corners: layout.wallShape(index).corners, length: line.length, normal: line.normal, split: s === null ? null : at(line, s) };
+      const s = full(layout) ? null : splitSpot(layout, index, line.length / 2, gridStep());
+      return { name: layout.name({ type: "wall", index }), corners: layout.wallShape(index).corners, length: line.length, normal: line.normal, split: s === null ? null : at(line, s),
+        from: at(line, layout.startAt(line, 0, 0)), way: { x: way * line.dir.x, y: way * line.dir.y } };
     }),
   };
 }
 
 // shapes says whether the room itself is what is worked on: the Room tab is open, and its walls and corners can be changed.
 const shapes = () => app.opened === "room" && !!app.session.result && !!app.session.layout.free;
+
+// gridStep is the step of the grid the room's corners and walls go by, 0 for none: it is off, or let go of (loose).
+function gridStep(loose = false) { return app.grid.on && !loose ? app.grid.step : 0; }
+
+// setGrid switches that grid on or off, or gives it another step ({on, step}).
+function setGrid(change) {
+  Object.assign(app.grid, change);
+  remember("grid", String(app.grid.on));
+  remember("gridStep", String(app.grid.step));
+  app.plan.setRuled(gridStep());
+  if (!app.session.result) return;
+  app.panel.showGrid();
+  app.inspector.show(); // what its keys do is the grid's
+  sayHints();
+}
+
+// setAdding has a press by a wall on the plan put a corner there, until it is taken back: the plan is shown for it.
+function setAdding(on) {
+  if (on) showTab("plan");
+  app.plan.setAdding(on);
+  $("addCorners").setAttribute("aria-pressed", String(on));
+  sayHints();
+}
 
 function setLevel(level) {
   if (app.plan.level !== level) app.plan.setLevel(level);
@@ -387,9 +416,15 @@ function showCorner() { for (const node of app.corners) node.show(app.session.la
 const HINTS = {
   "3d": ({ display, locked }) => (display === "points" ? "As a scanner would see it · drag to turn it, scroll to zoom" :
     locked ? "Drag anywhere to turn the room · click to select" : `Drag ${planner() === KITCHEN ? "a unit" : "a thing"} to move it · drag the room to turn it · double-click a surface for its finish`),
-  plan: () => shapes() ? `Drag a wall or a corner to change the room, + for one more corner · Alt for ${mm(app.catalog.kitchen.edit.fine)} mm steps` : `Drag anything to move it · Alt for ${mm(app.catalog.kitchen.edit.fine)} mm steps · drag the sheet to pan, scroll to zoom`,
+  plan: () => shapes() ? shaping() : `Drag anything to move it · Alt for ${mm(app.catalog.kitchen.edit.fine)} mm steps · drag the sheet to pan, scroll to zoom`,
   elevations: () => "Each wall as seen from the room · click anything to select it",
 };
+// shaping is what the pointer does to the room on the plan.
+function shaping() {
+  if (app.plan.adding) return `Click a wall to put a corner there, or press and pull it out · ${gridStep() ? "Alt lets go of the grid · " : ""}Esc when done`;
+  return gridStep() ? `Drag a wall or a corner: it goes by the ${mm(gridStep())} mm grid · Alt lets go of it` : "Drag a wall or a corner anywhere · Shift keeps a corner on the line of its wall";
+}
+
 // sayHints says what the pointer does in the view on screen.
 function sayHints() {
   $("tabHint").textContent = HINTS[app.tab](app.view);
@@ -399,6 +434,7 @@ function sayHints() {
 function showTab(tab) {
   if (tab !== app.tab) dragFeedback();
   app.tab = tab;
+  if (tab !== "plan" && app.plan.adding) setAdding(false);
   app.tabs.show(tab);
   $("view3d").hidden = tab !== "3d";
   $("viewPlan").hidden = tab !== "plan";
@@ -417,6 +453,7 @@ function showPanel(panel) {
   for (const body of document.querySelectorAll(".panel-body")) body.hidden = body.dataset.panel !== panel;
   app.opened = panel;
   app.plan.setShaping(panel === "room");
+  if (panel !== "room" && app.plan.adding) setAdding(false);
   sayHints();
   $("panel").scrollTop = 0; // where the tab before was scrolled to is nothing to this one
   remember("panel", panel);
@@ -544,7 +581,7 @@ function keyed(e, ref) {
   // On an elevation what stands anywhere goes along the wall that is of.
   const wall = tab === "elevations" && (layout.small(ref) || thing) ? layout.walls[sheetOf(ref)] : null, by = wall && along(wall, arrow, tab) * step;
   const delta = wall ? { x: wall.dir.x * by, y: wall.dir.y * by } : { x: arrow.x * step, y: arrow.y * step };
-  return (blocked) => edits.step(ref, delta, (line) => along(line, arrow, tab) * step, blocked);
+  return (blocked) => edits.step(ref, delta, (line) => along(line, arrow, tab) * step, blocked, gridStep(e.altKey));
 }
 
 function onKey(e) {
@@ -559,6 +596,7 @@ function onKey(e) {
   } else if (e.key === "Escape") {
     if (finishes.surface) finishes.close();
     else if (app.checksOpen) { app.checksOpen = false; showChecks(); }
+    else if (app.plan.adding) setAdding(false);
     else if (selection) select(null);
   } else if (selection && !typing && !e.metaKey && !e.ctrlKey) {
     const act = keyed(e, selection);
@@ -584,6 +622,7 @@ function wire() {
   each("#topView", () => app.viewer.topView());
   each("#resetView", () => app.viewer.resetView());
   each("#planFit", () => app.plan.fit());
+  each("#addCorners", () => setAdding(!app.plan.adding));
   each("#bannerClose", () => warn(""));
   each("#openPlan", () => $("openFile").click());
   each("#saveAs", () => app.planFile.saveAs());
@@ -647,7 +686,7 @@ async function start() {
     still: () => !!still(app.viewer),
   }, app.view);
   app.viewer.setClasses(app.catalog.classes);
-  app.plan = new PlanView($("planWrap"), { onPress: (e, ref, point) => app.hands.press(e, app.plan, ref, point), onCheck: showCheck, onClear: () => select(null), onPick: select, grips, form });
+  app.plan = new PlanView($("planWrap"), { onPress: (e, ref, point) => app.hands.press(e, app.plan, ref, point), onCheck: showCheck, onClear: () => select(null), onPick: select, grips, form, cornerSpot: (...where) => app.hands.cornerSpot(...where) });
   app.finishes = new Finishes({ catalog: app.catalog, session: app.session, viewer: app.viewer, toast, change: (surface, finish) => tell(app.edits.finish(surface, finish)), modelled: () => app.modelOf });
   $("spacing").replaceChildren(...spacingOptions());
   app.tabs = group(document.querySelector(".tabs"), "aria-selected", "tab");
@@ -658,6 +697,8 @@ async function start() {
   app.panel = new Panel(app);
   showTriangle(true);
   cornerSwitch();
+  const { grid } = app.catalog.shapes.find((shape) => shape.free)?.free ?? {}, kept = Number(remembered("gridStep"));
+  if (grid) setGrid({ step: kept >= grid.min && kept <= grid.max ? kept : grid.default });
   wire();
   // A link may open a view: #plan (&wall: the wall units), #elevations, #3d with &cel, &points, &classes;
   // a panel: &room, &units, &finishes; and a kind of room, by its id in spaces.yaml: &bathroom.

@@ -5,9 +5,12 @@ import assert from "node:assert/strict";
 import { Layout, optionOf, pieceOptions, soldIn } from "../web/edit.js";
 import { Edits } from "../web/edits.js";
 import { pieceGlyph } from "../web/glyphs.js";
-import { angleAt, changedWalls, cornerAcross, cornerAdded, cornerGone, cornerIn, cornerReach, cornerTo, cornerTurned, wallBy, wallIn, wallLong, wrong } from "../web/outline.js";
+import { Hands } from "../web/hands.js";
+import { angleAt, changed, changedWalls, cornerAcross, cornerAdded, cornerAt, cornerGone, cornerNext, cornerReach, cornerTo, cornerTurned, split, splitSpot, wallAt, wallBy, wallLong, wallNext, wrong } from "../web/outline.js";
+import { Panel } from "../web/panel.js";
+import { PlanView } from "../web/plan.js";
 import { Refusal, Session } from "../web/session.js";
-import { ask } from "./server.mjs";
+import { ask, m, pointers } from "./server.mjs";
 
 const served = await ask("/api/catalog"), { catalog } = served, spaces = catalog.spaces.filter((space) => space.ready);
 const free = catalog.shapes.find((shape) => shape.free).free;
@@ -25,6 +28,8 @@ const custom = async (space, outline, items = [], openings = [], more = {}) => {
   const { spec } = await ask("/api/new", { space, shape: "custom" });
   return { ...spec, runs: [], items, edited: true, ...more, room: { ...spec.room, outline, openings } };
 };
+// stood is where all there is in a room stands, in the order of its places: units, furniture, what the openings keep clear.
+const stood = ({ layout: { units, pieces, keepouts } }) => [...[...units, ...pieces].map((o) => rounded(o.corners || o.bodies[0].outline)), ...keepouts.map((k) => rounded(k.body.outline))].map((v) => JSON.stringify(v)).sort();
 const thing = (model, x, y, angle = 0, more = {}) => ({ kind: "piece", model, x, y, angle, ...more });
 const opening = (kind, wall, offset, width) => ({ ...{ door: { height: 2, sill: 0 }, window: { height: 1.4, sill: 0.9 } }[kind], kind, wall, offset, width });
 
@@ -52,10 +57,25 @@ test("a corner or a wall moved: the outline there is then, and where its walls w
   }
   assert.deepEqual([0, 1, 2].map((k) => Math.round(angleAt(bumped, k))), [90, 270, 90]);
   assert.deepEqual(changedWalls(wallBy(square, 0, 0.5).outline, square), [0, 1, 3]);
-  // Dragged by the pointer: square with a neighbour and level with the other within the magnet, else on the grid.
-  const cell = (v) => Math.round(v * 20) / 20;
-  assert.deepEqual([[4.03, -0.03], [4.3, 0.02], [4.33, 0.41]].map(([x, y]) => rounded([cornerIn(square, 1, { x, y }, 0.05, cell)])[0]), [[4000, 0], [4300, 0], [4350, 400]]);
-  assert.deepEqual([0.57, 0.31].map((by) => mm(wallIn(bumped, 2, by, 0.05, cell))), [600, 300]);
+});
+
+test("a corner or a wall dragged goes where it is put, and by the grid alone where there is one", () => {
+  const slanted = points([0, 0], [3, 4], [-3, 4]); // wall A 5 m long, 3 along for 4 up
+  for (const [name, outline, point, step, side, at] of [
+    ["a little off its neighbours: it stays off", square, [4.0314, -0.0272], 0, 0, [4031, -27]],
+    ["on the grid, its nearest crossing", square, [4.0314, -0.0272], 0.1, 0, [4000, 0]],
+    ["on the grid, to the left of the zero and under it", square, [-0.26, -0.34], 0.1, 0, [-300, -300]],
+    ["on the grid, from a place off it", points([0, 0], [4.03, 0.02], [4, 3], [0, 3]), [4.24, 0.07], 0.1, 0, [4200, 100]],
+    ["kept on the line of its wall", slanted, [3.7, 4.7], 0, -1, [3588, 4784]],
+    ["kept there with the grid: whole steps from the wall's other end", slanted, [3.7, 4.7], 0.1, -1, [3600, 4800]],
+    ["kept on a level wall with the grid: a line of it", points([0.03, 0], [4, 0], [4, 3], [0, 3]), [4.24, 0.05], 0.1, -1, [4200, 0]],
+    ["or of the wall after it", square, [4.24, 0.93], 0.1, 1, [4000, 900]],
+  ]) assert.deepEqual(rounded([cornerAt(outline, 1, { x: point[0], y: point[1] }, step, side)])[0], at, name);
+  // A level wall goes to a line of the grid from wherever it is, one at an angle by whole steps; the arrow keys to the next.
+  const low = points([0, -0.63], [4, -0.63], [4, 3], [0, 3]);
+  assert.deepEqual([wallAt(low, 0, 0.2342, 0), wallAt(low, 0, 0.2, 0.25), wallAt(slanted, 0, 0.27, 0.1)].map(mm), [234, 130, 300]);
+  assert.deepEqual([wallNext(low, 0, 1, 0.1), wallNext(low, 0, -1, 0.1), wallNext(slanted, 0, 1, 0.1), wallNext(low, 0, 0, 0.1)].map(mm), [30, -70, 100, 0]);
+  assert.deepEqual(rounded([cornerNext(low, 0, { x: 1, y: 0 }, 0.1), cornerNext(low, 0, { x: 0, y: -1 }, 0.1)]), [[100, -630], [0, -700]]);
 });
 
 test("the page refuses the outlines the server refuses", async () => {
@@ -75,20 +95,20 @@ test("the page refuses the outlines the server refuses", async () => {
 test("a room of any kind and shape made one of its own stays as it is, and is changed from there", async () => {
   for (const space of spaces) {
     for (const { id: shape } of space.shapes.filter((s) => !s.free)) {
-      const name = `${space.id}, ${shape}`, session = await open((await ask("/api/new", { space: space.id, shape })).spec), { edits } = session, { runs, items, room } = session.spec, { outline } = session.layout;
-      assert.equal(await edits.reshape(null, (lay) => cornerTo(lay.outline, 0, lay.outline[0]), { arrange: false }), null, name);
+      const name = `${space.id}, ${shape}`, session = await open({ ...(await ask("/api/new", { space: space.id, shape })).spec, edited: true }), { edits } = session, { runs, items, room } = session.spec, { outline } = session.layout;
+      assert.equal(await edits.reshape(null, (lay) => cornerTo(lay.outline, 0, lay.outline[0])), null, name);
       assert.deepEqual([session.spec.room.shape, rounded(session.spec.room.outline)], ["custom", rounded(outline)], name);
       assert.deepEqual([session.spec.runs, session.spec.items, session.spec.room.openings, session.errors()], [runs, items, room.openings, []], name);
-      // One more corner on each wall in turn, the last first: nothing moves, whatever stands or hangs there.
-      const box = (o) => [o.corners || o.bodies[0].outline].map(rounded), stood = () => [...session.layout.units.map((o) => box(o)), ...session.layout.pieces.map(box), ...session.layout.keepouts.map((k) => rounded(k.body.outline))].map((v) => JSON.stringify(v)).sort();
-      const there = stood();
+      // One more corner on each wall in turn, the last first: nothing moves, whatever stands or hangs there, of a room put
+      // together by hand.
+      const there = stood(session);
       let more = 0;
       for (let index = outline.length - 1; index >= 0; index--) {
-        const spot = session.layout.splitSpot(index, session.layout.walls[index].length / 2), why = await edits.split({ type: "wall", index });
+        const spot = splitSpot(session.layout, index, session.layout.walls[index].length / 2), why = await edits.split({ type: "wall", index });
         assert.equal(why === null, spot !== null, `${name}, wall ${index}: ${why}`);
         if (spot !== null) { more++; assert.deepEqual(session.picked, { type: "corner", index: index + 1 }, name); }
       }
-      assert.deepEqual([session.layout.walls.length, stood()], [outline.length + more, there], `${name}, its walls in two`);
+      assert.deepEqual([session.layout.walls.length, stood(session)], [outline.length + more, there], `${name}, its walls in two`);
       if (space.planner === "furniture" && shape === "rectangle") { // as new, made too narrow for its window where that is
         const { width, depth } = room.sizes, fresh = await open((await ask("/api/new", { space: space.id, shape })).spec), window = room.openings.find((o) => o.kind === "window");
         if (window?.wall === 2) assert.equal(await fresh.edits.room((spec) => { spec.room.sizes = { width: width - window.offset - 0.2, depth }; }), null, name);
@@ -103,11 +123,56 @@ test("a room of any kind and shape made one of its own stays as it is, and is ch
   }
 });
 
+test("what the planner arranged gives way to the room's shape, and only where it has to", async () => {
+  const met = new Set();
+  for (const { id } of spaces) {
+    const { spec } = await ask("/api/new", { space: id, shape: "rectangle" }), session = await open(spec), { edits, layout } = session, stands = () => JSON.stringify([session.spec.runs.flatMap((r) => r.modules), session.spec.items]), was = stands();
+    // Halfway through a unit or a thing that hangs, where there is one: just there, everything laid out anew, nothing wrong.
+    for (const wall of layout.walls.keys()) {
+      const { ends, whole } = layout.splitting(wall), units = layout.units.flatMap((o) => layout.arms(o)).filter((o) => o.line.wall === wall).map((o) => (o.s0 + o.s1) / 2);
+      for (const [kind, things] of Object.entries({ units, hung: layout.thingsAt(layout.walls[wall]).filter((p) => p.hangs).map(({ lo, hi }) => (lo + hi) / 2) })) {
+        const s = things.find((at) => at > ends[0] && at < ends[1] && !whole.some(({ lo, hi }) => at > lo && at < hi));
+        if (s === undefined) continue;
+        met.add(kind);
+        assert.equal(await edits.split({ type: "wall", index: wall }, s), null, `${id}, wall ${wall}`);
+        assert.deepEqual([mm(session.layout.walls[wall].length), session.errors(), session.spec.edited ?? false], [mm(s), [], false], `${id}, wall ${wall}`);
+        await session.undo();
+        assert.equal(stands(), was);
+      }
+    }
+    // Beside all of them nothing moves, whatever number its wall has then, and what was said of the arrangement holds.
+    const there = stood(session), last = [...session.spec.runs.map((r) => r.wall), ...session.spec.room.openings.map((o) => o.wall)].reduce((a, b) => Math.max(a, b));
+    for (const wall of layout.walls.keys()) {
+      const { ends, parts, through } = layout.splitting(wall), clear = ends.find((s) => !parts(s) && !through(s));
+      if (clear === undefined) continue;
+      if (wall < last) met.add("before others");
+      session.result.notes = [id];
+      assert.equal(await edits.split({ type: "wall", index: wall }, clear), null, id);
+      assert.deepEqual([stood(session), session.result.notes], [there, [id]], `${id}, wall ${wall}`);
+      for (const ref of layout.refs().filter(({ type }) => type === "module" || type === "item")) assert.ok(session.moved(ref), `${id}, wall ${wall}: ${JSON.stringify(ref)}`);
+      await session.undo();
+    }
+  }
+  assert.deepEqual([...met].sort(), ["before others", "hung", "units"]);
+  const { spec } = await ask("/api/new", { space: "kitchen", shape: "rectangle", layout: "l" });
+  // A wall moved that the arrangement comes out the same for: the units are the ones there were, and are followed.
+  const kitchen = await open((await ask("/api/new", { space: "kitchen", shape: "l_shape", layout: "straight" })).spec), { runs } = kitchen.spec, unit = { type: "module", run: 0, index: 0 };
+  assert.equal(await kitchen.edits.reshape({ type: "wall", index: 2 }, (lay, { index }) => wallBy(lay.outline, index, -0.1)), null);
+  assert.deepEqual([kitchen.spec.runs, kitchen.moved(unit)], [runs, unit]);
+  // A wall with units at it goes, of an arranged kitchen; of one put together by hand it does not.
+  for (const edited of [false, true]) {
+    const session = await open({ ...spec, edited }), wall = session.spec.runs.map((r) => r.wall).find((w) => !session.spec.room.openings.some((o) => o.wall === w)), next = (wall + 1) % 4;
+    const why = await session.edits.reshape({ type: "corner", index: wall }, (lay) => cornerTo(lay.outline, wall, lay.outline[next]));
+    if (edited) assert.match(why, /the units at it with it/);
+    else assert.deepEqual([why, session.layout.walls.length], [null, 3]);
+  }
+});
+
 test("what is at a wall goes with it, however the wall came to be another", async () => {
   // A vanity and the mirror over it on wall B, a window on wall C.
   const plan = await custom("bathroom", square, [thing("vanity", 3.765, 1.5, 90), thing("wall_mirror", 3.985, 1.5, 90)], [opening("window", 2, 1, 1.2)]);
   const session = await open(plan), { edits } = session, ref = (type, index) => ({ type, index }), at = (i) => { const found = session.layout.atWall(i); return found && [found.line.wall, mm(found.s), mm(found.gap)]; };
-  const vanity = at(0), mirror = at(1);
+  const vanity = at(0), mirror = at(1), panel = Object.assign(Object.create(Panel.prototype), { openings: [], walls: [], made: 0 });
   assert.deepEqual([vanity[0], mirror[0], session.errors()], [1, 1, []]);
   // The wall turned: both turned with it.
   assert.equal(await edits.reshape(ref("corner", 1), (lay, { index }) => cornerTo(lay.outline, index, { x: 4.6, y: 0 })), null);
@@ -116,7 +181,11 @@ test("what is at a wall goes with it, however the wall came to be another", asyn
   await session.undo();
   assert.deepEqual([at(0), at(1)], [vanity, mirror]);
   // A corner before it gone, so that its wall is another by number and as it was in place; then the wall is one of the two.
+  panel.follow(() => null, session.layout);
+  const [a, b, c, d] = panel.walls;
   assert.equal(await edits.split(ref("wall", 0), 2), null);
+  panel.follow(session.moved, session.layout);
+  assert.deepEqual(panel.walls.toSpliced(1, 1), [a, b, c, d]); // the fields of each wall go with it, one of another number too
   assert.deepEqual([at(0), at(1), session.moved(ref("wall", 1)), session.spec.room.openings[0].wall], [[2, ...vanity.slice(1)], [2, ...mirror.slice(1)], ref("wall", 2), 3]);
   assert.equal(await edits.remove(ref("corner", 1)), null);
   assert.deepEqual([at(0), at(1), session.moved(ref("wall", 2)), session.moved(ref("corner", 1))], [vanity, mirror, ref("wall", 1), null]);
@@ -141,6 +210,193 @@ test("what is at a wall goes with it, however the wall came to be another", asyn
     assert.match(await edits.reshape(null, how), why);
     assert.equal(JSON.stringify(session.spec), was);
   }
+});
+
+test("the same room with its straight walls divided elsewhere: nothing in it moves", async () => {
+  // Wall C from the right: a window from 1 to 1.6 m, two units from 2.2 to 3.4 m, a corner between them at 2 m.
+  const plan = await custom("kitchen", square, [], [opening("window", 2, 1, 0.6)], { runs: [{ wall: 2, modules: [m("drawers", 0.6, 2.2), m("drawers", 0.6, 2.8)] }] }), wall = { type: "wall", index: 2 }, corner = { type: "corner", index: 3 };
+  const on = (x) => ({ x, y: 3 });
+  for (const [name, how, openings, runs] of [
+    ["a corner dragged past the window", ({ outline }) => cornerTo(outline, 3, on(3.4)), [[3, 400]], [[3, 1600, 2200]]],
+    ["and between the units", ({ outline }) => cornerTo(outline, 3, on(1.2)), [[2, 1000]], [[2, 2200], [3, 0]]],
+    ["how far it is typed", ({ outline }) => cornerReach(outline, 3, -1, 0.6), [[3, 400]], [[3, 1600, 2200]]],
+    ["the wall before it made shorter", ({ outline }) => wallLong(outline, 2, 0.6), [[3, 400]], [[3, 1600, 2200]]],
+    ["the corner gone", ({ outline }) => cornerGone(outline, 3), [[2, 1000]], [[2, 2200, 2800]]],
+  ]) {
+    const session = await open(plan), { edits } = session, there = stood(session), places = () => [session.spec.room.openings.map((o) => [o.wall, mm(o.offset)]), session.spec.runs.map((r) => [r.wall, ...r.modules.map(({ at }) => mm(at))])];
+    assert.equal(await edits.split(wall, 2), null);
+    assert.deepEqual([stood(session), ...places()], [there, [[2, 1000]], [[3, 200, 800]]], name);
+    // Not through the window, nor through a unit put there by hand.
+    for (const [x, why] of [[2.7, /in the window/], [1.5, /in the drawer/]]) assert.match(await edits.reshape(corner, ({ outline }) => cornerTo(outline, 3, on(x))), why, name);
+    assert.equal(await edits.reshape(corner, how), null, name);
+    assert.deepEqual([stood(session), ...places()], [there, openings, runs], name);
+  }
+  // A new corner pulled along its wall is one put there.
+  const pulled = await open(plan), was = stood(pulled);
+  for (const [x, why] of [[2.7, /in the window/], [1.5, /in the drawer/]]) assert.match(await pulled.edits.split(wall, 2, on(x)), why);
+  assert.equal(await pulled.edits.split(wall, 2, on(3.4)), null);
+  assert.deepEqual([stood(pulled), pulled.spec.room.openings[0].wall, pulled.spec.runs.map((r) => r.wall)], [was, 3, [3]]);
+  // A unit placed freely at the wall is none to put a corner through either.
+  const cabinet = await open(await custom("kitchen", square, [], [], { runs: [{ wall: -1, free: true, origin: { x: 0, y: 0 }, angle: 0, modules: [m("corner", 1.2, 0)] }] }));
+  assert.match(await cabinet.edits.splitAt({ type: "wall", index: 0 }, [3.2]), /in the blind corner unit/);
+  assert.equal(await cabinet.edits.splitAt({ type: "wall", index: 0 }, [2.8]), null);
+  // What stands past the end of its wall stays at it, with another wall in line farther on; a wall whose corner is a hair off
+  // its line is one all the same.
+  for (const [outline, openings, runs, how] of [
+    [bumped, [], [{ wall: 0, modules: [m("drawers", 0.6, 2.1)] }], (lay) => split(lay, 6, [2])],
+    [points([0, 0], [6.495, 0.001], [13, 0.002], [13, 3], [0, 3]), [opening("window", 0, 5, 1.2)], [], ({ outline }) => cornerTo(outline, 1, { x: 6.505, y: 0.001 })],
+  ]) {
+    const session = await open(await custom("kitchen", outline, [], openings, { runs })), there = stood(session);
+    assert.equal(await session.edits.reshape(null, how), null);
+    assert.deepEqual([stood(session), session.spec.runs.map(({ wall }) => wall), session.spec.room.openings.map(({ wall }) => wall)], [there, runs.map(() => 0), openings.map(() => 0)]);
+  }
+  // What the planner arranged: a corner pulled and brought back to where it was leaves it as it is.
+  const session = await open((await ask("/api/new", { space: "bedroom", shape: "rectangle" })).spec), there = stood(session), index = session.layout.walls.findIndex((line) => splitSpot(session.layout, line.wall, line.length / 2) === line.length / 2 && !session.layout.splitting(line.wall).parts(line.length / 2));
+  const { origin, dir, length } = session.layout.walls[index];
+  assert.equal(await session.edits.split({ type: "wall", index }, length / 2, { x: origin.x + (dir.x * length) / 2, y: origin.y + (dir.y * length) / 2 }), null);
+  assert.deepEqual([session.layout.walls.length, stood(session)], [5, there]);
+});
+
+test("corners put on a wall by typed distances: just there, several at once, from the corner the plan measures from", async () => {
+  const ref = (type, index) => ({ type, index }), session = await open(await custom("bedroom", square, [], [opening("window", 2, 1, 1.2)])), { edits } = session;
+  const outline = () => rounded(session.spec.room.outline), was = outline();
+  // A chimney breast on the last wall, D, seen from the room: its left corner is the first of the room, its right one the last.
+  for (const [corner, breast] of [["left", [[0, 2000], [300, 2000], [300, 1200], [0, 1200]]], ["right", [[0, 1800], [300, 1800], [300, 1000], [0, 1000]]]]) {
+    assert.equal(await edits.measureFrom(corner), null);
+    assert.equal(await edits.splitAt(ref("wall", 3), [1.2, 2]), null);
+    assert.deepEqual(session.picked, ref("wall", 4), `${corner}: the piece between them`);
+    assert.equal(await edits.reshape(session.picked, (lay, { index }) => wallBy(lay.outline, index, 0.3)), null);
+    assert.deepEqual([outline(), session.errors()], [[...was, ...breast], []], corner);
+    const made = outline();
+    await session.undo();
+    await session.undo();
+    assert.deepEqual(outline(), was);
+    await session.redo();
+    await session.redo();
+    assert.deepEqual(outline(), made);
+    await session.undo();
+    await session.undo();
+  }
+  // Of four the piece between the first two from where the plan measures; what is in the wall is where it was, in its part.
+  for (const [corner, index] of [["right", 3], ["left", 5]]) {
+    assert.equal(await edits.measureFrom(corner), null);
+    assert.equal(await edits.splitAt(ref("wall", 2), corner === "right" ? [0.2, 0.6, 2.4, 3] : [3.8, 3.4, 1.6, 1]), null);
+    assert.deepEqual([outline().slice(3, 7).map(([x]) => x), session.picked, session.spec.room.openings.map((o) => [o.wall, mm(o.offset)])], [[3800, 3400, 1600, 1000], ref("wall", index), [[4, 400]]], corner);
+    await session.undo();
+  }
+  // The window is from 1.8 to 3 m from the left: at its edge, not in it; nor too near an end or one another. Nothing changes.
+  for (const [places, why] of [[[2.5], /^2500 mm is in the window, which goes from 1800 to 3000 mm$/], [[0.5, 1.9], /in the window/], [[0.04], /may be from 50 to 3950 mm/], [[4.2], /may be from 50 to 3950 mm/], [[0.5, 0.52], /500 and 520 mm are too close: 50 mm/]]) {
+    assert.match(await edits.splitAt(ref("wall", 2), places), why);
+    assert.deepEqual(outline(), was);
+  }
+  assert.equal(await edits.splitAt(ref("wall", 2), [1.8]), null);
+  assert.deepEqual([outline()[3], session.picked, session.spec.room.openings.map((o) => [o.wall, mm(o.offset)])], [[1800, 3000], ref("corner", 3), [[2, 1000]]]);
+  const round = await open(await custom("bedroom", Array.from({ length: 23 }, (_, i) => ({ x: 3 * Math.cos((2 * Math.PI * i) / 23), y: 3 * Math.sin((2 * Math.PI * i) / 23) }))));
+  assert.match(await round.edits.splitAt(ref("wall", 22), [0.3, 0.6]), /24 corners at most/);
+  assert.equal(await round.edits.splitAt(ref("wall", 22), [0.3]), null);
+  assert.match(await round.edits.splitAt(ref("wall", 0), [0.3]), /24 corners at most/);
+});
+
+test("the pointer puts a corner where it was shown, by the grid, and changes nothing where it leaves all as it was", async (t) => {
+  const { press, send } = pointers(t), door = opening("door", 0, 0.25, 0.8), wide = points([0, 0], [4.1, 0], [4.1, 3], [0, 3]);
+  const session = await open(await custom("bedroom", wide, [], [door])), { edits } = session, outline = () => rounded(session.layout.outline);
+  let step = 0, told = null, selected = null;
+  const view = { kept: new Set(), planPoint: (x, y) => ({ x: x / 1000, y: y / 1000 }), metresPerPixel: () => 0.001, cornerUnder: PlanView.prototype.cornerUnder, preview(p) { this.shown = p; }, clearPreview() { this.preview(null); } };
+  const hands = new Hands({ session, edits, still: () => false, select: (ref) => { selected = ref; }, dragFeedback() {}, toast: assert.fail, tell: (done) => (told = done), gridStep: (loose) => (loose ? 0 : step) });
+  const spot = (x, y, loose = false) => hands.cornerSpot({ x: x / 1000, y: y / 1000 }, 0.03, loose), begin = (ref, x, y) => hands.press(press(x, y), view, ref, { x: x / 1000, y: y / 1000 });
+  const drag = async (ref, from, all, keys) => {
+    begin(ref, ...from);
+    for (const to of all) send("pointermove", ...to, keys);
+    send("pointerup", ...all.at(-1), keys);
+    await told;
+    return outline();
+  };
+  const quiet = async () => { for (let i = 0; i < 2; i++) { await session.settled(); await new Promise((done) => { setTimeout(done); }); } }; // what waited, then what it asked
+  // Where a corner is offered: beside the door, with a grid at the nearest line of it that is free, with Alt anywhere.
+  for (const [name, by, x, y, loose, at] of [
+    ["in the door: at its edge", 0, 700, 10, false, [1050, 0]], ["on a wall, to the millimetre", 0, 400.4, 2990, false, [400, 3000]],
+    ["by the grid: not at the corner on it, at the next line", 1, 400, 3000, false, [1000, 3000]], ["by the grid, past the door", 1, 600, 0, false, [2000, 0]], ["let go of the grid", 1, 400, 3000, true, [400, 3000]],
+    ["on a wall no line of the grid crosses", 5, 400, 3000, false, null], ["far from every wall", 0, 2000, 1500, false, null],
+  ]) {
+    step = by;
+    const there = spot(x, y, loose);
+    assert.deepEqual(there && rounded([there.at])[0], at, name);
+  }
+  // Pulled from there by a pointer beside it: as far as the pointer went.
+  step = 0;
+  assert.deepEqual(await drag(spot(700, 10).ref, [700, 10], [[700, -90]]), [[0, 0], [1050, -100], [4100, 0], [4100, 3000], [0, 3000]]);
+  await session.undo();
+  // Pressed twice before the plan has it: the corner that is there by then is the one taken.
+  const { ref } = spot(4100, 1500);
+  for (let i = 0; i < 2; i++) { begin(ref, 4100, 1500); send("pointerup", 4100, 1500); }
+  await quiet();
+  assert.deepEqual([outline(), selected], [[[0, 0], [4100, 0], [4100, 1500], [4100, 3000], [0, 3000]], { type: "corner", index: 2 }]);
+  await session.undo();
+  // What was in its way moved meanwhile: by the grid still, past where the door is then; no place at all: the wall itself.
+  step = 0.1;
+  const { ref: offered } = spot(1900, 0), moved = edits.opening({ type: "opening", index: 0 }, (o) => { o.offset = 1.15; });
+  begin(offered, 1900, 0);
+  send("pointerup", 1900, 0);
+  await moved;
+  await quiet();
+  assert.deepEqual([mm(session.spec.room.openings[0].offset), outline()[1]], [1150, [2000, 0]]);
+  await session.undo();
+  await session.undo();
+  // Its wall moved meanwhile, another nearer to where it was: the corner goes on its own.
+  step = 0;
+  const { ref: near } = spot(1900, 0), out = edits.reshape({ type: "wall", index: 0 }, (lay, { index }) => wallBy(lay.outline, index, -2));
+  begin({ ...near, at: { x: 1.9, y: 0 } }, 1900, 0);
+  send("pointerup", 1900, 0);
+  await out;
+  await quiet();
+  assert.deepEqual(outline().slice(0, 3), [[0, -2000], [1900, -2000], [4100, -2000]]);
+  await session.undo();
+  await session.undo();
+  // Its wall pulled out at the middle meanwhile: the corner goes on the half that was pressed.
+  const half = spot(3000, 3000).ref, pulled = edits.split({ type: "wall", index: 2 }, 2.05, { x: 2.05, y: 4 });
+  begin(half, 3000, 3000);
+  send("pointerup", 3000, 3000);
+  await pulled;
+  await quiet();
+  assert.deepEqual([outline().length, outline()[4], outline()[3][0] > 2050 && outline()[3][0] < 4100], [6, [2050, 4000], true]);
+  await session.undo();
+  await session.undo();
+  step = 5;
+  begin({ ...ref, at: { x: 4.1, y: 1.5 } }, 4100, 1500);
+  send("pointerup", 4100, 1500);
+  assert.deepEqual([outline().length, selected], [4, { type: "wall", index: 1 }]);
+  step = 0;
+  // Shift: along the wall the corner is nearer to as it is pressed, however it goes on, until Shift is pressed again.
+  const corner1 = { type: "corner", index: 1 };
+  assert.deepEqual((await drag(corner1, [4100, 0], [[3800, 10], [3800, 900]], { shiftKey: true }))[1], [3800, 0]);
+  await session.undo();
+  const shift = () => window.dispatchEvent(Object.assign(new Event("keydown"), { key: "Shift" }));
+  for (const [again, at] of [[false, [4000, 0]], [true, [4100, 900]]]) {
+    begin(corner1, 4100, 0);
+    send("pointermove", 3800, 10);
+    shift();
+    send("pointermove", 4090, 900, { shiftKey: true });
+    if (again) shift();
+    send("pointermove", 4000, 900, { shiftKey: true });
+    send("pointerup", 4000, 900, { shiftKey: true });
+    await told;
+    assert.deepEqual(outline()[1], at);
+    await session.undo();
+  }
+  // A wall along itself, and either by less than half a step of the grid: nothing to take back, a ready room no other.
+  const ready = await open((await ask("/api/new", { space: "bedroom", shape: "rectangle" })).spec), [, corner] = ready.layout.outline.map(({ x, y }) => [x * 1000, y * 1000]), had = ready.history.length;
+  Object.assign(hands.app, { session: ready, edits: ready.edits });
+  step = 0.1;
+  await drag({ type: "wall", index: 1 }, [corner[0], 1000], [[corner[0], 1400]]);
+  await drag({ type: "wall", index: 1 }, [corner[0], 1000], [[corner[0] - 30, 1000]]);
+  await drag({ type: "corner", index: 1 }, corner, [[corner[0] - 30, 20]]);
+  assert.equal(await ready.edits.step({ type: "wall", index: 1 }, { x: 0, y: 0.05 }, () => 0, null, step), null);
+  assert.deepEqual([ready.history.length, ready.spec.room.shape], [had, "rectangle"]);
+  // What turns is shown: a wall pulled out at its middle, not the square corners of a piece of it moved in.
+  const angles = (lay, made) => changed(lay, made).drawing.labels.map(({ text }) => text).filter((text) => text.endsWith("°")), even = await open(await custom("bedroom", square));
+  assert.deepEqual(angles(even.layout, split(even.layout, 0, [2], { x: 2, y: 2 })), ["45°", "270°", "45°"]);
+  assert.equal(await even.edits.splitAt({ type: "wall", index: 0 }, [1, 2]), null);
+  assert.deepEqual(angles(even.layout, wallBy(even.layout.outline, 1, 0.3)), []);
 });
 
 test("a thing of furniture is the server's, of every shape, either way round and at any angle", async () => {

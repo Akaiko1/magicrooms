@@ -660,7 +660,8 @@ func needs(cat *catalog.Catalog, p Placed) (wide, deep, high need) {
 // unit standing or hanging there at its height is deep (the deepest of those as near), and the part left for a door. With
 // no unit there, or no square corner a run can turn at, the part is at its end nearer the corner, as wide as a worktop is
 // deep, of a blind corner cabinet on the wall as a wall cabinet is. The unit and those round the corner are taken at the
-// walls they stand at (Against), one placed freely too; the parts are along the unit's own line.
+// walls they stand at (Against), one placed freely too, and a wall as far as it goes straight on (straight); the parts are
+// along the unit's own line.
 func (a *Analysis) Corner(cat *catalog.Catalog, p Placed) (blind, door geom.Interval) {
 	deep, atStart, end := cat.Kitchen.Worktop.Depth, false, 0.0 // end is how far the unit stands from the corner
 	if p.Kind.Row == catalog.RowWall {
@@ -669,22 +670,24 @@ func (a *Analysis) Corner(cat *catalog.Catalog, p Placed) (blind, door geom.Inte
 	q := p // the unit at its wall
 	if at := a.Against(p); len(at) > 0 {
 		q = at[0]
-		wall := a.Walls[q.Line.Wall]
+		wall := a.straight(q.Line.Wall)
 		// As near both ends, to a millimetre: its end. The ends compared to a nanometre, as the sums that put it there (a
 		// distance typed from the other corner, a place on the wall a line of its own came from) leave them.
-		atStart, end = math.Round((wall.Length-q.S1-q.S0)*1e9)/1e9 > Touching, wall.Length-q.S1
-		round, square := (q.Line.Wall+1)%len(a.Walls), wall.NextConvex90
+		fromStart, fromEnd := wall.before+q.S0, wall.after+a.Walls[q.Line.Wall].Length-q.S1
+		atStart, end = math.Round((fromEnd-fromStart)*1e9)/1e9 > Touching, fromEnd
+		round, square := (wall.last+1)%len(a.Walls), a.Walls[wall.last].NextConvex90
 		if atStart {
-			round, square, end = (q.Line.Wall+len(a.Walls)-1)%len(a.Walls), wall.PrevConvex90, q.S0
+			round, square, end = (wall.first+len(a.Walls)-1)%len(a.Walls), a.Walls[wall.first].PrevConvex90, fromStart
 		}
 		nearest, found := q.Depth, false // it stands before the front only when it starts before it
 		for _, unit := range a.units() {
 			for _, other := range a.Against(*unit) {
-				away := other.S0
+				at := a.straight(other.Line.Wall)
+				corner, away := at.first, at.before+other.S0
 				if atStart {
-					away = a.Walls[round].Length - other.S1
+					corner, away = at.last, at.after+a.Walls[other.Line.Wall].Length-other.S1
 				}
-				if !square || other.Line.Wall != round || !geom.Shares(other.Z0, other.Z1, q.Z0, q.Z1) || away > nearest+Touching {
+				if !square || corner != round || !geom.Shares(other.Z0, other.Z1, q.Z0, q.Z1) || away > nearest+Touching {
 					continue
 				}
 				if reach := math.Max(0, other.Depth-end); !found || away < nearest-Touching {

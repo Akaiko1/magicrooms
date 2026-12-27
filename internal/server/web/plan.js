@@ -2,9 +2,10 @@
 // being moved shown where it would go. A press on a thing of the plan is the app's (hands.js). One level of units
 // takes the pointer at a time: the floor units, or the wall units above them. The drawing itself is the server's,
 // redrawn after each change.
-import { Kept, MAJOR, angleOf, dragged, keyOf, local, middle, partOf, refOf, track, turnOf, turned } from "./edit.js";
+import { Kept, MAJOR, angleOf, direction, dragged, keyOf, local, middle, partOf, refOf, track, turnOf, turned } from "./edit.js";
 import { mm } from "./dom.js";
 import { MOVE_GLYPH, MOVE_TITLE, PLUS_GLYPH } from "./glyphs.js";
+import { wallNear } from "./outline.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const THINGS = "[data-run], [data-chair], [data-item], [data-opening]"; // the groups of a drawing that are things of the plan
@@ -12,6 +13,10 @@ const LABEL_OFF = 0.16; // m a measure stands off what it measures
 const WIDTH_HIT = 20, ISLAND_HIT = 22; // px, how far from their middles a unit's width grip and an island's take the pointer
 const GRIP_RING = 12; // the width grip's ring, on the sheet (mm)
 const CORNER_HIT = 14, SPLIT_LEAST = 96; // px, how far from its middle a corner's grip takes the pointer, and how long a wall is on screen to have one for one more corner
+const ADD_REACH = 24; // px, how near a wall the pointer is to put a corner on it, while corners are added
+const CELL_LEAST = 6; // px, cells smaller than this would be a smear: every MAJOR line of the grid is drawn alone then
+const RULED = 100000; // mm, how far to every side of the sheet the outline's grid is drawn
+const PLUS_DISC = `<circle class="disc" r="8"/>${PLUS_GLYPH}`;
 const RESIZE = ["ew-resize", "nwse-resize", "ns-resize", "nesw-resize"]; // the cursor for a way on the sheet, every 45° round from across
 const resizing = (across) => `cursor: ${RESIZE[Math.round(turned(across) / 45) % 4]}`;
 
@@ -96,14 +101,18 @@ export class PlanView {
   // onCheck(i) of one on the mark of an issue, onClear of a click on the bare sheet. grips(ref, level) are the handles
   // the thing selected has on the level shown: {width: a point, edge: the way along the unit's end, island: a point},
   // none of them when it has none. onPick(ref) is told of a click on a wall, form() is the room as it is to be changed by
-  // hand (app.js), null where it is not.
-  constructor(wrap, { onPress, onCheck, onClear, onPick, grips, form }) {
-    Object.assign(this, { wrap, onPress, onCheck, onClear, onPick, grips, form, shaping: false, flat: true, selected: null, shown: null, view: null, fitted: null, running: false, level: "floor" });
+  // hand (app.js), null where it is not; cornerSpot(point, reach, loose) is where a press puts one more corner (hands.js).
+  constructor(wrap, { onPress, onCheck, onClear, onPick, grips, form, cornerSpot }) {
+    Object.assign(this, { wrap, onPress, onCheck, onClear, onPick, grips, form, cornerSpot, shaping: false, adding: false, ruled: 0, flat: true, selected: null, shown: null, view: null, fitted: null, running: false, level: "floor" });
     this.kept = new Kept(); // what drops not answered yet move (Hands.land)
     wrap.classList.add("level-floor");
     new ResizeObserver(() => this.rescaled()).observe(wrap);
     wrap.addEventListener("wheel", (e) => this.zoom(e), { passive: false });
     wrap.addEventListener("pointerdown", (e) => this.press(e));
+    wrap.addEventListener("pointermove", (e) => this.offer(e.buttons || e.target.closest(".corner-grip") ? null : e));
+    wrap.addEventListener("pointerleave", () => this.offer(null));
+    // Alt lets go of the grid where the pointer stands, too: what is offered there is what a press puts.
+    for (const type of ["keydown", "keyup"]) window.addEventListener(type, ({ key, altKey }) => { if (key === "Alt" && this.near) this.offer({ ...this.near, altKey }); });
   }
 
   // setResult draws a plan the server made, nothing of it selected. A zoom or a pan stays while the room keeps its
@@ -121,9 +130,11 @@ export class PlanView {
     Object.assign(this, { sheet: this.svg.getAttribute("viewBox"), asked: this.svg.dataset.asked, room });
     if (zoomed) this.look(view);
     else this.look(this.fitted = this.whole());
-    this.addGrid();
+    this.addGrids();
     this.addSides();
     this.overlay = this.svg.appendChild(shape("g", "overlay", {}));
+    this.offered = this.svg.appendChild(shape("g", "split-grip offered", {}));
+    this.offer(null);
     this.showTriangle(this.triangle);
     this.svg.classList.toggle("show-running", this.running);
     this.selected = null;
@@ -133,15 +144,58 @@ export class PlanView {
   // follow gives what drops not answered yet move the references and frames their things have in a new plan (Kept).
   follow(moved, frameAt) { this.kept.follow(moved, frameAt); }
 
-  // addGrid lays the room's grid of cells under the drawing, shown while something is dragged.
-  addGrid() {
-    const cell = this.grid * 1000, major = cell * MAJOR, top = this.top * 1000;
-    const pattern = (id, size, opacity, width, inner = "") => `<pattern id="${id}" width="${size}" height="${size}" patternUnits="userSpaceOnUse" x="0" y="${top % size}">${inner}<path d="M${size} 0H0V${size}" fill="none" style="stroke:var(--copper)" stroke-opacity="${opacity}" stroke-width="${width}"/></pattern>`;
-    const defs = document.createElementNS(NS, "defs"), floor = this.svg.querySelector(".floor");
-    defs.innerHTML = pattern("cells", cell, 0.16, 2) + pattern("cells-major", major, 0.32, 4, `<rect width="${major}" height="${major}" fill="url(#cells)"/>`) +
-      pattern("cells-coarse", major, 0.32, 4);
-    this.svg.prepend(defs);
-    floor.after(shape("polygon", "grid", { points: floor.getAttribute("points"), fill: "url(#cells-major)" }));
+  // addGrids lays two grids of cells under the drawing: the room's, which things go by, over its floor and shown while one is
+  // dragged; and the one its corners and walls go by (setRuled), round the room as well and shown while they are changed.
+  addGrids() {
+    const floor = this.svg.querySelector(".floor"), [x, y, width, height] = this.sheet.split(" ").map(Number);
+    this.svg.prepend(this.patterns = document.createElementNS(NS, "defs"));
+    floor.after(shape("polygon", "grid", { points: floor.getAttribute("points"), fill: "url(#cells)" }),
+      shape("rect", "ruling", { x: x - RULED, y: y - RULED, width: width + 2 * RULED, height: height + 2 * RULED, fill: "url(#ruling)" }));
+  }
+
+  // rule draws the cells of both as the sheet is shown now: their lines from the plan's zero, every MAJOR one darker. That
+  // one is along the edges of the pattern, half of it in this one and half in the next.
+  rule() {
+    const pattern = (id, step, thin, thick) => {
+      let cell = step * 1000;
+      while (cell / this.perPixel() < CELL_LEAST) cell *= MAJOR;
+      const size = cell * MAJOR, inner = Array.from({ length: MAJOR - 1 }, (_, i) => `M${(i + 1) * cell} 0V${size}M0 ${(i + 1) * cell}H${size}`).join("");
+      const lines = (d, opacity, stroke) => `<path d="${d}" fill="none" style="stroke:var(--copper)" stroke-opacity="${opacity}" stroke-width="${stroke}"/>`;
+      return `<pattern id="${id}" width="${size}" height="${size}" patternUnits="userSpaceOnUse" x="0" y="${(this.top * 1000) % size}">${lines(inner, 0.16, thin)}${lines(`M0 0H${size}V${size}H0Z`, 0.32, thick)}</pattern>`;
+    };
+    const ruled = this.reshapes && this.ruled, pixel = this.perPixel();
+    this.patterns.innerHTML = pattern("cells", this.grid, 2, 4) + (ruled ? pattern("ruling", ruled, pixel, 1.5 * pixel) : "");
+    this.svg.classList.toggle("ruled", !!ruled);
+  }
+
+  // setRuled gives the outline a grid to go by, its step in metres, 0 for none: the places for one more corner go by it too.
+  setRuled(step) {
+    this.ruled = step;
+    if (this.outlined) this.outlined = this.form();
+    this.mark();
+  }
+
+  // setAdding has a press by a wall put a corner on it, where the pointer has it shown (offer).
+  setAdding(on) {
+    this.adding = on;
+    this.offer(null);
+    this.mark();
+  }
+
+  // spot is where a press (e) puts a corner on a wall, null where it does not.
+  spot(e) { return this.adding && this.reshapes ? this.cornerSpot(this.planPoint(e.clientX, e.clientY), ADD_REACH * this.metresPerPixel(), e.altKey) : null; }
+
+  // offer shows the corner a press there (e) would put on a wall, with the lengths either side of it; null for none.
+  offer(e) {
+    this.near = e && { clientX: e.clientX, clientY: e.clientY };
+    if (!this.svg) return;
+    const spot = e && this.spot(e);
+    this.wrap.classList.toggle("offers", !!spot);
+    this.offered.replaceChildren();
+    if (!spot) return;
+    const { x, y } = this.paper(spot.at), disc = shape("g", "", { transform: `translate(${x} ${y}) scale(${this.perPixel()})` });
+    disc.innerHTML = PLUS_DISC;
+    this.offered.append(...spot.labels.map((label) => this.label(label)), disc);
   }
 
   // addSides makes the walls take the pointer, under what is in them.
@@ -220,7 +274,8 @@ export class PlanView {
       side.setAttribute("style", this.reshapes ? resizing(-angleOf(this.outlined.walls[i].normal)) : "");
     }
     if (!this.svg.getBoundingClientRect().width) return;
-    if (this.reshapes) this.overlay.append(...this.cornerGrips());
+    this.rule();
+    if (this.reshapes) this.overlay.append(...this.bearings(), ...this.cornerGrips());
     if (!this.selected) return;
     const { width, edge, island } = this.grips(this.selected, this.level), middle = island && this.paper(island);
     if (width) {
@@ -241,17 +296,33 @@ export class PlanView {
     return group;
   }
 
+  // bearings are where what is typed of the outline is measured from: of a wall selected its corner the plan measures from,
+  // an arrow along it; of a corner, or with the grid shown, the plan's zero with its two axes.
+  bearings() {
+    const { type, index } = this.selected || {}, scale = this.perPixel(), arrow = (from, way, text, spot) => {
+      const { x, y } = this.paper(from), angle = -angleOf(way), node = shape("g", "bearing", { transform: `translate(${x} ${y}) scale(${scale})` }), at = direction(angle), [along, off] = spot;
+      node.innerHTML = `<path transform="rotate(${angle})" d="M0 0H30M26-3.5 30 0l-4 3.5"/><text x="${at.x * along - at.y * off}" y="${at.y * along + at.x * off}">${text}</text>`;
+      return node;
+    };
+    const wall = type === "wall" && this.outlined.walls[index], zero = { x: 0, y: 0 };
+    if (wall) {
+      const { from, way, normal } = wall, inside = 0.01 * scale; // 10 px off the wall, in metres
+      return [arrow({ x: from.x + normal.x * inside, y: from.y + normal.y * inside }, way, "0", [6, Math.sign(way.x * normal.y - way.y * normal.x) * -11])];
+    }
+    return type === "corner" || this.ruled ? [arrow(zero, { x: 1, y: 0 }, "X", [38, 0]), arrow(zero, { x: 0, y: 1 }, "Y", [38, 0])] : [];
+  }
+
   // cornerGrips are the handles of the room's outline: a square at each corner, and on each wall long enough on screen a disc
-  // with a plus, for one more corner there. The corners take the pointer first.
+  // with a plus, for one more corner there, but while a press anywhere on a wall puts one. The corners take the pointer first.
   cornerGrips() {
     const scale = this.perPixel(), put = (type, index, point, title, glyph) => {
       const { x, y } = this.paper(point), grip = shape("g", `${type}-grip`, { "data-grip": type, "data-index": index, transform: `translate(${x} ${y}) scale(${scale})` });
       grip.innerHTML = `<title>${title}</title><circle class="hit" r="${CORNER_HIT}"/>${glyph}`;
-      return grip;
+      return Object.assign(grip, { at: point }); // where it is pressed, whatever the press itself changes (a field left)
     };
     const { walls, corners } = this.outlined, { type, index } = this.selected || {};
     return [
-      ...walls.flatMap(({ name, length, split }, i) => (split && length * 1000 / scale >= SPLIT_LEAST ? [put("split", i, split, `One more corner on ${name.toLowerCase()}: drag it, or click`, `<circle class="disc" r="8"/>${PLUS_GLYPH}`)] : [])),
+      ...walls.flatMap(({ name, length, split }, i) => (split && !this.adding && length * 1000 / scale >= SPLIT_LEAST ? [put("split", i, split, `One more corner on ${name.toLowerCase()}: drag it, or click`, PLUS_DISC)] : [])),
       ...corners.map(({ name, at }, i) => {
         const grip = put("corner", i, at, `${name}: drag it`, '<rect class="disc" x="-5" y="-5" width="10" height="10" rx="1.5"/>');
         grip.classList.toggle("selected", type === "corner" && index === i);
@@ -278,12 +349,16 @@ export class PlanView {
     return { x: x / 1000, y: this.top - y / 1000 };
   }
   linePoint(clientX, clientY) { return this.planPoint(clientX, clientY); }
+  // cornerUnder is the corner of an outline whose grip would take the pointer at a point of the plan, -1 for none.
+  cornerUnder(outline, at) {
+    const off = outline.map((p) => Math.hypot(p.x - at.x, p.y - at.y)), least = Math.min(...off);
+    return least <= CORNER_HIT * this.metresPerPixel() ? off.indexOf(least) : -1;
+  }
   // wallUnder is the wall of a layout nearest the pointer, held so far (off) from the point asked about, and that point of
   // the plan ({line, point}).
   wallUnder(clientX, clientY, { walls }, off = { x: 0, y: 0 }) {
     const under = this.planPoint(clientX, clientY), point = { x: under.x - off.x, y: under.y - off.y };
-    const far = (line) => { const { s, t } = local(line, point); return Math.hypot(Math.max(-s, 0, s - line.length), t); };
-    return { line: walls.reduce((best, line) => (far(line) < far(best) ? line : best)), point };
+    return { line: wallNear(walls, point).line, point };
   }
   paperPoint(clientX, clientY) { return new DOMPoint(clientX, clientY).matrixTransform(this.svg.getScreenCTM().inverse()); }
 
@@ -296,23 +371,25 @@ export class PlanView {
     this.shown = p;
     if (!this.svg) return;
     clearDrawing(this.svg);
-    this.svg.classList.toggle("show-grid", !!p);
+    this.svg.classList.toggle("show-grid", !!p && !p.outline); // the room's outline goes by a grid of its own
     this.overlay.classList.toggle("busy", !!p);
+    if (p) this.offer(null);
     const move = ({ ref, from, to }, refused) => {
       const a = this.paper(from), b = this.paper(to);
       moveDrawn(this.svg, ref, `translate(${b.x} ${b.y}) rotate(${-turnOf(from, to)}) translate(${-a.x} ${-a.y})`, refused);
     };
     for (const kept of this.kept.moves) move(kept, false);
     if (!p) return;
-    // Cells under 6 pixels would be a smear to paint, so then only the darker lines.
-    this.svg.querySelector(".grid").setAttribute("fill", this.grid * 1000 / this.perPixel() >= 6 ? "url(#cells-major)" : "url(#cells-coarse)");
     for (const moved of p.moves) move(moved, !p.ok);
     for (const { corners, oval, only } of p.shapes) if (only !== "scene") this.overlay.append(this.outline(corners, oval, p.ok ? "ghost" : "ghost refused"));
-    for (const { at, out, text } of p.labels.filter(({ only }) => only !== "scene")) {
-      const { x, y } = this.paper({ x: at.x + out.x * LABEL_OFF, y: at.y + out.y * LABEL_OFF }), node = shape("text", "measure-label", { x, y });
-      node.textContent = text;
-      this.overlay.append(node);
-    }
+    this.overlay.append(...p.labels.filter(({ only }) => only !== "scene").map((label) => this.label(label)));
+  }
+
+  // label is a measure on the sheet, a little off what it is of (at) to one side (out).
+  label({ at, out, text }) {
+    const { x, y } = this.paper({ x: at.x + out.x * LABEL_OFF, y: at.y + out.y * LABEL_OFF }), node = shape("text", "measure-label", { x, y });
+    node.textContent = text;
+    return node;
   }
 
   // outline is the box of something on the floor given by its corners, with oval the ellipse in it.
@@ -347,6 +424,7 @@ export class PlanView {
   // rescaled draws again what is sized in pixels when a pixel covers another part of the sheet: the handles, and what
   // is being moved with them.
   rescaled() {
+    this.offer(null);
     this.mark();
     if (this.shown) this.preview(this.shown);
   }
@@ -357,10 +435,12 @@ export class PlanView {
     const point = this.planPoint(e.clientX, e.clientY), grip = e.target.closest("[data-grip]"), check = e.target.closest("[data-check]");
     if (grip) {
       const { grip: type, index } = grip.dataset;
-      if (index !== undefined) return this.onPress(e, { type, index: Number(index) }, point);
+      if (index !== undefined) return this.onPress(e, { type, index: Number(index), at: grip.at }, point);
       const { run, index: own } = this.selected;
       return this.onPress(e, type === "run" ? { type, run } : { type, run, index: own }, point);
     }
+    const spot = this.spot(e);
+    if (spot) return this.onPress(e, spot.ref, point);
     if (check) return this.onCheck(Number(check.dataset.check));
     const ref = thingAt(e.target);
     if (ref) return this.onPress(e, ref, point);

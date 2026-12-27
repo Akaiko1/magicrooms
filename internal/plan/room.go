@@ -115,6 +115,26 @@ func Walls(room Room) []Wall {
 	return walls
 }
 
+// straightWall is a wall with those that go straight on from it, its corners there none of the room's: from the wall first to
+// the wall last, with so much of them before it and after it.
+type straightWall struct {
+	first, last   int
+	before, after float64
+}
+
+func (a *Analysis) straight(wall int) straightWall {
+	n := len(a.Walls)
+	s := straightWall{first: wall, last: wall}
+	on := func(i, j int) bool { return a.Walls[i].Dir.Dot(a.Walls[j].Dir) > 1-1e-9 }
+	for i := (wall + n - 1) % n; i != wall && on(i, s.first); i = (i + n - 1) % n {
+		s.first, s.before = i, s.before+a.Walls[i].Length
+	}
+	for i := (wall + 1) % n; i != s.first && on(s.last, i); i = (i + 1) % n {
+		s.last, s.after = i, s.after+a.Walls[i].Length
+	}
+	return s
+}
+
 // At is the point of a wall at s along it and t into the room.
 func (w Wall) At(s, t float64) geom.Vec2 { return wallLine(w).At(s, t) }
 

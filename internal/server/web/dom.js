@@ -74,13 +74,16 @@ export function fieldNote(away = () => {}) {
 // What the plan has already is asked for again only if it can come to something else (again). Its show(text) is what the
 // plan has, put in the field unless what is typed there waits or was refused; type(text) types in it, take() takes what
 // is typed. A size with a live preview keeps its draft until confirmation. On refusal
-// it restores the last accepted number and reports the reason through rejected.
-export function entry(input, { read, commit, say = () => {}, again = true, preview, rejected }) {
+// it restores the last accepted number and reports the reason through rejected; without that, what is typed stays with it.
+// leaves: false is for one that is taken when it is asked for alone, by Enter or submit(), not when the field is left: what is
+// typed waits there, its preview gone until the field has the keys again.
+export function entry(input, { read, commit, say = () => {}, again = true, preview, rejected, leaves = true }) {
   // What the plan has, and what the text in the field is: the plan's, typed and not asked yet, asked, or refused, for
   // what it says or by the plan.
-  let has = "", state = "plan", asked = 0, answered = 0, draft;
+  let has = "", state = "plan", asked = 0, answered = 0, away = false, draft;
+  const undraw = () => { draft?.clear(); draft = null; };
   const be = (next, why = "") => {
-    if (next !== "typed") { draft?.clear(); draft = null; }
+    if (next !== "typed") undraw();
     state = next;
     // Taken away, not left empty: an empty title would hide its field's.
     for (const [name, value] of [["title", why], ["aria-invalid", "true"]]) {
@@ -92,14 +95,13 @@ export function entry(input, { read, commit, say = () => {}, again = true, previ
   const reset = () => { input.value = has; be("plan"); };
   const type = () => {
     if (!preview) return be("typed");
-    draft?.clear();
-    draft = null;
+    undraw();
     const { value, why } = read(input.value);
-    if (!why && input.value !== String(has)) draft = preview(value);
+    if (!why && !away && input.value !== String(has)) draft = preview(value);
     be("typed", why || draft?.why);
   };
   const refuse = (next, why) => {
-    if (!preview) return be(next, why);
+    if (!rejected) return be(next, why);
     reset();
     rejected(why);
   };
@@ -120,8 +122,11 @@ export function entry(input, { read, commit, say = () => {}, again = true, previ
   // of is not there.
   const taken = () => { if (state === "typed" && !input.gone) take(); };
   input.addEventListener("input", type);
-  input.addEventListener("change", taken);
-  input.addEventListener("blur", taken);
+  if (leaves) for (const type of ["change", "blur"]) input.addEventListener(type, taken);
+  else {
+    input.addEventListener("blur", () => { away = true; undraw(); });
+    input.addEventListener("focus", () => { away = false; if (state === "typed") type(); });
+  }
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter") take();
     else if (e.key === "Escape" && state !== "plan") {
@@ -131,7 +136,7 @@ export function entry(input, { read, commit, say = () => {}, again = true, previ
     }
   });
   return {
-    reset, take: taken,
+    reset, take: taken, submit: take,
     type(text) { input.value = text; type(); },
     show(text) {
       has = text;
@@ -187,6 +192,38 @@ export function measure({ label, name, title = "", range, commit, note, preview,
   };
   field.reset = typed.reset;
   return field;
+}
+
+// lengths is a field for one length or several at once, in whole millimetres, spaces or commas between them, and the button
+// that asks for them: Enter does too, leaving the field does not. commit gets them in metres, none for the button alone,
+// pressed with nothing typed (placeholder says what that comes to), and answers as measure's; preview shows what is typed so far.
+// Its show(placeholder, off) brings it to the plan; off is why there is nothing to ask for here.
+export function lengths({ label, title, name, button, note, commit, preview }) {
+  const input = el("input", { type: "text", name, autocomplete: "off", spellcheck: false }), caption = el("span");
+  const field = el("label", { className: "field" }, caption, el("span", { className: "measure", "data-unit": LENGTH.text }, input));
+  const typed = entry(input, {
+    read(text) {
+      const parts = text.split(/[\s,;]+/).filter(Boolean);
+      return parts.length && parts.every((part) => /^\d+$/.test(part)) ? { value: parts.map((part) => part / LENGTH.per) } : { why: `One distance or several, in ${LENGTH.whole}: 1200, 2000` };
+    },
+    commit, preview, again: false, leaves: false, say: (why) => note.say(field, why),
+  });
+  let waits = false; // the button alone asks once, until that is answered
+  const ask = el("button", { type: "button", className: "secondary", textContent: button, onclick: async () => {
+    if (input.value) return typed.submit();
+    if (waits) return;
+    waits = true;
+    try { note.say(field, await commit([]) || ""); } finally { waits = false; }
+  } });
+  const node = el("div", { className: "asked" }, field, ask);
+  node.show = (placeholder, off = "") => {
+    caption.textContent = label();
+    for (const part of [input, ask]) Object.assign(part, { disabled: !!off, title: off || title() });
+    input.placeholder = placeholder;
+    typed.show("");
+    if (off) typed.reset();
+  };
+  return node;
 }
 
 // group makes the buttons of a box a set one is chosen from (tabs, radios): the arrow keys go from one to the next,

@@ -453,7 +453,7 @@ export class Viewer {
     this.hold("shown", !!p);
     this.shown = p;
     this.place(p);
-    this.showGrid(!!p);
+    this.showGrid(!!p && !p.outline); // things go by it, the room's outline does not
     this.setLabels((p?.labels || []).map(({ at, out, text, z = p.labelZ }) => ({ at: new THREE.Vector3(at.x + out.x * 0.02, at.y + out.y * 0.02, z), text })));
     this.mark();
   }

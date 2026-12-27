@@ -1,9 +1,9 @@
 // What a person does to a plan by hand, each as a change the session makes in its turn (session.js, run): worked
 // out on the plan as it is by then, by the placing rules (edit.js), or refused with the reason. Every one answers
 // with a promise of null, or of why it was not made.
-import { IN_CORNER, SEATS, SHOWN, apply, become, clamp, dot, finishIn, given, islandMoved, keyOf, ownerIn, ownerRef, owners, parseTarget, stays, tidy, together, turned } from "./edit.js";
+import { IN_CORNER, SEATS, SHOWN, alike, apply, become, clamp, dot, finishIn, given, islandMoved, keyOf, ownerIn, ownerRef, owners, parseTarget, stays, tidy, together, turned } from "./edit.js";
 import { mm } from "./dom.js";
-import { cornerGone, cornerTo, divide, hindered, split, wallBy } from "./outline.js";
+import { cornerGone, cornerNext, cornerTo, hindered, rehang, settled, split, splitSpot, wallBy, wallNext } from "./outline.js";
 import { Refusal } from "./session.js";
 
 export { SEATS };
@@ -167,11 +167,12 @@ export class Edits {
 
   // step moves a thing by a key: delta is its step over the floor, along(line) that along a line (0: not at all). A unit
   // at a wall or of an island goes along it, an opening along its wall, all else over the floor; a corner unit of two
-  // walls stays in its corner. A corner of the room goes as the floor does, a wall in or out.
-  step(ref, delta, along, blocked) {
+  // walls stays in its corner. A corner of the room goes as the floor does, a wall in or out: each to the next line of the
+  // grid that way, where the room goes by one (its step; outline.js).
+  step(ref, delta, along, blocked, grid = 0) {
     if (ref.type === "opening") return this.opening(ref, (opening, spec, at, lay) => { opening.offset = clamp(opening.offset + along(lay.walls[opening.wall]), lay.offsets(opening)); });
-    if (ref.type === "corner") return this.reshape(ref, ({ outline }, { index }) => cornerTo(outline, index, { x: outline[index].x + delta.x, y: outline[index].y + delta.y }), { blocked });
-    if (ref.type === "wall") return this.reshape(ref, ({ outline, walls }, { index }) => wallBy(outline, index, across(walls[index], delta)), { blocked });
+    if (ref.type === "corner") return this.reshape(ref, ({ outline }, { index }) => cornerTo(outline, index, grid ? cornerNext(outline, index, { x: Math.sign(delta.x), y: Math.sign(delta.y) }, grid) : { x: outline[index].x + delta.x, y: outline[index].y + delta.y }), { blocked });
+    if (ref.type === "wall") return this.reshape(ref, ({ outline, walls }, { index }) => { const by = across(walls[index], delta); return wallBy(outline, index, grid ? wallNext(outline, index, Math.sign(by), grid) : by); }, { blocked });
     return this.run([ref], (spec, lay, from) => {
       const { type, run } = from;
       if (lay.hangs(from)) return this.hung(spec, lay.hungMoved(from.item, along), from, blocked);
@@ -385,28 +386,42 @@ export class Edits {
   }
 
   // reshape gives the room another outline: how(lay, ref) is what outline.js makes of the one it has, for what is changed (ref:
-  // a wall, a corner; none: the outline as a whole). The room is of a shape of its own from then on. picked is what to select
-  // of it; blocked marks what in a wall is in the way.
-  reshape(ref, how, { arrange = true, done, blocked, picked = null } = {}) {
+  // a wall, a corner; none: the outline as a whole). The room is of a shape of its own from then on; a wall or a corner left
+  // where it is changes nothing. What is at the walls goes with them, or stays where it is (outline.js, settled). picked is
+  // what to select of it; blocked marks what in a wall is in the way.
+  reshape(ref, how, { done, blocked, picked = null } = {}) {
     let made = null;
-    return this.session.run({ refs: ref ? [ref] : [], arrange, done, reshaped: () => made, change: (spec, lay, at) => {
-      made = how(lay, at, spec);
+    return this.session.run({ refs: ref ? [ref] : [], arrange: () => made.anew, done, reshaped: () => made, change: (spec, lay, at) => {
+      made = settled(lay, how(lay, at));
       check(hindered(lay, made) || { ok: true, blockers: [] }, blocked);
+      if (ref && alike(made.outline, lay.outline)) return null;
+      if (made.parts) rehang(spec, lay.walls, made.parts);
       Object.assign(spec.room, { shape: lay.free.id, sizes: {}, outline: made.outline });
       return picked && picked(at);
     } });
   }
 
   // split gives a wall one more corner, the nearest to a place along it (s, none: its middle) it takes one at
-  // (Layout.splitSpot), pulled to a point (to) at once. What is at the wall past it is at the wall that starts there.
+  // (outline.js, splitSpot), pulled to a point (to) at once. splitAt gives it one at each of some distances from the corner the
+  // plan measures from, just there or none at all.
   split(ref, s, to = null) {
-    return this.reshape(ref, (lay, { index }, spec) => {
-      const at = lay.splitSpot(index, s ?? lay.walls[index].length / 2);
+    return this.cornered(ref, (lay, index) => {
+      const at = splitSpot(lay, index, s ?? lay.walls[index].length / 2);
       if (at === null) throw new Refusal(`${lay.name({ type: "wall", index })} has no place for a corner: what is in it and at it takes all of it`);
-      const made = split(lay, index, at, to);
-      divide(spec, index, at);
-      return made;
-    }, { arrange: !!to, picked: ({ index }) => ({ type: "corner", index: index + 1 }) });
+      return [at];
+    }, { to });
+  }
+  splitAt(ref, distances, blocked) { return this.cornered(ref, (lay, index) => lay.placesAt(index, distances), { blocked }); }
+
+  // cornered puts corners on a wall at places(layout, index) along it, the first pulled to a point (to). The corner is selected,
+  // or, of several, the wall between the first two from where the plan measures: the piece to be moved in or out next.
+  cornered(ref, places, { to = null, blocked }) {
+    let next = 1, type = "corner";
+    return this.reshape(ref, (lay, { index }) => {
+      const at = places(lay, index);
+      if (at.length > 1) [type, next] = ["wall", lay.corner === "left" ? at.length - 1 : 1];
+      return split(lay, index, at, to);
+    }, { blocked, picked: ({ index }) => ({ type, index: index + next }) });
   }
 
   // rename gives the plan another name: its files are named after it.

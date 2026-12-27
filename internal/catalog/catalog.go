@@ -712,13 +712,17 @@ const ShapeCustom = "custom"
 const MostWalls = 24
 
 // Free is what the corners of a room of a shape of its own may be: how many ([fewest, most]), how short a wall, how sharp a
-// corner (degrees), and how far across the room, along its width and its depth.
+// corner (degrees), and how far across the room, along its width and its depth. Grid is the step of the grid the corners go
+// by when a person has it shown, and what it may be set to; a catalog of an earlier version, which had none, gets gridStep.
 type Free struct {
 	Corners [2]int  `yaml:"corners" json:"corners"`
 	Wall    float64 `yaml:"wall" json:"wall"`
 	Angle   float64 `yaml:"angle" json:"angle"`
 	Across  float64 `yaml:"across" json:"across"`
+	Grid    *Param  `yaml:"grid" json:"grid"`
 }
+
+var gridStep = Param{Label: "Grid step", Default: 0.10, Min: 0.01, Max: 1}
 
 // Param is a size a shape takes, with the form's label, default and range.
 type Param struct {
@@ -2033,7 +2037,7 @@ func (cat *Catalog) CheckFinish(surface string, finish Finish) error {
 // IsColour says whether a text is a colour #rrggbb.
 func IsColour(text string) bool { return hexColour.MatchString(text) }
 
-// checkFree: a shape of its own, and no other, says what its corners may be.
+// checkFree: a shape of its own, and no other, says what its corners may be; one that says nothing of a grid gets one.
 func checkFree(key string, shape Shape) error {
 	free := shape.Free
 	if (free != nil) != (shape.ID == ShapeCustom) {
@@ -2041,6 +2045,10 @@ func checkFree(key string, shape Shape) error {
 	}
 	if free == nil {
 		return nil
+	}
+	if free.Grid == nil {
+		step := gridStep
+		free.Grid = &step
 	}
 	switch {
 	case free.Corners[0] < 3 || free.Corners[1] < free.Corners[0] || free.Corners[1] > MostWalls:
@@ -2051,8 +2059,10 @@ func checkFree(key string, shape Shape) error {
 		return fileError(RoomsFile, key+".free.wall", "%g: above 0 and under how far across the room may be, %g", free.Wall, free.Across)
 	case len(shape.Openings) > 0:
 		return fileError(RoomsFile, key+".openings", "a new one starts as the first shape with sizes, with that one's")
+	case free.Grid.Min < 0.001 || slices.ContainsFunc([]float64{free.Grid.Min, free.Grid.Default, free.Grid.Max}, func(v float64) bool { return math.Abs(v*1000-math.Round(v*1000)) > 1e-6 }):
+		return fileError(RoomsFile, key+".free.grid", "min %g, default %g, max %g: whole millimetres, 0.001 or more, as the step is typed", free.Grid.Min, free.Grid.Default, free.Grid.Max)
 	}
-	return nil
+	return checkParam(key+".free.grid", *free.Grid)
 }
 
 func (cat *Catalog) checkRooms() error {

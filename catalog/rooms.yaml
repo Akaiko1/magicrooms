@@ -12,6 +12,8 @@
 #                       wall      the shortest wall, metres
 #                       angle     the sharpest corner, degrees
 #                       across    how far the room may reach along its width and its depth, metres
+#                       grid      the step of the grid its corners and walls go by once it is switched on: the field's label,
+#                                 the step there is at first and its range, metres
 shapes:
   - id: rectangle
     name: Rectangle
@@ -56,7 +58,14 @@ shapes:
       - {kind: door, wall: 2, offset: 0.2}
       - {kind: window, wall: 0, offset: 1.0}
       - {kind: riser, wall: 4, offset: 0.1}
-  - {id: custom, name: Custom, free: {corners: [3, 24], wall: 0.05, angle: 15, across: 15}}
+  - id: custom
+    name: Custom
+    free:
+      corners: [3, 24]
+      wall: 0.05
+      angle: 15
+      across: 15
+      grid: {label: Grid step, default: 0.10, min: 0.01, max: 1.0}
 
 height: {label: Ceiling height, default: 2.7, min: 2.2, max: 4.0}
 wall_thickness: 0.12       # drawn on the plan and in 3D, outside the room

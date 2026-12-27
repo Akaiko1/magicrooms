@@ -184,7 +184,17 @@ h3 { margin: 16px 0 8px; font-size: 12px; font-weight: 500; color: var(--graphit
 .two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 :is(.two, .three) + :is(.two, .three) { margin-top: 8px; } /* rows of fields, apart as the fields of a row are */
 .stack { display: grid; gap: 8px; }
-.shapes + .three { margin-top: 12px; }
+:is(.shapes, .outline-tools, .outline-tools + .field-note) + .three { margin-top: 12px; }
+/* What shapes a room by hand: corners put on its walls, a switch that stays on, and the grid they go by. */
+.outline-tools { display: flex; align-items: end; gap: 8px; margin-top: 12px; }
+.outline-tools[hidden] { display: none; }
+.outline-tools .secondary { flex: 1; }
+.outline-tools .secondary[aria-pressed="true"] { background: var(--copper-tint); color: var(--copper-press); box-shadow: inset 0 0 0 1.5px var(--copper); }
+.outline-tools .secondary:disabled { color: var(--graphite-4); }
+.outline-tools .check { height: 32px; }
+.outline-tools .field { width: 84px; }
+/* A field and the button that asks for what is typed in it. */
+.asked { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
 .field { display: grid; gap: 4px; min-width: 0; }
 .field > span:not(.measure, .file-name) { font-size: 11px; line-height: 1.25; color: var(--graphite-3); }
 .measure { position: relative; display: block; }
@@ -404,8 +414,13 @@ select.input { padding: 0 4px; font-size: 12.5px; }
 .split-grip path { fill: none; stroke: var(--copper); stroke-width: 1.5px; vector-effect: non-scaling-stroke; stroke-linecap: round; }
 :is(.corner-grip:hover, .corner-grip.selected, .split-grip:hover) .disc { fill: var(--copper); }
 .split-grip:hover path { stroke: var(--paper); }
-.grid { display: none; pointer-events: none; }
-.show-grid .grid { display: inline; }
+.offered { pointer-events: none; }
+.offers, .offers * { cursor: copy !important; } /* over the cursors of what is at the wall */
+.bearing { pointer-events: none; }
+.bearing path { fill: none; stroke: var(--copper); stroke-width: 1.5px; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; }
+.bearing text { font: 600 11px var(--mono); fill: var(--copper-press); text-anchor: middle; dominant-baseline: central; paint-order: stroke; stroke: var(--paper); stroke-width: 3px; }
+.grid, .ruling { display: none; pointer-events: none; }
+.show-grid .grid, .ruled:not(.show-grid) .ruling { display: inline; }
 .item.selected :is(.table, .small, .rug, .module, .piece-dark, .piece-over, .chair), .chair-group.selected .chair { stroke: var(--copper); stroke-width: 14; }
 .item.selected .overhang { stroke: var(--copper); } /* a bar counter's legs and brackets, and its edge over units */
 .item.selected .chair-back, .chair-group.selected .chair-back, .chair-group:hover .chair-back { stroke: var(--copper); }

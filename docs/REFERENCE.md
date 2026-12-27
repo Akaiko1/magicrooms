@@ -108,23 +108,49 @@ fit the room is refused. The walls are lettered A, B, C… counter-clockwise fro
 the plan, or from the first corner of a custom room. The plan prints the letters beside the walls.
 
 **A room of any shape.** *Custom* starts from the room as it is, with everything in it, and shows the plan
-with a square at each corner and a *+* on each wall. With the *Room* tab open:
-- *Drag a corner* anywhere: it keeps to the 50 mm grid and lines up with the corners beside it, so that a
-  wall comes out level or square. `Alt` gives 10 mm steps without lining up. The lengths of its two walls are
-  shown as you drag.
+with a square at each corner and a *+* in the middle of each wall that has room for one more (zoom in to see
+it on a short wall). A room of a ready shape becomes custom as soon as one of
+its walls or corners is changed. With the *Room* tab open:
+- *Drag a corner* anywhere: it stays where you let go of it, to the millimetre, and lines up with nothing.
+  `Shift` keeps it on the line of one of its walls, the nearer one when you press the key, until you let go of
+  the key. The lengths of its walls and the angles that change are shown as you drag.
 - *Drag a wall*: it moves parallel to itself, and the walls beside it grow or shrink. A wall that goes on
-  straight past its end gets a short wall square to it there. So two *+* on one wall and a drag of the piece
-  between them make a bay or a chimney breast. A wall of a room that is not custom yet can be dragged too:
-  the room becomes one.
-- *+* puts one more corner where you press it; pressed and pulled, it goes where you pull it. A corner does
-  not go into a door, a window or a unit: it goes beside.
-- *Click a wall* for its *Length*, and the angles at its ends. A length typed in moves the next wall
-  parallel to itself, so that square corners stay square.
+  straight past its end gets a short wall square to it there.
+- *Add corners* turns on putting corners by the pointer: near a wall the plan shows where the next one goes
+  and how long the two parts of the wall are. Click to put it there, or press and pull it straight to its
+  place. It stays on for the next corner until you press `Esc` or the button again, leave the plan or the
+  *Room* tab, or the room has all the corners it may have. *+* adds one corner the same way.
+- *Click a wall* to type its *Length*, how far to *Move into the room* the whole wall (less than 0 moves it
+  out), and *New corners* on it: their distances from the end of the wall that the plan measures from, marked
+  0 on the plan. One distance puts one corner there. Several, with commas or spaces between them, put all of
+  them at once and select the piece between the first two.
 - *Click a corner* for its *Angle*, the lengths of its two walls and *Across*: the distance between the
   corners on either side of it. Measure the walls and that diagonal, and a corner that is not square comes
-  out as it is. *Delete* makes one wall of its two.
+  out as it is. *X* and *Y* are its place from the zero of the plan, where the two arrows start; only this
+  corner moves. The lengths of a corner that is still on a straight wall are its distances from the two ends.
+  *Delete* makes one wall of its two.
+- *Grid* draws a grid over the plan, and corners and walls go by its lines from then on. *Grid step* is how
+  far apart they are: 100 mm at first, from 10 mm to 1 m. A corner goes to the crossings, a level or upright
+  wall to the lines. A wall at an angle moves by whole steps from where it is, and a corner goes along it by
+  whole steps from its end. *Add corners* and *+* put a new corner at the nearest line of the grid that is free,
+  and on a wall that no line crosses they put none. `Alt` lets go of the grid, and what you type is taken as
+  typed. The browser remembers the grid; the plan file does not hold it. Turning it on moves nothing that is
+  there already.
+- `←` `↑` `→` `↓` move the selected corner, or the selected wall across itself, by 50 mm, or to the next line of
+  the grid while that is on; with `Alt` by 10 mm.
 - The lengths of all the walls are in the *Room* tab as well.
-- `←` `↑` `→` `↓` move the selected corner, or the selected wall across itself, by 50 mm, 10 mm with `Alt`.
+
+A chimney breast 800 mm wide and 300 mm deep, 1200 mm from the left end of its wall: click the wall, type
+`1200, 2000` under *New corners*, press `Enter`, type `300` in *Move into the room*, press `Enter`. An alcove
+is the same with `-300`.
+
+A corner on a straight wall only divides it. Put there, moved along the wall or deleted, it leaves everything
+at the wall where it is.
+
+A corner does not go into a door, a window or another opening. A distance typed there is refused with the
+place of the opening, and so is a corner moved there; a new one put by the pointer goes beside it. Units and
+things on the wall that you put there yourself are kept whole in the same way. What the planner arranged gives
+way: it is laid out anew when a corner goes through something at a wall, or the room gets another shape.
 
 A custom room has 3 to 24 corners, walls of 50 mm or more, corners of 15° or more, and is 15 m across at
 most; no wall runs into another (`free` of the shape `custom` in `rooms.yaml`, but for the last). What would
@@ -729,7 +755,7 @@ include the catalog's standard worktop height.
 | `furniture.yaml` | the furniture of those rooms: each thing's form, sizes and limits, whether it stands, hangs or lies, whether its back goes to a wall, the finishes it takes, the floor it wants free (`clear`), and the rooms that offer it; the headings of the list; `rules`: a socket's distance from a bath, how near a wall draws a thing to it, how far `⇧` `R` turns. Without this file the planner plans kitchens alone |
 | `materials.yaml` | fixed materials (carcass, steel, glass…), the finished surfaces with their defaults, the plain colour palette |
 | `textures.yaml`, `textures/` | the textures: what each is for, the real size one tile covers, source (a web address), author, licence |
-| `rooms.yaml` | the room shapes with their sizes, defaults and ranges; what a custom shape may be (`free`: how many corners, the least wall and angle, how far across); what stands in walls, how far off the wall, how deep a recess goes, and what it keeps clear; the sockets and switches, and the blocks of them (`blocks`: how far apart they are in a frame, how many one takes, the ready ones); `plan_cut`, the height the plan is drawn at. Without sockets and switches the planner offers none |
+| `rooms.yaml` | the room shapes with their sizes, defaults and ranges; what a custom shape may be (`free`: how many corners, the least wall and angle, how far across, the step of its grid; without `grid`, as in a catalog of version 0.1.8, 100 mm from 10 mm to 1 m); what stands in walls, how far off the wall, how deep a recess goes, and what it keeps clear; the sockets and switches, and the blocks of them (`blocks`: how far apart they are in a frame, how many one takes, the ready ones); `plan_cut`, the height the plan is drawn at. Without sockets and switches the planner offers none |
 | `classes.yaml` | the point classes |
 
 ## Planning rules
